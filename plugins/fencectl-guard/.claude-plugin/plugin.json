@@ -1,0 +1,12 @@
+{
+  "name": "fencectl-guard",
+  "version": "0.1.0",
+  "description": "Local-first AST shell guardrail and protected-path policy hook powered by fencectl.",
+  "author": {
+    "name": "pineandpeat",
+    "email": "pineandpeat.oss@gmail.com"
+  },
+  "repository": "https://github.com/pineandpeat/fencectl",
+  "license": "MIT",
+  "keywords": ["security", "guardrail", "ast", "mcp", "hooks"]
+}

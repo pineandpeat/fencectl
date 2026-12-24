@@ -161,7 +161,20 @@ Run `fencectl doctor` to automatically detect all installed agents on your host 
 
 ## Installation
 
-### Option 1: Download Prebuilt Static Binary (Recommended)
+### Option 1: Homebrew (macOS & Linux — Recommended)
+
+```bash
+brew install pineandpeat/tap/fencectl
+```
+
+### Option 2: Claude Code / Codex CLI Plugin Marketplace
+
+```text
+/plugin marketplace add pineandpeat/fencectl
+/plugin install fencectl-guard@fencectl-marketplace
+```
+
+### Option 3: Prebuilt Static Binary
 
 Download the archive for macOS (Apple Silicon / Intel), Linux (amd64 / arm64), or Windows from [**GitHub Releases**](https://github.com/pineandpeat/fencectl/releases):
 
@@ -171,7 +184,7 @@ curl -fsSL https://github.com/pineandpeat/fencectl/releases/download/v0.1.0/fenc
 sudo mv fencectl /usr/local/bin/
 ```
 
-### Option 2: `go install` (Go 1.24+)
+### Option 4: `go install` (Go 1.24+)
 
 ```bash
 go install github.com/pineandpeat/fencectl/cmd/fencectl@latest

@@ -130,11 +130,18 @@ Pre-Tool Hook 会在 Agent **每一次**工具调用前被拉起执行，冷启�
 ### 安装
 
 ```bash
-# 方式 1：直接下载预编译单文件二进制（macOS / Linux / Windows）
-# https://github.com/pineandpeat/fencectl/releases
+# 方式 1：Homebrew 一键安装（macOS / Linux，推荐）
+brew install pineandpeat/tap/fencectl
 
-# 方式 2：Go 安装（Go 1.24+）
+# 方式 2：Claude Code / Codex CLI 插件市场安装
+# /plugin marketplace add pineandpeat/fencectl
+# /plugin install fencectl-guard@fencectl-marketplace
+
+# 方式 3：Go 安装（Go 1.24+）
 go install github.com/pineandpeat/fencectl/cmd/fencectl@latest
+
+# 方式 4：直接下载 5 平台预编译单文件二进制
+# https://github.com/pineandpeat/fencectl/releases
 ```
 
 ### 常用命令

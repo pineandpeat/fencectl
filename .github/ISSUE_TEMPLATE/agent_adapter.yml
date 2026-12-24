@@ -1,0 +1,18 @@
+name: New AI Agent Adapter Request
+description: Request native hook, config scan, or installer support for another AI coding agent
+labels: ["enhancement", "agent-adapter"]
+body:
+  - type: input
+    id: agent
+    attributes:
+      label: AI Coding Agent Name & Repo/Docs URL
+      placeholder: "e.g., Zed Agent / Goose / Continue"
+    validations:
+      required: true
+  - type: textarea
+    id: protocol
+    attributes:
+      label: Config Paths & Hook/MCP Protocol Details
+      placeholder: Config file paths (e.g., .agent/hooks.json) and stdin/stdout/exit-code contract
+    validations:
+      required: true

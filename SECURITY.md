@@ -4,7 +4,8 @@
 
 If you discover a guardrail bypass, parser crash, MCP proxy evasion, or audit-ledger flaw in `fencectl`:
 
-- Open a GitHub Security Advisory on `pineandpeat/fencectl` (preferred for sensitive bypasses), or file an issue with a minimal reproducible command/payload.
+- **Preferred**: Open a private GitHub Security Advisory on [`pineandpeat/fencectl`](https://github.com/pineandpeat/fencectl/security/advisories).
+- **Direct Email**: Contact the maintainer at `pineandpeat.oss@gmail.com` with a minimal reproducible command or fixture.
 - Never include live credentials or private keys in issue reports.
 
 ## Defense-in-Depth

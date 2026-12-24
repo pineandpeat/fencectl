@@ -1,0 +1,18 @@
+name: False Positive Report
+description: Report a benign command, config, or diff that fencectl incorrectly blocked
+labels: ["false-positive"]
+body:
+  - type: textarea
+    id: input
+    attributes:
+      label: Benign Input
+      placeholder: |
+        fencectl check --json '...'
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Actual fencectl Output
+    validations:
+      required: true

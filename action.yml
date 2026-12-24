@@ -1,5 +1,5 @@
 name: "fencectl AI Agent Security Gate"
-description: "Scan repositories for AI agent config/hook/skill poisoning and audit PR diffs for secrets, test tampering, and TLS regressions with SARIF output."
+description: "Scan repos for AI agent hook/config/Unicode poisoning and audit PR diffs for secrets & test tampering with SARIF output."
 author: "pineandpeat"
 branding:
   icon: "shield"

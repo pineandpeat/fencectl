@@ -15,6 +15,10 @@
 
 [**English**](../README.md) · [**简体中文**](README.zh-CN.md) · [**日本語**](README.ja.md)
 
+<br/>
+
+<img src="demo.svg" alt="fencectl 终端演示" width="880" />
+
 </div>
 
 ---

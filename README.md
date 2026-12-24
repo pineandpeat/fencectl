@@ -18,6 +18,10 @@
 
 [Quick Start](#-quick-start) · [Benchmarks](#-benchmarks--performance) · [Comparison](#-how-fencectl-compares) · [12-Agent Matrix](#-supported-ai-coding-agent-ecosystems-12) · [Rule Catalog](#-built-in-rule-catalog) · [GitHub Action](#-github-action--sarif-code-scanning)
 
+<br/>
+
+<img src="docs/demo.svg" alt="fencectl terminal demo" width="880" />
+
 </div>
 
 ---

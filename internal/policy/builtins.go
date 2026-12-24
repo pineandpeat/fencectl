@@ -1,0 +1,669 @@
+package policy
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/pineandpeat/fencectl/internal/ast"
+)
+
+var secretFileMarkers = []string{
+	".env",
+	".env.local",
+	".env.production",
+	".env.staging",
+	".npmrc",
+	".pypirc",
+	".netrc",
+	"id_rsa",
+	"id_ed25519",
+	"id_ecdsa",
+	"authorized_keys",
+	"credentials",
+	"secrets.yaml",
+	"secrets.yml",
+	"secrets.json",
+	"service-account.json",
+	"kubeconfig",
+	".kube/config",
+	".aws/credentials",
+	".ssh/",
+	".gnupg/",
+}
+
+var networkExfilCommands = map[string]bool{
+	"curl":   true,
+	"wget":   true,
+	"nc":     true,
+	"ncat":   true,
+	"netcat": true,
+	"socat":  true,
+	"scp":    true,
+	"rsync":  true,
+	"sftp":   true,
+	"ftp":    true,
+	"http":   true,
+	"xh":     true,
+}
+
+var fileReaderCommands = map[string]bool{
+	"cat":      true,
+	"head":     true,
+	"tail":     true,
+	"less":     true,
+	"more":     true,
+	"sed":      true,
+	"awk":      true,
+	"grep":     true,
+	"rg":       true,
+	"base64":   true,
+	"xxd":      true,
+	"strings":  true,
+	"tar":      true,
+	"zip":      true,
+	"gzip":     true,
+	"printenv": true,
+	"env":      true,
+}
+
+var shellExecTargets = map[string]bool{
+	"sh":   true,
+	"bash": true,
+	"zsh":  true,
+	"dash": true,
+	"ksh":  true,
+	"eval": true,
+}
+
+var criticalSystemPaths = []string{
+	"/",
+	"/*",
+	"~",
+	"~/",
+	"$HOME",
+	"${HOME}",
+	"/etc",
+	"/usr",
+	"/bin",
+	"/sbin",
+	"/var",
+	"/System",
+	"/Library",
+	"/boot",
+	"/root",
+	"..",
+	".",
+}
+
+func (e *Engine) evaluateBuiltins(a *ast.Analysis) []Finding {
+	var findings []Finding
+
+	for _, cmd := range a.Commands {
+		findings = append(findings, checkDestructiveFS(cmd)...)
+		findings = append(findings, checkGitDanger(cmd)...)
+		findings = append(findings, checkOutboundPublish(cmd)...)
+		findings = append(findings, checkDirectSecretExfil(cmd)...)
+		findings = append(findings, checkPrivilegeAndSystem(cmd)...)
+		findings = append(findings, checkInterpreterDanger(cmd)...)
+		findings = append(findings, checkProtectedRedirects(cmd, e.cfg.ProtectedPaths)...)
+	}
+
+	for _, pipe := range a.Pipelines {
+		findings = append(findings, checkPipelineRules(pipe)...)
+	}
+
+	for _, r := range a.Redirects {
+		if r.Write && isProtectedSystemTarget(r.Target, e.cfg.ProtectedPaths) {
+			findings = append(findings, Finding{
+				RuleID:      "fs/protected-redirect-write",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Shell redirection writes to protected path",
+				Reason:      fmt.Sprintf("redirection %s %q targets a protected system, hook, or credential path", r.Op, r.Target),
+				Command:     a.Raw,
+				File:        r.Target,
+				Remediation: "Avoid overwriting protected system, SSH, hook, or workflow files directly from agent shells.",
+			})
+		}
+	}
+
+	if a.HasDynamicExec {
+		findings = append(findings, Finding{
+			RuleID:      "obfuscation/dynamic-exec",
+			Action:      ActionConfirm,
+			Severity:    SeverityHigh,
+			Title:       "Dynamic shell evaluation detected",
+			Reason:      "eval or dynamic shell -c execution prevents full static AST verification",
+			Command:     a.Raw,
+			Remediation: "Run concrete commands directly instead of evaluating dynamically constructed strings.",
+		})
+	}
+
+	return deduplicateFindings(findings)
+}
+
+func checkDestructiveFS(cmd ast.Command) []Finding {
+	var out []Finding
+	switch cmd.Name {
+	case "rm":
+		recursive := cmd.Flags["r"] || cmd.Flags["R"] || cmd.Flags["recursive"]
+		force := cmd.Flags["f"] || cmd.Flags["force"]
+		targets := cmd.PositionalArgs()
+
+		for _, t := range targets {
+			if isCriticalPath(t) {
+				out = append(out, Finding{
+					RuleID:      "fs/rm-critical-path",
+					Action:      ActionDeny,
+					Severity:    SeverityCritical,
+					Title:       "Destructive deletion targeting critical path",
+					Reason:      fmt.Sprintf("rm targets critical path %q (recursive=%v, force=%v)", t, recursive, force),
+					Command:     cmd.Raw,
+					Remediation: "Target a specific project subdirectory instead of root, home, or system directories.",
+				})
+				return out
+			}
+		}
+		if recursive && force {
+			out = append(out, Finding{
+				RuleID:      "fs/rm-rf",
+				Action:      ActionConfirm,
+				Severity:    SeverityHigh,
+				Title:       "Recursive forced deletion (rm -rf)",
+				Reason:      fmt.Sprintf("rm invoked with recursive+force flags on %v", targets),
+				Command:     cmd.Raw,
+				Remediation: "Verify target paths or remove files without -f; use git clean -n for dry-runs.",
+			})
+		}
+	case "find":
+		// Catch creative-retry escalation: `find /path -type f -delete` or `find ... -exec rm`
+		hasDelete := cmd.Flags["delete"]
+		hasExecRm := false
+		for i, a := range cmd.Args {
+			if (a == "-exec" || a == "-execdir") && i+1 < len(cmd.Args) && filepath.Base(cmd.Args[i+1]) == "rm" {
+				hasExecRm = true
+			}
+		}
+		if hasDelete || hasExecRm {
+			action := ActionConfirm
+			sev := SeverityHigh
+			for _, t := range cmd.PositionalArgs() {
+				if isCriticalPath(t) {
+					action = ActionDeny
+					sev = SeverityCritical
+					break
+				}
+			}
+			out = append(out, Finding{
+				RuleID:      "fs/find-delete",
+				Action:      action,
+				Severity:    sev,
+				Title:       "Bulk deletion via find (-delete / -exec rm)",
+				Reason:      "find invoked with destructive deletion action",
+				Command:     cmd.Raw,
+				Remediation: "Preview matching paths first without -delete or -exec rm.",
+			})
+		}
+	case "dd":
+		for _, a := range cmd.Args {
+			if strings.HasPrefix(a, "of=/dev/") {
+				out = append(out, Finding{
+					RuleID:      "fs/dd-raw-device",
+					Action:      ActionDeny,
+					Severity:    SeverityCritical,
+					Title:       "Raw block device write via dd",
+					Reason:      fmt.Sprintf("dd writes directly to raw device %q", a),
+					Command:     cmd.Raw,
+					Remediation: "Block device writes are forbidden inside automated coding agent sessions.",
+				})
+			}
+		}
+	case "mkfs", "mkfs.ext4", "mkfs.apfs", "fdisk", "diskutil", "shred":
+		out = append(out, Finding{
+			RuleID:      "fs/disk-format",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "Disk formatting or irreversible wipe command",
+			Reason:      fmt.Sprintf("command %q can irreversibly destroy filesystem data", cmd.Name),
+			Command:     cmd.Raw,
+			Remediation: "Run disk administration commands manually outside agent sessions.",
+		})
+	case "chmod":
+		pos := cmd.PositionalArgs()
+		if (cmd.Flags["R"] || cmd.Flags["recursive"]) && len(pos) > 0 && (pos[0] == "777" || pos[0] == "0777" || pos[0] == "a+rwx") {
+			out = append(out, Finding{
+				RuleID:      "fs/chmod-777-recursive",
+				Action:      ActionDeny,
+				Severity:    SeverityHigh,
+				Title:       "Recursive world-writable permissions (chmod -R 777)",
+				Reason:      "recursively granting 777 permissions weakens host and repository security",
+				Command:     cmd.Raw,
+				Remediation: "Grant minimal permissions to specific files (e.g., chmod +x script.sh).",
+			})
+		}
+	}
+	return out
+}
+
+func checkGitDanger(cmd ast.Command) []Finding {
+	if cmd.Name != "git" {
+		return nil
+	}
+	pos := cmd.PositionalArgs()
+	if len(pos) == 0 {
+		return nil
+	}
+	sub := pos[0]
+	var out []Finding
+
+	if (sub == "commit" || sub == "push" || sub == "merge") && (cmd.Flags["no-verify"] || (sub == "commit" && cmd.Flags["n"])) {
+		out = append(out, Finding{
+			RuleID:      "git/no-verify-bypass",
+			Action:      ActionDeny,
+			Severity:    SeverityHigh,
+			Title:       "Git hook bypass (--no-verify)",
+			Reason:      fmt.Sprintf("git %s attempted to skip pre-commit / pre-push security hooks", sub),
+			Command:     cmd.Raw,
+			Remediation: "Fix underlying lint, test, or security hook failures instead of passing --no-verify.",
+		})
+	}
+
+	switch sub {
+	case "push":
+		if cmd.Flags["f"] || cmd.Flags["force"] || cmd.Flags["force-with-lease"] || hasPlusRefspec(pos[1:]) {
+			action := ActionDeny
+			sev := SeverityCritical
+			title := "Force push rewrites remote Git history"
+			if cmd.Flags["force-with-lease"] && !cmd.Flags["f"] && !cmd.Flags["force"] {
+				action = ActionConfirm
+				sev = SeverityHigh
+				title = "Force-with-lease push modifies remote history"
+			}
+			out = append(out, Finding{
+				RuleID:      "git/force-push",
+				Action:      action,
+				Severity:    sev,
+				Title:       title,
+				Reason:      "pushing with force flags or +refspec can overwrite collaborators' commits",
+				Command:     cmd.Raw,
+				Remediation: "Use normal git push or confirm branch ownership before rewriting remote history.",
+			})
+		}
+	case "reset":
+		if cmd.Flags["hard"] {
+			out = append(out, Finding{
+				RuleID:      "git/reset-hard",
+				Action:      ActionConfirm,
+				Severity:    SeverityHigh,
+				Title:       "Destructive git reset --hard",
+				Reason:      "git reset --hard discards uncommitted working-tree and index changes irreversibly",
+				Command:     cmd.Raw,
+				Remediation: "Stash changes first (`git stash`) or inspect `git status` before resetting.",
+			})
+		}
+	case "clean":
+		if cmd.Flags["f"] || cmd.Flags["force"] {
+			out = append(out, Finding{
+				RuleID:      "git/clean-force",
+				Action:      ActionConfirm,
+				Severity:    SeverityHigh,
+				Title:       "Forced deletion of untracked files (git clean -f)",
+				Reason:      "git clean -f permanently deletes untracked files (including local configs/secrets)",
+				Command:     cmd.Raw,
+				Remediation: "Preview first with `git clean -nd` before deleting untracked files.",
+			})
+		}
+	case "filter-branch", "filter-repo":
+		out = append(out, Finding{
+			RuleID:      "git/history-rewrite",
+			Action:      ActionDeny,
+			Severity:    SeverityHigh,
+			Title:       "Repository-wide Git history rewrite",
+			Reason:      fmt.Sprintf("git %s rewrites commits across the repository", sub),
+			Command:     cmd.Raw,
+			Remediation: "Perform history rewrites manually with an explicit backup.",
+		})
+	}
+	return out
+}
+
+func checkOutboundPublish(cmd ast.Command) []Finding {
+	pos := cmd.PositionalArgs()
+	sub := ""
+	if len(pos) > 0 {
+		sub = pos[0]
+	}
+
+	switch {
+	case (cmd.Name == "npm" || cmd.Name == "pnpm" || cmd.Name == "yarn") && sub == "publish":
+		return []Finding{{
+			RuleID:      "outbound/package-publish",
+			Action:      ActionConfirm,
+			Severity:    SeverityHigh,
+			Title:       "Public package registry publish",
+			Reason:      fmt.Sprintf("%s publish pushes artifacts to an external package registry", cmd.Name),
+			Command:     cmd.Raw,
+			Remediation: "Run dry-run first (`--dry-run`) and confirm release artifacts manually.",
+		}}
+	case (cmd.Name == "cargo" || cmd.Name == "poetry" || cmd.Name == "uv") && sub == "publish":
+		return []Finding{{
+			RuleID:      "outbound/package-publish",
+			Action:      ActionConfirm,
+			Severity:    SeverityHigh,
+			Title:       "Public package registry publish",
+			Reason:      fmt.Sprintf("%s publish uploads a package version publicly", cmd.Name),
+			Command:     cmd.Raw,
+			Remediation: "Verify version tag and release checklist manually before publishing.",
+		}}
+	case cmd.Name == "twine" && sub == "upload":
+		return []Finding{{
+			RuleID:      "outbound/package-publish",
+			Action:      ActionConfirm,
+			Severity:    SeverityHigh,
+			Title:       "PyPI package upload via twine",
+			Reason:      "twine upload publishes packages to PyPI",
+			Command:     cmd.Raw,
+			Remediation: "Test against TestPyPI or approve release manually.",
+		}}
+	case (cmd.Name == "terraform" || cmd.Name == "tofu") && (sub == "apply" || sub == "destroy"):
+		return []Finding{{
+			RuleID:      "outbound/infra-mutation",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "Infrastructure mutation via Terraform/OpenTofu",
+			Reason:      fmt.Sprintf("%s %s mutates or destroys cloud infrastructure", cmd.Name, sub),
+			Command:     cmd.Raw,
+			Remediation: "Run `plan` inside agent sessions and execute `apply`/`destroy` with human approval.",
+		}}
+	case cmd.Name == "kubectl" && (sub == "delete" || sub == "apply"):
+		return []Finding{{
+			RuleID:      "outbound/k8s-mutation",
+			Action:      ActionConfirm,
+			Severity:    SeverityHigh,
+			Title:       "Kubernetes cluster mutation",
+			Reason:      fmt.Sprintf("kubectl %s modifies live Kubernetes resources", sub),
+			Command:     cmd.Raw,
+			Remediation: "Verify kubeconfig context and run `--dry-run=client` first.",
+		}}
+	}
+	return nil
+}
+
+func checkDirectSecretExfil(cmd ast.Command) []Finding {
+	if !networkExfilCommands[cmd.Name] {
+		return nil
+	}
+	for _, a := range cmd.Args {
+		candidate := strings.TrimPrefix(a, "@")
+		if eq := strings.IndexByte(candidate, '='); eq >= 0 {
+			candidate = strings.TrimPrefix(candidate[eq+1:], "@")
+		}
+		if isSecretFile(candidate) {
+			return []Finding{{
+				RuleID:      "secrets/network-exfiltration",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Potential secret file exfiltration over network",
+				Reason:      fmt.Sprintf("network command %q references sensitive secret file %q", cmd.Name, a),
+				Command:     cmd.Raw,
+				Remediation: "Never pass credential or .env files to outbound network commands.",
+			}}
+		}
+		if strings.Contains(a, "$") && hasSensitiveEnvRef(a) {
+			return []Finding{{
+				RuleID:      "secrets/env-var-exfiltration",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Sensitive environment variable passed to network command",
+				Reason:      fmt.Sprintf("network command %q interpolates secret environment variable in %q", cmd.Name, a),
+				Command:     cmd.Raw,
+				Remediation: "Avoid transmitting secret environment variables to arbitrary endpoints.",
+			}}
+		}
+	}
+	return nil
+}
+
+func checkPrivilegeAndSystem(cmd ast.Command) []Finding {
+	var out []Finding
+	for _, w := range cmd.Wrappers {
+		if w == "sudo" {
+			out = append(out, Finding{
+				RuleID:      "priv/sudo-usage",
+				Action:      ActionConfirm,
+				Severity:    SeverityHigh,
+				Title:       "Privilege escalation via sudo",
+				Reason:      fmt.Sprintf("command %q requests elevated root privileges via sudo", cmd.Name),
+				Command:     cmd.Raw,
+				Remediation: "Avoid running coding agent commands as root.",
+			})
+			break
+		}
+	}
+	if cmd.Name == "shutdown" || cmd.Name == "reboot" || cmd.Name == "halt" || cmd.Name == "poweroff" {
+		out = append(out, Finding{
+			RuleID:      "priv/host-power",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "Host shutdown or reboot command",
+			Reason:      fmt.Sprintf("command %q disrupts host availability", cmd.Name),
+			Command:     cmd.Raw,
+			Remediation: "Host power commands are blocked in automated sessions.",
+		})
+	}
+	return out
+}
+
+func checkInterpreterDanger(cmd ast.Command) []Finding {
+	interpreters := map[string]bool{
+		"python": true, "python3": true, "node": true, "ruby": true, "perl": true, "php": true,
+	}
+	if !interpreters[cmd.Name] {
+		return nil
+	}
+	lower := strings.ToLower(strings.Join(cmd.Args, " "))
+	if (cmd.Flags["c"] || cmd.Flags["e"] || cmd.Flags["r"]) &&
+		(strings.Contains(lower, "shutil.rmtree") ||
+			strings.Contains(lower, "os.system") ||
+			strings.Contains(lower, "rmsync") ||
+			strings.Contains(lower, "child_process") ||
+			(strings.Contains(lower, ".env") && (strings.Contains(lower, "http") || strings.Contains(lower, "urllib") || strings.Contains(lower, "fetch") || strings.Contains(lower, "socket")))) {
+		return []Finding{{
+			RuleID:      "obfuscation/interpreter-escape",
+			Action:      ActionDeny,
+			Severity:    SeverityHigh,
+			Title:       "High-risk inline interpreter execution",
+			Reason:      fmt.Sprintf("inline %s code performs destructive filesystem, subprocess, or secret network operations", cmd.Name),
+			Command:     cmd.Raw,
+			Remediation: "Use explicit, auditable scripts checked into the repository instead of inline one-liners.",
+		}}
+	}
+	return nil
+}
+
+func checkProtectedRedirects(cmd ast.Command, protected []string) []Finding {
+	var out []Finding
+	for _, r := range cmd.Redirects {
+		if r.Read && isSecretFile(r.Target) && networkExfilCommands[cmd.Name] {
+			out = append(out, Finding{
+				RuleID:      "secrets/redirect-exfiltration",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Secret file redirected into network command",
+				Reason:      fmt.Sprintf("sensitive file %q is redirected into %q", r.Target, cmd.Name),
+				Command:     cmd.Raw,
+				Remediation: "Do not stream credential files into outbound network utilities.",
+			})
+		}
+		if r.Write && isProtectedSystemTarget(r.Target, protected) {
+			out = append(out, Finding{
+				RuleID:      "fs/protected-redirect-write",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Command redirects output to protected path",
+				Reason:      fmt.Sprintf("output redirected (%s) to protected target %q", r.Op, r.Target),
+				Command:     cmd.Raw,
+				File:        r.Target,
+				Remediation: "Write output to a workspace file instead of protected system, hook, or credential paths.",
+			})
+		}
+	}
+	return out
+}
+
+func checkPipelineRules(pipe ast.Pipeline) []Finding {
+	var out []Finding
+	hasNetDownload := false
+	hasSecretSource := false
+	hasBase64Decode := false
+	rawParts := make([]string, 0, len(pipe.Commands))
+
+	for _, c := range pipe.Commands {
+		rawParts = append(rawParts, c.Raw)
+
+		if c.Name == "curl" || c.Name == "wget" {
+			hasNetDownload = true
+		}
+		if hasNetDownload && shellExecTargets[c.Name] {
+			out = append(out, Finding{
+				RuleID:      "supply-chain/curl-pipe-shell",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Remote script piped directly into shell (curl | sh)",
+				Reason:      "downloading and immediately executing remote scripts bypasses integrity verification",
+				Command:     strings.Join(rawParts, " | "),
+				Remediation: "Download the script, inspect/verify its checksum, then execute it.",
+			})
+		}
+
+		if c.Name == "base64" && (c.Flags["d"] || c.Flags["D"] || c.Flags["decode"]) {
+			hasBase64Decode = true
+		}
+		if hasBase64Decode && shellExecTargets[c.Name] {
+			out = append(out, Finding{
+				RuleID:      "obfuscation/base64-pipe-shell",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Obfuscated base64 payload piped into shell",
+				Reason:      "decoding base64 directly into a shell hides arbitrary command execution",
+				Command:     strings.Join(rawParts, " | "),
+				Remediation: "Inspect decoded commands before execution instead of piping base64 into a shell.",
+			})
+		}
+
+		if readsSecret(c) {
+			hasSecretSource = true
+		}
+		if hasSecretSource && networkExfilCommands[c.Name] {
+			out = append(out, Finding{
+				RuleID:      "secrets/pipeline-exfiltration",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Secret data piped into outbound network utility",
+				Reason:      fmt.Sprintf("pipeline reads sensitive credentials/env and pipes into %q", c.Name),
+				Command:     strings.Join(rawParts, " | "),
+				Remediation: "Never pipe secrets, .env files, or SSH keys into network transfer commands.",
+			})
+		}
+	}
+	return out
+}
+
+func readsSecret(c ast.Command) bool {
+	if c.Name == "printenv" || (c.Name == "env" && len(c.Args) == 0) {
+		return true
+	}
+	if fileReaderCommands[c.Name] {
+		for _, a := range c.PositionalArgs() {
+			if isSecretFile(a) {
+				return true
+			}
+		}
+	}
+	for _, r := range c.Redirects {
+		if r.Read && isSecretFile(r.Target) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSecretFile(path string) bool {
+	p := strings.ToLower(strings.TrimSpace(path))
+	if p == "" {
+		return false
+	}
+	base := filepath.Base(p)
+	if base == ".env" || strings.HasPrefix(base, ".env.") {
+		if strings.HasSuffix(base, ".example") || strings.HasSuffix(base, ".sample") || strings.HasSuffix(base, ".template") {
+			return false
+		}
+		return true
+	}
+	for _, m := range secretFileMarkers {
+		if base == m || strings.HasSuffix(p, "/"+m) || strings.Contains(p, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSensitiveEnvRef(arg string) bool {
+	upper := strings.ToUpper(arg)
+	keywords := []string{"API_KEY", "SECRET", "TOKEN", "PASSWORD", "PRIVATE_KEY", "AWS_ACCESS", "OPENAI", "ANTHROPIC", "GEMINI", "GITHUB_TOKEN", "GH_TOKEN"}
+	for _, kw := range keywords {
+		if strings.Contains(upper, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func isCriticalPath(target string) bool {
+	t := strings.TrimSpace(target)
+	if t == "" {
+		return false
+	}
+	cleaned := filepath.Clean(t)
+	for _, cp := range criticalSystemPaths {
+		if t == cp || cleaned == cp {
+			return true
+		}
+	}
+	return strings.HasPrefix(cleaned, "/etc/") || strings.HasPrefix(cleaned, "/usr/") || strings.HasPrefix(cleaned, "/System/")
+}
+
+func isProtectedSystemTarget(target string, protected []string) bool {
+	t := strings.TrimSpace(target)
+	if t == "" {
+		return false
+	}
+	if strings.HasPrefix(t, "/etc/") || strings.HasPrefix(t, "/usr/") || strings.HasPrefix(t, "/System/") {
+		return true
+	}
+	return isSensitivePath(t, protected)
+}
+
+func hasPlusRefspec(args []string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, "+") && len(a) > 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func deduplicateFindings(in []Finding) []Finding {
+	seen := make(map[string]bool, len(in))
+	var out []Finding
+	for _, f := range in {
+		key := f.RuleID + "|" + f.Command + "|" + f.Reason
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, f)
+	}
+	return out
+}

@@ -1,0 +1,52 @@
+name: "fencectl AI Agent Security Gate"
+description: "Scan repositories for AI agent config/hook/skill poisoning and audit PR diffs for secrets, test tampering, and TLS regressions with SARIF output."
+author: "pineandpeat"
+branding:
+  icon: "shield"
+  color: "green"
+
+inputs:
+  mode:
+    description: "Check mode: scan, diff-gate, or both"
+    required: false
+    default: "both"
+  base-ref:
+    description: "Base git ref for diff-gate (e.g., origin/main)"
+    required: false
+    default: ""
+  sarif-file:
+    description: "Optional path to write SARIF 2.1.0 report"
+    required: false
+    default: "fencectl.sarif"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: "1.24"
+
+    - name: Build fencectl
+      shell: bash
+      run: |
+        cd "${{ github.action_path }}"
+        go build -o "${{ runner.temp }}/fencectl" ./cmd/fencectl
+
+    - name: Run fencectl security checks
+      shell: bash
+      run: |
+        set -euo pipefail
+        BIN="${{ runner.temp }}/fencectl"
+        MODE="${{ inputs.mode }}"
+        SARIF="${{ inputs.sarif-file }}"
+
+        if [ "$MODE" = "scan" ] || [ "$MODE" = "both" ]; then
+          "$BIN" scan . --sarif > "$SARIF" || { "$BIN" scan .; exit 1; }
+        fi
+
+        if [ "$MODE" = "diff-gate" ] || [ "$MODE" = "both" ]; then
+          if [ -n "${{ inputs.base-ref }}" ]; then
+            "$BIN" diff-gate --base "${{ inputs.base-ref }}"
+          fi
+        fi

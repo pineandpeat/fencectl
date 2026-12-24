@@ -1,0 +1,6 @@
+bin/
+dist/
+*.exe
+.fencectl-audit.jsonl
+.DS_Store
+coverage.out

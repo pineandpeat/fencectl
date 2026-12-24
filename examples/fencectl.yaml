@@ -1,0 +1,31 @@
+version: 1
+default_action: allow
+fail_closed: true
+lock_file_path: .fencectl.lock
+
+protected_paths:
+  - .env
+  - .env.*
+  - ~/.ssh
+  - ~/.aws
+  - ~/.gnupg
+  - ~/.npmrc
+  - ~/.netrc
+  - .github/workflows
+  - .claude/settings.json
+  - .codex/hooks.json
+  - .gemini/settings.json
+  - .cursor/hooks.json
+  - .pi/extensions
+
+custom_rules:
+  - id: custom/prod-sql-drop
+    title: Block destructive production SQL statements
+    action: deny
+    severity: critical
+    commands:
+      - psql
+      - mysql
+    arg_regex: "(?i)(drop\\s+database|truncate\\s+table)"
+    reason: Destructive SQL statements require explicit manual execution.
+    remediation: Use reviewed migration scripts instead of direct agent queries.

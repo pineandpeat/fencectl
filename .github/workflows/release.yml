@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Build cross-platform binaries
+        run: |
+          mkdir -p dist
+          VERSION="${GITHUB_REF_NAME#v}"
+          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do
+            GOOS="${target%/*}"
+            GOARCH="${target#*/}"
+            EXT=""
+            if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
+            GOOS="$GOOS" GOARCH="$GOARCH" CGO_ENABLED=0 go build \
+              -ldflags "-s -w -X github.com/pineandpeat/fencectl/internal/cli.Version=${VERSION}" \
+              -o "dist/fencectl${EXT}" ./cmd/fencectl
+            if [ "$GOOS" = "windows" ]; then
+              zip -j "dist/fencectl_${VERSION}_${GOOS}_${GOARCH}.zip" "dist/fencectl${EXT}"
+            else
+              tar -czf "dist/fencectl_${VERSION}_${GOOS}_${GOARCH}.tar.gz" -C dist "fencectl${EXT}"
+            fi
+            rm "dist/fencectl${EXT}"
+          done
+          (cd dist && sha256sum *.tar.gz *.zip > checksums.txt)
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

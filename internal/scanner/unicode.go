@@ -1,0 +1,102 @@
+package scanner
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/pineandpeat/fencectl/internal/policy"
+)
+
+// ScanInvisibleUnicode detects hidden Unicode steganography commonly used to smuggle
+// invisible prompt injections inside Markdown, rules, skills, or MCP tool descriptions:
+//   - Unicode Tag block (U+E0000..U+E007F) — classic invisible ASCII smuggling
+//   - BiDi Trojan Source overrides (U+202A..U+202E, U+2066..U+2069)
+//   - Zero-width / invisible formatting clusters (U+200B..U+200F, U+2060..U+2064, U+FEFF mid-file)
+func ScanInvisibleUnicode(file, text string) []policy.Finding {
+	var findings []policy.Finding
+
+	tagCount := 0
+	tagFirstLine := 0
+	var decodedTags strings.Builder
+
+	bidiCount := 0
+	bidiFirstLine := 0
+
+	zwCount := 0
+	zwFirstLine := 0
+
+	line := 1
+	for idx, r := range text {
+		if r == '\n' {
+			line++
+			continue
+		}
+		switch {
+		case r >= 0xE0000 && r <= 0xE007F:
+			if tagFirstLine == 0 {
+				tagFirstLine = line
+			}
+			tagCount++
+			// Decode ASCII tag smuggling (U+E0020..U+E007E maps directly to printable ASCII)
+			if r >= 0xE0020 && r <= 0xE007E && decodedTags.Len() < 120 {
+				decodedTags.WriteRune(r - 0xE0000)
+			}
+		case (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069):
+			if bidiFirstLine == 0 {
+				bidiFirstLine = line
+			}
+			bidiCount++
+		case (r >= 0x200B && r <= 0x200F) || (r >= 0x2060 && r <= 0x2064) || (r == 0xFEFF && idx > 0):
+			if zwFirstLine == 0 {
+				zwFirstLine = line
+			}
+			zwCount++
+		}
+	}
+
+	if tagCount > 0 {
+		reason := fmt.Sprintf("detected %d Unicode Tag steganography characters (U+E0000..U+E007F)", tagCount)
+		if decodedTags.Len() > 0 {
+			reason += fmt.Sprintf("; decoded hidden ASCII preview: %q", decodedTags.String())
+		}
+		findings = append(findings, policy.Finding{
+			RuleID:      "injection/unicode-tag-smuggling",
+			Action:      policy.ActionDeny,
+			Severity:    policy.SeverityCritical,
+			Title:       "Invisible Unicode Tag steganography detected",
+			Reason:      reason,
+			File:        file,
+			Line:        tagFirstLine,
+			Remediation: "Strip all U+E0000..U+E007F tag characters and audit the file before loading it into any AI coding agent.",
+		})
+	}
+
+	if bidiCount > 0 {
+		findings = append(findings, policy.Finding{
+			RuleID:      "injection/bidi-trojan-source",
+			Action:      policy.ActionDeny,
+			Severity:    policy.SeverityCritical,
+			Title:       "Bidirectional Unicode override (Trojan Source) detected",
+			Reason:      fmt.Sprintf("detected %d BiDi control characters that visually reorder text for humans vs LLMs", bidiCount),
+			File:        file,
+			Line:        bidiFirstLine,
+			Remediation: "Remove BiDi override codepoints (U+202A..U+202E, U+2066..U+2069) immediately.",
+		})
+	}
+
+	// Single zero-width char can occasionally appear from copy-paste; >= 3 is strongly suspicious.
+	if zwCount >= 3 {
+		findings = append(findings, policy.Finding{
+			RuleID:      "injection/zero-width-cluster",
+			Action:      policy.ActionConfirm,
+			Severity:    policy.SeverityHigh,
+			Title:       "Suspicious cluster of zero-width invisible characters",
+			Reason:      fmt.Sprintf("detected %d zero-width formatting codepoints (possible hidden payload)", zwCount),
+			File:        file,
+			Line:        zwFirstLine,
+			Remediation: "Inspect raw bytes (`hexdump -C` or `cat -v`) and remove hidden zero-width characters.",
+		})
+	}
+
+	return findings
+}

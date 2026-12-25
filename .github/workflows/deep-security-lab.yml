@@ -224,11 +224,12 @@ jobs:
       - name: Run full -race test suite (including extreme SSRF/shell/concurrency torture)
         run: go test -v -race -count=1 ./...
 
-      - name: Run 6 Go Native Fuzz Targets (12s each)
+      - name: Run 7 Go Native Fuzz Targets (12s each)
         run: |
           go test -fuzz=FuzzASTAndPolicy -fuzztime=12s ./internal/policy
           go test -fuzz=FuzzYAMLPolicyMonotonicMerge -fuzztime=12s ./internal/policy
           go test -fuzz=FuzzScannerUnicodeAndInjection -fuzztime=12s ./internal/scanner
+          go test -fuzz=FuzzMCPProtocolFirewall -fuzztime=12s ./internal/mcpguard
           go test -fuzz=FuzzHookFailClosedOnMalformedJSON -fuzztime=12s ./internal/hook
           go test -fuzz=FuzzRedactIdempotentAndNoPanic -fuzztime=12s ./internal/redact
           go test -fuzz=FuzzInspectUnifiedDiff -fuzztime=12s ./internal/diffgate

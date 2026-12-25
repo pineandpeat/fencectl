@@ -2,6 +2,13 @@
 
 All notable changes to `fencectl` are documented here. See [ROADMAP.md](ROADMAP.md) for upcoming milestones (`v0.6.0` → `v1.0.0`).
 
+## [v0.9.0] - 2026-12-25 — Release Candidate: Ed25519 Attestations, Policy Replay, Threat Model & Pre-1.0 Red-Team Hardening
+- **Ed25519 Signed Audit Attestations (`fencectl attest`)** ([#6](https://github.com/pineandpeat/fencectl/issues/6)): Generates and offline-verifies cryptographic Ed25519 attestations over the SHA-256 hash-chained audit ledger (`--out`, `--verify`, `--key-dir`).
+- **Policy Replay (`fencectl policy replay`)** ([#6](https://github.com/pineandpeat/fencectl/issues/6)): Replays historical commands from `audit.jsonl` against candidate policies/profiles to preview `newly_blocked` and `newly_allowed` deltas before rollout.
+- **`apiVersion: fencectl/v1` Schema Freeze & Formal Threat Model**: Added `apiVersion: fencectl/v1` config validation and published [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
+- **7 Go Native Fuzz Targets**: Added `FuzzMCPProtocolFirewall` (JSON-RPC + OAuth headers) and expanded `FuzzScannerUnicodeAndInjection` to cover `.git/config` and GitHub Actions YAML.
+- **280-Case Red-Team Benchmark (`fencectl eval`)**: 200 attacks + 80 benign controls (**100.0% TPR / 0.0% FPR**).
+
 ## [v0.8.0] - 2026-12-25 — Egress Allowlist Proxy, Trail of Bits Arg-Injection & Repo/CI Supply-Chain Scanner
 - **Domain-Allowlist Egress Proxy (`fencectl sandbox --allow-host <domain>`)** ([#4](https://github.com/pineandpeat/fencectl/issues/4)): Built-in loopback HTTP/HTTPS `CONNECT` proxy with wildcard domain matching (`*.npmjs.org`), anti-SSRF dialer (rejecting DNS rebinding to loopback/RFC1918/cloud metadata IPs), Seatbelt kernel raw-socket blocking, and `--no-localhost`.
 - **Trail of Bits Allowlist Argument-Injection Pack** ([#4](https://github.com/pineandpeat/fencectl/issues/4)): Blocks `go test -exec`, `go run -exec`, `rg --pre`, `find -exec <shell/interpreter/net>`, `git -c diff.external`/`filter.*.clean`/`filter.*.smudge`/`merge.*.driver`/`sequence.editor`/`--upload-pack`, and `npm`/`pnpm`/`yarn --script-shell`.

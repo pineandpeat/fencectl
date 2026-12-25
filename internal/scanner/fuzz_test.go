@@ -15,5 +15,7 @@ func FuzzScannerUnicodeAndInjection(f *testing.F) {
 		}
 		_ = ScanInvisibleUnicode("AGENTS.md", content)
 		_ = ScanPromptInjection("AGENTS.md", content)
+		_ = ScanGitConfig(".git/config", content)
+		_ = ScanGitHubWorkflowAI(".github/workflows/ci.yml", content)
 	})
 }

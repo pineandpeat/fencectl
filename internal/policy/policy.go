@@ -67,6 +67,7 @@ type CustomRule struct {
 
 // Config represents a `.fencectl.yaml` configuration file.
 type Config struct {
+	APIVersion     string       `yaml:"apiVersion,omitempty"`
 	Version        int          `yaml:"version"`
 	Profile        string       `yaml:"profile,omitempty"`
 	DefaultAction  Action       `yaml:"default_action"`

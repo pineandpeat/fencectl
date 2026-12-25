@@ -34,7 +34,7 @@ import (
 )
 
 // Version is overridden at build time via -ldflags.
-var Version = "0.8.0"
+var Version = "0.9.0"
 
 type multiStringFlag []string
 
@@ -50,6 +50,7 @@ func (m *multiStringFlag) Set(v string) error {
 
 const samplePolicyYAML = `# fencectl security policy configuration
 # Docs: https://github.com/pineandpeat/fencectl
+apiVersion: fencectl/v1
 version: 1
 profile: balanced # balanced | strict | ci
 default_action: allow
@@ -131,6 +132,8 @@ func Run(args []string) int {
 		return runDoctor(args[1:])
 	case "audit":
 		return runAudit(args[1:])
+	case "attest":
+		return runAttest(args[1:])
 	case "verify":
 		return runVerify(args[1:])
 	case "init":
@@ -556,7 +559,7 @@ func runUnlock(args []string) int {
 
 func runPolicyCmd(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: fencectl policy <list|validate|test> [--config path] [--file tests.yaml]")
+		fmt.Fprintln(os.Stderr, "usage: fencectl policy <list|validate|test|replay> [--config path] [--profile strict]")
 		return 2
 	}
 	switch args[0] {
@@ -632,8 +635,52 @@ func runPolicyCmd(args []string) int {
 			return 1
 		}
 		return 0
+	case "replay":
+		fs := flag.NewFlagSet("policy replay", flag.ContinueOnError)
+		cfgPath := fs.String("config", "", "path to candidate .fencectl.yaml")
+		profile := fs.String("profile", "", "candidate policy profile (balanced|strict|ci)")
+		auditPath := fs.String("audit", "", "override audit.jsonl path")
+		asJSON := fs.Bool("json", false, "emit JSON output")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		engine, ledger, err := loadRuntime(*cfgPath, "", *profile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 2
+		}
+		if strings.TrimSpace(*auditPath) != "" {
+			ledger = audit.Open(*auditPath)
+		}
+		entries, err := ledger.ReadAll()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "read audit ledger: %v\n", err)
+			return 1
+		}
+		records := make([]policy.ReplayRecord, 0, len(entries))
+		for _, e := range entries {
+			records = append(records, policy.ReplayRecord{
+				Seq:            e.Seq,
+				Source:         e.Source,
+				Command:        e.Command,
+				PreviousAction: e.Action,
+			})
+		}
+		rep := policy.Replay(engine, records)
+		if *asJSON {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(rep)
+			return 0
+		}
+		fmt.Printf("fencectl Policy Replay (replayed=%d, unchanged=%d, newly_blocked=%d, newly_allowed=%d)\n",
+			rep.TotalReplayed, rep.Unchanged, rep.NewlyBlocked, rep.NewlyAllowed)
+		for _, d := range rep.Deltas {
+			fmt.Printf("  #%-4d %-7s -> %-7s  (%s)  %s\n", d.Seq, strings.ToUpper(string(d.PreviousAction)), strings.ToUpper(string(d.NewAction)), d.RuleIDs, truncate(d.Command, 64))
+		}
+		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "unknown policy subcommand %q (expected: list, validate, test)\n", args[0])
+		fmt.Fprintf(os.Stderr, "unknown policy subcommand %q (expected: list, validate, test, replay)\n", args[0])
 		return 2
 	}
 }
@@ -1111,6 +1158,69 @@ func runAudit(args []string) int {
 	return 0
 }
 
+func runAttest(args []string) int {
+	fs := flag.NewFlagSet("attest", flag.ContinueOnError)
+	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	keyDir := fs.String("key-dir", "", "directory storing Ed25519 signing.key/signing.pub (default ~/.fencectl/keys)")
+	outPath := fs.String("out", "", "write signed attestation JSON to file (defaults to stdout)")
+	verifyPath := fs.String("verify", "", "verify an existing signed attestation JSON file offline")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	if strings.TrimSpace(*verifyPath) != "" {
+		raw, err := os.ReadFile(*verifyPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "read attestation %q: %v\n", *verifyPath, err)
+			return 2
+		}
+		var att audit.Attestation
+		if err := json.Unmarshal(raw, &att); err != nil {
+			fmt.Fprintf(os.Stderr, "parse attestation %q: %v\n", *verifyPath, err)
+			return 2
+		}
+		if err := audit.VerifyAttestation(&att); err != nil {
+			fmt.Fprintf(os.Stderr, "FAIL: %v\n", err)
+			return 1
+		}
+		fmt.Printf("OK: valid Ed25519 attestation (version=%s, entries=%d, head_seq=%d, denied=%d, confirmed=%d, allowed=%d)\n",
+			att.Payload.FencectlVersion, att.Payload.EntriesCount, att.Payload.HeadSeq, att.Payload.Denied, att.Payload.Confirmed, att.Payload.Allowed)
+		return 0
+	}
+
+	_, ledger, err := loadRuntime(*cfgPath, "", "")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 2
+	}
+	_, priv, err := audit.LoadOrGenerateSigningKey(*keyDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "signing key error: %v\n", err)
+		return 1
+	}
+	att, err := audit.CreateAttestation(ledger, priv, Version)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "attest error: %v\n", err)
+		return 1
+	}
+	encoded, err := json.MarshalIndent(att, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "encode attestation: %v\n", err)
+		return 1
+	}
+	encoded = append(encoded, '\n')
+	if strings.TrimSpace(*outPath) != "" {
+		if err := os.WriteFile(*outPath, encoded, 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "write attestation: %v\n", err)
+			return 1
+		}
+		fmt.Printf("Wrote Ed25519 signed audit attestation (%d entries) to %s\n", att.Payload.EntriesCount, *outPath)
+		return 0
+	}
+	_, _ = os.Stdout.Write(encoded)
+	return 0
+}
+
 func runVerify(args []string) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
@@ -1236,11 +1346,12 @@ Usage:
   fencectl watch [--once] [--interval 500ms] [--limit 12]       Live multi-agent terminal security monitor over SHA-256 audit ledger
   fencectl unlock [--session id|--all]                          Clear escalation circuit-breaker lockdown & cross-step secret taint
   fencectl lock [--verify] [--lock file] [--json|--sarif]       SHA-256 pin & verify repo AI configs, rules, hooks & skills against Rug Pulls
-  fencectl policy <list|validate|test> [--config path]          List profiles, validate .fencectl.yaml (monotonic merge), or run policy tests
-  fencectl eval [--json]                                        Run built-in 275-case Red-Team Security Benchmark (TPR / FPR / latency)
+  fencectl policy <list|validate|test|replay> [--config path]   Profiles, monotonic validation, policy unit tests & audit log replay
+  fencectl eval [--json]                                        Run built-in 280-case Red-Team Security Benchmark (TPR / FPR / latency)
   fencectl install <agent|git-hook|all> [--dir path]            One-command hook & extension installer for AI coding agents
   fencectl doctor [--deep] [--dir path] [--json]                Detect 12 AI ecosystems; --deep audits global configs with 0-100 score
   fencectl audit [--limit 20] [--json]                          Inspect tamper-evident SHA-256 hash-chained audit ledger
+  fencectl attest [--out file] [--verify file]                  Generate or offline-verify Ed25519 signed audit attestations
   fencectl verify                                               Cryptographically verify audit ledger integrity
   fencectl init [--force]                                       Create starter .fencectl.yaml policy
   fencectl version

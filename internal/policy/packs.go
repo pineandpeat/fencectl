@@ -54,10 +54,13 @@ func (c *Config) ApplyProfile() error {
 	}
 }
 
-// Validate checks Config semantics, profile validity, and custom rule regexes.
+// ValidateConfig checks Config semantics, apiVersion, profile validity, and custom rule regexes.
 func ValidateConfig(cfg *Config) error {
 	if cfg == nil {
 		return fmt.Errorf("nil config")
+	}
+	if api := strings.TrimSpace(cfg.APIVersion); api != "" && api != "fencectl/v1" {
+		return fmt.Errorf("unsupported apiVersion %q (supported: fencectl/v1)", cfg.APIVersion)
 	}
 	if err := cfg.ApplyProfile(); err != nil {
 		return err

@@ -4,29 +4,28 @@ package sandbox
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 )
 
 func detectLinuxBackend() string { return "none" }
 
-func runPlatform(ctx context.Context, opts Options, argv []string, stdin io.Reader, stdout, stderr io.Writer) (Result, error) {
+func preparePlatform(ctx context.Context, opts Options, argv []string) (*PreparedCommand, error) {
 	sandboxExec, err := exec.LookPath("sandbox-exec")
 	if err != nil {
-		return Result{Backend: "macos-seatbelt", ExitCode: 2}, fmt.Errorf("macOS sandbox-exec not found in PATH: %w", err)
+		return nil, fmt.Errorf("macOS sandbox-exec not found in PATH: %w", err)
 	}
 
+	var cleanup func()
 	// Provision a dedicated per-invocation temporary directory so the sandbox never grants
 	// broad write access to shared /tmp or /private/var/folders.
 	if opts.TempDir == "" {
 		tmpDir, err := os.MkdirTemp("", "fencectl-sb-*")
 		if err != nil {
-			return Result{Backend: "macos-seatbelt", ExitCode: 2}, fmt.Errorf("create sandbox temp dir: %w", err)
+			return nil, fmt.Errorf("create sandbox temp dir: %w", err)
 		}
-		defer os.RemoveAll(tmpDir)
+		cleanup = func() { _ = os.RemoveAll(tmpDir) }
 		if realTmp, err := resolveRealPath(tmpDir); err == nil {
 			opts.TempDir = realTmp
 		} else {
@@ -41,17 +40,9 @@ func runPlatform(ctx context.Context, opts Options, argv []string, stdin io.Read
 
 	cmd := exec.CommandContext(ctx, sandboxExec, args...)
 	cmd.Env = buildSandboxEnv(os.Environ(), opts.TempDir, opts.NoNet, opts.EgressProxyAddr)
-	cmd.Stdin = stdin
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-
-	err = cmd.Run()
-	if err == nil {
-		return Result{Backend: "macos-seatbelt", ExitCode: 0}, nil
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return Result{Backend: "macos-seatbelt", ExitCode: exitErr.ExitCode()}, nil
-	}
-	return Result{Backend: "macos-seatbelt", ExitCode: 1}, err
+	return &PreparedCommand{
+		Cmd:     cmd,
+		Backend: "macos-seatbelt",
+		Cleanup: cleanup,
+	}, nil
 }

@@ -1,0 +1,497 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/pineandpeat/fencectl/internal/hook"
+	"github.com/pineandpeat/fencectl/internal/mcpguard"
+	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/redact"
+	"github.com/pineandpeat/fencectl/internal/sandbox"
+	"github.com/pineandpeat/fencectl/internal/sarif"
+	"github.com/pineandpeat/fencectl/internal/scanner"
+	"github.com/pineandpeat/fencectl/internal/state"
+)
+
+func runScan(args []string) int {
+	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
+	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	asJSON := fs.Bool("json", false, "emit JSON output")
+	asSARIF := fs.Bool("sarif", false, "emit SARIF 2.1.0 output")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	targetDir := "."
+	if fs.NArg() > 0 {
+		targetDir = fs.Arg(0)
+	}
+
+	engine, _, err := loadRuntime(*cfgPath, "", "")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 2
+	}
+
+	start := time.Now()
+	report, err := scanner.ScanRepo(targetDir, engine)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "scan error: %v\n", err)
+		return 2
+	}
+	elapsedMs := time.Since(start).Milliseconds()
+
+	switch {
+	case *asSARIF:
+		b, err := sarif.MarshalJSONIndent(Version, report.Findings)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sarif error: %v\n", err)
+			return 2
+		}
+		fmt.Println(string(b))
+	case *asJSON:
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(report)
+	default:
+		sort.Strings(report.AgentsDetected)
+		fmt.Printf("fencectl Repo Scan (%dms)\n", elapsedMs)
+		fmt.Printf("  Target         : %s\n", report.RootDir)
+		fmt.Printf("  Files Scanned  : %d\n", report.FilesScanned)
+		if len(report.AgentsDetected) > 0 {
+			fmt.Printf("  Agents Found   : %s\n", strings.Join(report.AgentsDetected, ", "))
+		}
+		fmt.Printf("  Findings       : %d\n", len(report.Findings))
+		for _, f := range report.Findings {
+			loc := f.File
+			if f.Line > 0 {
+				loc = fmt.Sprintf("%s:%d", f.File, f.Line)
+			}
+			fmt.Printf("\n  [%s/%s] %s (%s)\n", strings.ToUpper(string(f.Action)), f.Severity, f.Title, f.RuleID)
+			fmt.Printf("    location: %s\n", loc)
+			fmt.Printf("    reason  : %s\n", f.Reason)
+			if f.Remediation != "" {
+				fmt.Printf("    fix     : %s\n", f.Remediation)
+			}
+		}
+	}
+
+	return findingsExitCode(report.Findings)
+}
+
+func runCheck(args []string) int {
+	fs := flag.NewFlagSet("check", flag.ContinueOnError)
+	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
+	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
+	shadow := fs.Bool("shadow", false, "observe-only shadow mode (audit findings without blocking exit code)")
+	asJSON := fs.Bool("json", false, "emit JSON output")
+	logAudit := fs.Bool("audit", false, "record check in audit ledger")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	cmdStr := strings.Join(fs.Args(), " ")
+	if strings.TrimSpace(cmdStr) == "" {
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "read stdin: %v\n", err)
+			return 2
+		}
+		cmdStr = strings.TrimSpace(string(b))
+	}
+	if cmdStr == "" {
+		fmt.Fprintln(os.Stderr, "usage: fencectl check [--profile strict] [--workspace dir] [--json] [--audit] <shell-command>")
+		return 2
+	}
+
+	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 2
+	}
+
+	start := time.Now()
+	dec := engine.EvaluateCommand(cmdStr)
+	elapsedMs := time.Since(start).Milliseconds()
+	isShadow := *shadow || engine.Config().IsShadow()
+
+	if *logAudit {
+		src := "cli:check"
+		if isShadow {
+			src = "cli:check:shadow"
+		}
+		_, _ = ledger.Append(src, dec, elapsedMs, nil)
+	}
+
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(dec)
+	} else {
+		if isShadow && dec.Action != policy.ActionAllow {
+			fmt.Fprintln(os.Stderr, "[SHADOW MODE — observe only, not blocking]")
+		}
+		printDecision(os.Stdout, dec, elapsedMs)
+	}
+
+	if isShadow {
+		return 0
+	}
+	switch dec.Action {
+	case policy.ActionDeny:
+		return 10
+	case policy.ActionConfirm:
+		return 11
+	default:
+		return 0
+	}
+}
+
+func runExec(args []string) int {
+	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
+	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
+	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
+	redactOut := fs.Bool("redact", false, "redact leaked secrets from stdout/stderr before printing")
+	useSandbox := fs.Bool("sandbox", false, "run inside OS kernel sandbox (macOS Seatbelt / Linux bwrap+Landlock)")
+	noNet := fs.Bool("no-net", false, "block outbound network connections when --sandbox is enabled")
+	noLocalhost := fs.Bool("no-localhost", false, "also block localhost sockets when --sandbox --no-net is enabled")
+	var allowHosts multiStringFlag
+	fs.Var(&allowHosts, "allow-host", "domain allowlist for local egress proxy inside --sandbox (repeatable, e.g. api.github.com)")
+	nonInteractive := fs.Bool("non-interactive", false, "deny commands requiring confirmation")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	rest := fs.Args()
+	if len(rest) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: fencectl exec [--sandbox] [--no-net] [--profile strict] [--redact] [--workspace dir] -- <command...>")
+		return 2
+	}
+
+	cmdStr := strings.Join(rest, " ")
+	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 2
+	}
+
+	dec := engine.EvaluateCommand(cmdStr)
+	if dec.Action == policy.ActionDeny {
+		_, _ = ledger.Append("cli:exec", dec, 0, nil)
+		printDecision(os.Stderr, dec, 0)
+		return 10
+	}
+	if dec.Action == policy.ActionConfirm {
+		printDecision(os.Stderr, dec, 0)
+		if *nonInteractive || !confirmPrompt(os.Stdin, os.Stderr) {
+			dec.Action = policy.ActionDeny
+			_, _ = ledger.Append("cli:exec", dec, 0, nil)
+			fmt.Fprintln(os.Stderr, "fencectl: execution aborted.")
+			return 11
+		}
+	}
+
+	start := time.Now()
+	var outBuf, errBuf bytes.Buffer
+	var stdoutW io.Writer = os.Stdout
+	var stderrW io.Writer = os.Stderr
+	if *redactOut {
+		stdoutW = &outBuf
+		stderrW = &errBuf
+	}
+
+	exitCode := 0
+	execArgv := rest
+	if len(rest) == 1 && strings.ContainsAny(rest[0], " \t|&;<>()$`\"'") {
+		execArgv = []string{"sh", "-c", rest[0]}
+	}
+	if *useSandbox {
+		ws := engine.Config().WorkspaceRoot
+		if strings.TrimSpace(*workspace) != "" {
+			ws = *workspace
+		}
+		sbRes, sbErr := sandbox.Run(context.Background(), sandbox.Options{
+			WorkspaceRoot: ws,
+			NoNet:         *noNet,
+			NoLocalhost:   *noLocalhost,
+			AllowHosts:    allowHosts,
+		}, execArgv, os.Stdin, stdoutW, stderrW)
+		if sbErr != nil {
+			fmt.Fprintf(os.Stderr, "fencectl sandbox error: %v\n", sbErr)
+			exitCode = sbRes.ExitCode
+			if exitCode == 0 {
+				exitCode = 2
+			}
+		} else {
+			exitCode = sbRes.ExitCode
+		}
+	} else {
+		c := exec.Command(execArgv[0], execArgv[1:]...)
+		c.Stdin = os.Stdin
+		c.Stdout = stdoutW
+		c.Stderr = stderrW
+		if runErr := c.Run(); runErr != nil {
+			if ee, ok := runErr.(*exec.ExitError); ok {
+				exitCode = ee.ExitCode()
+			} else {
+				exitCode = 1
+			}
+		}
+	}
+	elapsedMs := time.Since(start).Milliseconds()
+
+	if *redactOut {
+		outRes := redact.Text(outBuf.String())
+		errRes := redact.Text(errBuf.String())
+		_, _ = io.WriteString(os.Stdout, outRes.Text)
+		_, _ = io.WriteString(os.Stderr, errRes.Text)
+		if outRes.Total+errRes.Total > 0 {
+			fmt.Fprintf(os.Stderr, "fencectl: redacted %d secret(s) from command output\n", outRes.Total+errRes.Total)
+		}
+	}
+
+	source := "cli:exec"
+	if *useSandbox {
+		source = "cli:exec:sandbox"
+	}
+	_, _ = ledger.Append(source, dec, elapsedMs, &exitCode)
+	return exitCode
+}
+
+func runSandbox(args []string) int {
+	fs := flag.NewFlagSet("sandbox", flag.ContinueOnError)
+	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
+	workspace := fs.String("workspace", "", "workspace root allowed for writes (defaults to cwd)")
+	noNet := fs.Bool("no-net", false, "block outbound network sockets (allow loopback/unix only)")
+	noLocalhost := fs.Bool("no-localhost", false, "also block localhost sockets when --no-net is enabled")
+	var allowHosts multiStringFlag
+	fs.Var(&allowHosts, "allow-host", "domain allowlist for local HTTP/HTTPS CONNECT egress proxy (repeatable, e.g. *.npmjs.org)")
+	redactOut := fs.Bool("redact", false, "redact leaked secrets from stdout/stderr")
+	skipAST := fs.Bool("skip-ast", false, "skip pre-execution AST check and enforce OS kernel sandbox only")
+	printProf := fs.Bool("print-profile", false, "print generated OS sandbox profile and exit")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 2
+	}
+
+	ws := engine.Config().WorkspaceRoot
+	if strings.TrimSpace(*workspace) != "" {
+		ws = *workspace
+	}
+	opts := sandbox.Options{
+		WorkspaceRoot: ws,
+		NoNet:         *noNet,
+		NoLocalhost:   *noLocalhost,
+		AllowHosts:    allowHosts,
+	}
+
+	if *printProf {
+		norm, err := sandbox.Normalize(opts)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sandbox profile error: %v\n", err)
+			return 2
+		}
+		fmt.Printf("# Backend: %s\n", sandbox.BackendName())
+		fmt.Print(sandbox.BuildSeatbeltProfile(norm))
+		return 0
+	}
+
+	argv := fs.Args()
+	if len(argv) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: fencectl sandbox [--workspace dir] [--no-net] [--redact] [--print-profile] -- <cmd...>")
+		return 2
+	}
+
+	cmdStr := strings.Join(argv, " ")
+	var dec policy.Decision
+	if *skipAST {
+		dec = policy.Decision{Action: policy.ActionAllow, Command: cmdStr}
+	} else {
+		dec = engine.EvaluateCommand(cmdStr)
+		if dec.Action == policy.ActionDeny {
+			_, _ = ledger.Append("cli:sandbox", dec, 0, nil)
+			printDecision(os.Stderr, dec, 0)
+			return 10
+		}
+	}
+
+	start := time.Now()
+	var outBuf, errBuf bytes.Buffer
+	var stdoutW io.Writer = os.Stdout
+	var stderrW io.Writer = os.Stderr
+	if *redactOut {
+		stdoutW = &outBuf
+		stderrW = &errBuf
+	}
+
+	res, sbErr := sandbox.Run(context.Background(), opts, argv, os.Stdin, stdoutW, stderrW)
+	elapsedMs := time.Since(start).Milliseconds()
+
+	if *redactOut {
+		outRes := redact.Text(outBuf.String())
+		errRes := redact.Text(errBuf.String())
+		_, _ = io.WriteString(os.Stdout, outRes.Text)
+		_, _ = io.WriteString(os.Stderr, errRes.Text)
+		if outRes.Total+errRes.Total > 0 {
+			fmt.Fprintf(os.Stderr, "fencectl: redacted %d secret(s) from sandboxed output\n", outRes.Total+errRes.Total)
+		}
+	}
+
+	if sbErr != nil {
+		fmt.Fprintf(os.Stderr, "fencectl sandbox error (%s): %v\n", res.Backend, sbErr)
+	}
+	exitCode := res.ExitCode
+	_, _ = ledger.Append("cli:sandbox:"+res.Backend, dec, elapsedMs, &exitCode)
+	return exitCode
+}
+
+func runLandlockChild(args []string) int {
+	if len(args) < 4 || args[2] != "--" {
+		fmt.Fprintln(os.Stderr, "internal error: invalid __landlock-exec args")
+		return 2
+	}
+	if err := sandbox.ApplyLandlockAndExec(args[0], args[1], args[3:]); err != nil {
+		fmt.Fprintf(os.Stderr, "fencectl landlock error: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runHook(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: fencectl hook <claude|codex|gemini|antigravity|cursor|pi|opencode|generic> [--profile strict] [--workspace dir] [--stateless]")
+		return 2
+	}
+	agent := args[0]
+	fs := flag.NewFlagSet("hook", flag.ContinueOnError)
+	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
+	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
+	statePath := fs.String("state", "", "override path to stateful defense store")
+	stateless := fs.Bool("stateless", false, "disable cross-step circuit-breaker and secret taint tracking")
+	shadow := fs.Bool("shadow", false, "observe-only shadow mode (audit findings to ledger without blocking tool execution)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 2
+	}
+	if *shadow {
+		engine.Config().Mode = "shadow"
+	}
+	var store *state.Store
+	if !*stateless {
+		store = state.Open(*statePath)
+	}
+	return hook.HandleWithState(agent, os.Stdin, os.Stdout, os.Stderr, engine, ledger, store)
+}
+
+func runMCPProxy(args []string) int {
+	fs := flag.NewFlagSet("mcp-proxy", flag.ContinueOnError)
+	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
+	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
+	name := fs.String("name", "", "server identifier for .fencectl.lock rug-pull pinning")
+	lockPath := fs.String("lock", "", "override lockfile path (defaults to .fencectl.lock)")
+	upstreamURL := fs.String("upstream", "", "remote Streamable HTTP/SSE MCP server URL (switches to HTTP proxy mode)")
+	listenAddr := fs.String("listen", "127.0.0.1:8787", "local listen address for HTTP/SSE MCP proxy mode")
+	strictConfirm := fs.Bool("strict-confirm", true, "block tools/call requiring confirmation in headless mode")
+	redactOut := fs.Bool("redact", true, "redact leaked secrets from upstream MCP server responses")
+	readOnly := fs.Bool("read-only", false, "deny mutating MCP tools/call operations (write/edit/delete/exec/push)")
+	allowSampling := fs.Bool("allow-sampling", false, "allow MCP server->client sampling/createMessage requests")
+	allowElicitation := fs.Bool("allow-elicitation", false, "allow MCP server->client elicitation/create requests")
+	maxRespBytes := fs.Int("max-response-bytes", 1024*1024, "maximum MCP response size in bytes")
+	useSandbox := fs.Bool("sandbox", false, "run local stdio upstream MCP server inside OS kernel sandbox (Seatbelt / bwrap+Landlock)")
+	noNet := fs.Bool("no-net", false, "block outbound network sockets for sandboxed MCP server (requires --sandbox)")
+	noLocalhost := fs.Bool("no-localhost", false, "also block localhost sockets for sandboxed MCP server (requires --sandbox --no-net)")
+	var allowHosts multiStringFlag
+	fs.Var(&allowHosts, "allow-host", "domain allowlist for egress proxy inside sandboxed MCP server (repeatable)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	upstream := fs.Args()
+	if strings.TrimSpace(*upstreamURL) == "" && len(upstream) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: fencectl mcp-proxy [--sandbox] [--no-net] [--allow-host h] [--read-only] [--upstream https://...] -- <upstream-mcp-cmd...>")
+		return 2
+	}
+
+	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 2
+	}
+
+	lp := *lockPath
+	if lp == "" {
+		lp = engine.Config().LockFilePath
+	}
+
+	p := &mcpguard.Proxy{
+		ServerKey:        *name,
+		Engine:           engine,
+		Ledger:           ledger,
+		LockPath:         lp,
+		StrictConfirm:    *strictConfirm,
+		RedactOutput:     *redactOut,
+		ReadOnly:         *readOnly,
+		AllowSampling:    *allowSampling,
+		AllowElicitation: *allowElicitation,
+		MaxResponseBytes: *maxRespBytes,
+	}
+	if *useSandbox {
+		ws := engine.Config().WorkspaceRoot
+		if strings.TrimSpace(*workspace) != "" {
+			ws = *workspace
+		}
+		p.Sandbox = &sandbox.Options{
+			WorkspaceRoot: ws,
+			NoNet:         *noNet,
+			NoLocalhost:   *noLocalhost,
+			AllowHosts:    allowHosts,
+		}
+	}
+
+	if strings.TrimSpace(*upstreamURL) != "" {
+		hp := &mcpguard.HTTPProxy{
+			UpstreamURL: strings.TrimSpace(*upstreamURL),
+			ListenAddr:  *listenAddr,
+			Proxy:       p,
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		fmt.Fprintf(os.Stderr, "fencectl mcp-proxy (HTTP/SSE) listening on http://%s -> %s (read_only=%v)\n", hp.ListenAddr, hp.UpstreamURL, *readOnly)
+		if err := hp.ListenAndServe(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "fencectl mcp-proxy http error: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
+	if err := p.Run(context.Background(), os.Stdin, os.Stdout, os.Stderr, upstream); err != nil {
+		fmt.Fprintf(os.Stderr, "fencectl mcp-proxy error: %v\n", err)
+		return 1
+	}
+	return 0
+}

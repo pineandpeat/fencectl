@@ -82,20 +82,21 @@ func DetectAll(homeDir, projectDir string) []AgentInfo {
 		homePaths  []string
 		projPaths  []string
 		hookConfig string
+		globalHook string
 		method     string
 	}{
-		{"claude", "Claude Code", []string{"claude"}, []string{".claude"}, []string{".claude/settings.json", "CLAUDE.md"}, filepath.Join(projectDir, ".claude", "settings.json"), "fencectl install claude"},
-		{"codex", "OpenAI Codex CLI", []string{"codex"}, []string{".codex"}, []string{".codex/hooks.json", "AGENTS.md"}, filepath.Join(projectDir, ".codex", "hooks.json"), "fencectl install codex"},
-		{"gemini", "Gemini CLI", []string{"gemini"}, []string{".gemini"}, []string{".gemini/settings.json", "GEMINI.md"}, filepath.Join(projectDir, ".gemini", "settings.json"), "fencectl install gemini"},
-		{"antigravity", "Antigravity (agy)", []string{"agy"}, []string{".gemini/config", ".gemini/antigravity"}, []string{".agents", ".agent", "hooks.json"}, filepath.Join(projectDir, ".agents", "hooks.json"), "fencectl install antigravity"},
-		{"pi", "Pi (pi-coding-agent)", []string{"pi"}, []string{".pi"}, []string{".pi/extensions"}, filepath.Join(projectDir, ".pi", "extensions", "fencectl-guard.ts"), "fencectl install pi"},
-		{"t3-code", "T3 Code", []string{"t3", "t3-code"}, []string{".t3"}, []string{".t3"}, filepath.Join(homeDir, ".t3", "userdata", "settings.json"), "fencectl mcp-proxy (wrap MCP servers in T3 Settings)"},
-		{"cursor", "Cursor", []string{"cursor"}, []string{".cursor"}, []string{".cursor/hooks.json", ".cursorrules"}, filepath.Join(projectDir, ".cursor", "hooks.json"), "fencectl install cursor"},
-		{"windsurf", "Windsurf", []string{"windsurf"}, []string{".codeium/windsurf"}, []string{".windsurfrules", ".windsurf"}, filepath.Join(homeDir, ".codeium", "windsurf", "mcp_config.json"), "fencectl mcp-proxy + fencectl scan"},
-		{"copilot", "GitHub Copilot / VS Code", []string{"gh"}, []string{".vscode"}, []string{".github/copilot-instructions.md", ".vscode/mcp.json"}, filepath.Join(projectDir, ".vscode", "mcp.json"), "fencectl mcp-proxy + GitHub Action"},
-		{"opencode", "OpenCode", []string{"opencode"}, []string{".config/opencode"}, []string{"opencode.json", ".opencode"}, filepath.Join(projectDir, "opencode.json"), "fencectl mcp-proxy + fencectl exec"},
-		{"cline-roo", "Cline / Roo Code", nil, nil, []string{".clinerules", ".roorules", ".roo/mcp.json"}, filepath.Join(projectDir, ".roo", "mcp.json"), "fencectl mcp-proxy + fencectl scan"},
-		{"grok-aider", "Grok Build / Aider", []string{"grok", "aider"}, []string{".grok"}, []string{".grok", ".aider.conf.yml"}, filepath.Join(projectDir, ".git", "hooks", "pre-commit"), "fencectl install git-hook + fencectl exec"},
+		{"claude", "Claude Code", []string{"claude"}, []string{".claude"}, []string{".claude/settings.json", "CLAUDE.md"}, filepath.Join(projectDir, ".claude", "settings.json"), filepath.Join(homeDir, ".claude", "settings.json"), "fencectl install claude [--global]"},
+		{"codex", "OpenAI Codex CLI", []string{"codex"}, []string{".codex"}, []string{".codex/hooks.json", "AGENTS.md"}, filepath.Join(projectDir, ".codex", "hooks.json"), filepath.Join(homeDir, ".codex", "hooks.json"), "fencectl install codex [--global]"},
+		{"gemini", "Gemini CLI", []string{"gemini"}, []string{".gemini"}, []string{".gemini/settings.json", "GEMINI.md"}, filepath.Join(projectDir, ".gemini", "settings.json"), filepath.Join(homeDir, ".gemini", "settings.json"), "fencectl install gemini [--global]"},
+		{"antigravity", "Antigravity (agy)", []string{"agy"}, []string{".gemini/config", ".gemini/antigravity"}, []string{".agents", ".agent", "hooks.json"}, filepath.Join(projectDir, ".agents", "hooks.json"), filepath.Join(homeDir, ".gemini", "antigravity", "hooks.json"), "fencectl install antigravity [--global]"},
+		{"pi", "Pi (pi-coding-agent)", []string{"pi"}, []string{".pi"}, []string{".pi/extensions"}, filepath.Join(projectDir, ".pi", "extensions", "fencectl-guard.ts"), filepath.Join(homeDir, ".pi", "extensions", "fencectl-guard.ts"), "fencectl install pi [--global]"},
+		{"t3-code", "T3 Code", []string{"t3", "t3-code"}, []string{".t3"}, []string{".t3"}, filepath.Join(homeDir, ".t3", "userdata", "settings.json"), "", "fencectl mcp-proxy --sandbox (wrap MCP servers in T3 Settings)"},
+		{"cursor", "Cursor", []string{"cursor"}, []string{".cursor"}, []string{".cursor/hooks.json", ".cursorrules"}, filepath.Join(projectDir, ".cursor", "hooks.json"), filepath.Join(homeDir, ".cursor", "hooks.json"), "fencectl install cursor [--global]"},
+		{"windsurf", "Windsurf", []string{"windsurf"}, []string{".codeium/windsurf"}, []string{".windsurfrules", ".windsurf"}, filepath.Join(homeDir, ".codeium", "windsurf", "mcp_config.json"), "", "fencectl mcp-proxy --sandbox + fencectl scan"},
+		{"copilot", "GitHub Copilot / VS Code", []string{"gh"}, []string{".vscode"}, []string{".github/copilot-instructions.md", ".vscode/mcp.json"}, filepath.Join(projectDir, ".vscode", "mcp.json"), "", "fencectl mcp-proxy --sandbox + GitHub Action"},
+		{"opencode", "OpenCode", []string{"opencode"}, []string{".config/opencode"}, []string{"opencode.json", ".opencode"}, filepath.Join(projectDir, "opencode.json"), "", "fencectl mcp-proxy --sandbox + fencectl exec"},
+		{"cline-roo", "Cline / Roo Code", nil, nil, []string{".clinerules", ".roorules", ".roo/mcp.json"}, filepath.Join(projectDir, ".roo", "mcp.json"), "", "fencectl mcp-proxy --sandbox + fencectl scan"},
+		{"grok-aider", "Grok Build / Aider", []string{"grok", "aider"}, []string{".grok"}, []string{".grok", ".aider.conf.yml"}, filepath.Join(projectDir, ".git", "hooks", "pre-commit"), "", "fencectl install git-hook + fencectl exec"},
 	}
 
 	var out []AgentInfo
@@ -124,7 +125,7 @@ func DetectAll(homeDir, projectDir string) []AgentInfo {
 			}
 		}
 
-		protected := fileContainsFencectl(s.hookConfig)
+		protected := fileContainsFencectl(s.hookConfig) || fileContainsFencectl(s.globalHook)
 		out = append(out, AgentInfo{
 			ID:            s.id,
 			Name:          s.name,
@@ -206,6 +207,204 @@ func Install(target, projectDir string) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("unknown install target %q (supported: claude, codex, gemini, antigravity, cursor, pi, git-hook, all)", target)
 	}
+}
+
+// InstallGlobal writes or safely merges fencectl hooks into the user's global home config directories
+// (~/.claude/settings.json, ~/.codex/hooks.json, ~/.gemini/settings.json, ~/.gemini/antigravity/hooks.json,
+// ~/.cursor/hooks.json, ~/.pi/extensions/fencectl-guard.ts) so every repository is protected automatically.
+func InstallGlobal(target, homeDir string) ([]string, error) {
+	if homeDir == "" {
+		var err error
+		homeDir, err = os.UserHomeDir()
+		if err != nil || homeDir == "" {
+			return nil, fmt.Errorf("resolve home directory: %w", err)
+		}
+	}
+	t := strings.ToLower(strings.TrimSpace(target))
+	if t == "all" {
+		var written []string
+		for _, sub := range []string{"claude", "codex", "gemini", "antigravity", "cursor", "pi"} {
+			files, err := InstallGlobal(sub, homeDir)
+			if err != nil {
+				return written, err
+			}
+			written = append(written, files...)
+		}
+		return written, nil
+	}
+
+	switch t {
+	case "claude":
+		p := filepath.Join(homeDir, ".claude", "settings.json")
+		err := mergeHookJSON(p, "PreToolUse", "Bash|Read|Write|Edit|MultiEdit|WebFetch", "fencectl hook claude")
+		return []string{p}, err
+	case "codex":
+		p := filepath.Join(homeDir, ".codex", "hooks.json")
+		err := mergeHookJSON(p, "BeforeTool", "bash|shell|read_file|write_file|edit_file|web_fetch", "fencectl hook codex")
+		return []string{p}, err
+	case "gemini":
+		p := filepath.Join(homeDir, ".gemini", "settings.json")
+		err := mergeHookJSON(p, "BeforeTool", "run_shell_command|read_file|write_file|replace|web_fetch", "fencectl hook gemini")
+		return []string{p}, err
+	case "antigravity", "agy":
+		p := filepath.Join(homeDir, ".gemini", "antigravity", "hooks.json")
+		err := mergeHookJSON(p, "BeforeTool", "run_command|read_file|write_file|edit_file|read_url_content", "fencectl hook antigravity")
+		return []string{p}, err
+	case "cursor":
+		p := filepath.Join(homeDir, ".cursor", "hooks.json")
+		err := mergeHookJSON(p, "BeforeTool", "bash|shell|read|write|edit|web_fetch", "fencectl hook cursor")
+		return []string{p}, err
+	case "pi":
+		p := filepath.Join(homeDir, ".pi", "extensions", "fencectl-guard.ts")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(p, []byte(PiExtensionTemplate), 0o644); err != nil {
+			return nil, err
+		}
+		return []string{p}, nil
+	default:
+		return nil, fmt.Errorf("unknown global install target %q (supported: claude, codex, gemini, antigravity, cursor, pi, all)", target)
+	}
+}
+
+// Uninstall cleanly removes only fencectl-managed hook entries (preserving all unrelated user settings
+// and hooks) from either projectDir or global homeDir.
+func Uninstall(target, projectDir string, global bool, homeDir string) ([]string, error) {
+	baseDir := projectDir
+	if global {
+		if homeDir == "" {
+			var err error
+			homeDir, err = os.UserHomeDir()
+			if err != nil || homeDir == "" {
+				return nil, fmt.Errorf("resolve home directory: %w", err)
+			}
+		}
+		baseDir = homeDir
+	} else if baseDir == "" {
+		baseDir = "."
+	}
+
+	t := strings.ToLower(strings.TrimSpace(target))
+	if t == "all" {
+		subs := []string{"claude", "codex", "gemini", "antigravity", "cursor", "pi"}
+		if !global {
+			subs = append(subs, "git-hook")
+		}
+		var modified []string
+		for _, sub := range subs {
+			files, err := Uninstall(sub, projectDir, global, homeDir)
+			if err != nil {
+				return modified, err
+			}
+			modified = append(modified, files...)
+		}
+		return modified, nil
+	}
+
+	switch t {
+	case "claude":
+		p := filepath.Join(baseDir, ".claude", "settings.json")
+		return removeHookJSONIfChanged(p, "PreToolUse", "fencectl hook claude")
+	case "codex":
+		p := filepath.Join(baseDir, ".codex", "hooks.json")
+		return removeHookJSONIfChanged(p, "BeforeTool", "fencectl hook codex")
+	case "gemini":
+		p := filepath.Join(baseDir, ".gemini", "settings.json")
+		return removeHookJSONIfChanged(p, "BeforeTool", "fencectl hook gemini")
+	case "antigravity", "agy":
+		p := filepath.Join(baseDir, ".agents", "hooks.json")
+		if global {
+			p = filepath.Join(baseDir, ".gemini", "antigravity", "hooks.json")
+		}
+		return removeHookJSONIfChanged(p, "BeforeTool", "fencectl hook antigravity")
+	case "cursor":
+		p := filepath.Join(baseDir, ".cursor", "hooks.json")
+		return removeHookJSONIfChanged(p, "BeforeTool", "fencectl hook cursor")
+	case "pi":
+		p := filepath.Join(baseDir, ".pi", "extensions", "fencectl-guard.ts")
+		if _, err := os.Stat(p); err != nil {
+			if os.IsNotExist(err) {
+				return nil, nil
+			}
+			return nil, err
+		}
+		if err := os.Remove(p); err != nil {
+			return nil, err
+		}
+		return []string{p}, nil
+	case "git-hook":
+		if global {
+			return nil, nil
+		}
+		p := filepath.Join(baseDir, ".git", "hooks", "pre-commit")
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil, nil
+			}
+			return nil, err
+		}
+		if !strings.Contains(string(raw), "Installed by fencectl") {
+			return nil, nil
+		}
+		if err := os.Remove(p); err != nil {
+			return nil, err
+		}
+		return []string{p}, nil
+	default:
+		return nil, fmt.Errorf("unknown uninstall target %q (supported: claude, codex, gemini, antigravity, cursor, pi, git-hook, all)", target)
+	}
+}
+
+func removeHookJSONIfChanged(filePath, eventName, command string) ([]string, error) {
+	raw, err := os.ReadFile(filePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return nil, nil
+	}
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return nil, fmt.Errorf("existing %s is not valid JSON: %w", filePath, err)
+	}
+	hooksObj, ok := root["hooks"].(map[string]any)
+	if !ok {
+		return nil, nil
+	}
+	existingList, ok := hooksObj[eventName].([]any)
+	if !ok {
+		return nil, nil
+	}
+	kept := make([]any, 0, len(existingList))
+	removed := false
+	for _, item := range existingList {
+		b, _ := json.Marshal(item)
+		if strings.Contains(string(b), command) {
+			removed = true
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if !removed {
+		return nil, nil
+	}
+	if len(kept) == 0 {
+		delete(hooksObj, eventName)
+	} else {
+		hooksObj[eventName] = kept
+	}
+	if len(hooksObj) == 0 {
+		delete(root, "hooks")
+	}
+	if err := writeFormattedJSON(filePath, root); err != nil {
+		return nil, err
+	}
+	return []string{filePath}, nil
 }
 
 func mergeHookJSON(filePath, eventName, matcher, command string) error {

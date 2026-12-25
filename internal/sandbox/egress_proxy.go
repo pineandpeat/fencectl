@@ -101,9 +101,13 @@ func (ep *EgressProxy) untrackConn(c net.Conn) {
 
 // IsHostAllowed checks whether host matches at least one entry in AllowedHosts.
 // Supports exact matches ("api.github.com") and wildcard subdomains ("*.npmjs.org").
+// Rejects null bytes, ASCII control characters, and embedded whitespace (CVE-2026 null-byte host smuggling).
 func (ep *EgressProxy) IsHostAllowed(host string) bool {
+	if hasControlOrNull(host) {
+		return false
+	}
 	h := strings.ToLower(strings.TrimSpace(host))
-	if h == "" {
+	if h == "" || strings.ContainsAny(h, " \t\r\n/@\\") {
 		return false
 	}
 	if bare, _, err := net.SplitHostPort(h); err == nil {
@@ -121,6 +125,15 @@ func (ep *EgressProxy) IsHostAllowed(host string) bool {
 				return true
 			}
 		} else if h == p {
+			return true
+		}
+	}
+	return false
+}
+
+func hasControlOrNull(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
 			return true
 		}
 	}

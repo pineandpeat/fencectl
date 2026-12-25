@@ -112,20 +112,53 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 	if isShell {
 		cmdStr = extractFirstString(args, "command", "CommandLine", "cmd", "script", "input")
 		dec = engine.EvaluateCommand(cmdStr)
+		if bypassFindings := policy.CheckSandboxDisableArgs(toolName, args); len(bypassFindings) > 0 {
+			for _, bf := range bypassFindings {
+				dec.Findings = append(dec.Findings, bf)
+				dec.Action = policy.MaxAction(dec.Action, bf.Action)
+			}
+		}
 	} else {
 		dec = engine.EvaluateToolCall(toolName, args)
 	}
 
-	isMutating, isEgress, touchedSecret, secretSource := classifyHookAction(toolLower, cmdStr, args, dec)
-	if store != nil {
-		dec = store.EvaluateAndRecord(sessionID, dec, isMutating, isEgress, touchedSecret, secretSource, time.Now())
+	shadow := engine != nil && engine.Config().IsShadow()
+	if !shadow {
+		isMutating, isEgress, touchedSecret, secretSource := classifyHookAction(toolLower, cmdStr, args, dec)
+		if store != nil {
+			dec = store.EvaluateAndRecord(sessionID, dec, isMutating, isEgress, touchedSecret, secretSource, time.Now())
+		}
 	}
 
 	if ledger != nil {
-		_, _ = ledger.Append("hook:"+dialect+":"+toolName, dec, 0, nil)
+		source := "hook:" + dialect + ":" + toolName
+		if shadow {
+			source = "hook:shadow:" + dialect + ":" + toolName
+		}
+		_, _ = ledger.Append(source, dec, 0, nil)
 	}
 
 	reason := formatDecisionReason(dec)
+	if shadow {
+		if dec.Action != policy.ActionAllow {
+			fmt.Fprintf(stderr, "[SHADOW %s] %s\n", strings.ToUpper(string(dec.Action)), reason)
+		}
+		switch dialect {
+		case "claude":
+			return 0
+		case "pi":
+			_ = json.NewEncoder(stdout).Encode(PiOutput{
+				Block:     false,
+				Reason:    "[shadow] " + reason,
+				Terminate: false,
+				Action:    string(policy.ActionAllow),
+			})
+			return 0
+		default:
+			_ = json.NewEncoder(stdout).Encode(dec)
+			return 0
+		}
+	}
 
 	// Handle Claude Code PreToolUse contract: on ALLOW, exit 0 with empty stdout so
 	// fencectl never overrides or bypasses Claude Code's native interactive approval prompts.

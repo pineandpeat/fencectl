@@ -4,9 +4,7 @@ package sandbox
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -122,62 +120,51 @@ func BuildBwrapArgs(opts Options, argv []string) []string {
 	return args
 }
 
-func runPlatform(ctx context.Context, opts Options, argv []string, stdin io.Reader, stdout, stderr io.Writer) (Result, error) {
+func preparePlatform(ctx context.Context, opts Options, argv []string) (*PreparedCommand, error) {
 	if bwrapPath, err := exec.LookPath("bwrap"); err == nil {
 		bwrapArgs := BuildBwrapArgs(opts, argv)
 		cmd := exec.CommandContext(ctx, bwrapPath, bwrapArgs...)
 		cmd.Env = buildSandboxEnv(os.Environ(), "", opts.NoNet, opts.EgressProxyAddr)
-		cmd.Stdin = stdin
-		cmd.Stdout = stdout
-		cmd.Stderr = stderr
-		err := cmd.Run()
-		if err == nil {
-			return Result{Backend: "linux-bwrap", ExitCode: 0}, nil
-		}
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return Result{Backend: "linux-bwrap", ExitCode: exitErr.ExitCode()}, nil
-		}
-		return Result{Backend: "linux-bwrap", ExitCode: 1}, err
+		return &PreparedCommand{
+			Cmd:     cmd,
+			Backend: "linux-bwrap",
+		}, nil
 	}
 
 	// Fallback: pure Go Landlock LSM self-reexec (requires Linux 5.13+, zero external binaries).
 	if !landlockSupported() {
-		return Result{Backend: "linux-unsupported", ExitCode: 2}, fmt.Errorf("linux sandbox requires bubblewrap (`bwrap`) or Linux kernel >= 5.13 with Landlock enabled")
+		return nil, fmt.Errorf("linux sandbox requires bubblewrap (`bwrap`) or Linux kernel >= 5.13 with Landlock enabled")
 	}
 	if opts.NoNet {
-		return Result{Backend: "linux-landlock", ExitCode: 2}, fmt.Errorf("--no-net on Linux requires `bwrap` (network namespace isolation); install bubblewrap or omit --no-net")
+		return nil, fmt.Errorf("--no-net on Linux requires `bwrap` (network namespace isolation); install bubblewrap or omit --no-net")
 	}
 
+	var cleanup func()
 	tmpDir := opts.TempDir
 	if tmpDir == "" {
 		created, err := os.MkdirTemp("", "fencectl-ll-*")
 		if err != nil {
-			return Result{Backend: "linux-landlock", ExitCode: 2}, fmt.Errorf("create landlock temp dir: %w", err)
+			return nil, fmt.Errorf("create landlock temp dir: %w", err)
 		}
-		defer os.RemoveAll(created)
+		cleanup = func() { _ = os.RemoveAll(created) }
 		tmpDir = created
 	}
 
 	selfExe, err := os.Executable()
 	if err != nil {
-		return Result{Backend: "linux-landlock", ExitCode: 2}, err
+		if cleanup != nil {
+			cleanup()
+		}
+		return nil, err
 	}
 	reexecArgs := append([]string{"__landlock-exec", opts.WorkspaceRoot, tmpDir, "--"}, argv...)
 	cmd := exec.CommandContext(ctx, selfExe, reexecArgs...)
 	cmd.Env = buildSandboxEnv(os.Environ(), tmpDir, opts.NoNet, opts.EgressProxyAddr)
-	cmd.Stdin = stdin
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	err = cmd.Run()
-	if err == nil {
-		return Result{Backend: "linux-landlock", ExitCode: 0}, nil
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return Result{Backend: "linux-landlock", ExitCode: exitErr.ExitCode()}, nil
-	}
-	return Result{Backend: "linux-landlock", ExitCode: 1}, err
+	return &PreparedCommand{
+		Cmd:     cmd,
+		Backend: "linux-landlock",
+		Cleanup: cleanup,
+	}, nil
 }
 
 // ApplyLandlockAndExec restricts the current process to read-only system paths + read-write

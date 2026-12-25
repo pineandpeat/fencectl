@@ -133,12 +133,15 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 		switch kind {
 		case targetInstruction:
 			report.Findings = append(report.Findings, ScanPromptInjection(relSlash, text)...)
+			report.Findings = append(report.Findings, ScanAgentFileSecrets(relSlash, text)...)
 		case targetJSONConfig:
 			report.Findings = append(report.Findings, ScanAgentJSONConfig(relSlash, text, engine)...)
 			report.Findings = append(report.Findings, ScanPromptInjection(relSlash, text)...)
+			report.Findings = append(report.Findings, ScanAgentFileSecrets(relSlash, text)...)
 		case targetTOMLOrYAML:
 			report.Findings = append(report.Findings, ScanRawTOMLOrYAMLConfig(relSlash, text)...)
 			report.Findings = append(report.Findings, ScanPromptInjection(relSlash, text)...)
+			report.Findings = append(report.Findings, ScanAgentFileSecrets(relSlash, text)...)
 		case targetPiExtension:
 			report.Findings = append(report.Findings, ScanPiExtension(relSlash, text)...)
 		case targetPackageJSON:

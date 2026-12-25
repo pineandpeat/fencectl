@@ -104,6 +104,7 @@ func MergeMonotonic(global, repo *Config) (*Config, []DowngradeAttempt) {
 		APIVersion:     apiVer,
 		Version:        maxInt(g.Version, r.Version),
 		Profile:        stricterProfile(g.Profile, r.Profile),
+		Mode:           stricterMode(g.Mode, r.Mode),
 		DefaultAction:  MaxAction(g.DefaultAction, r.DefaultAction),
 		FailClosed:     g.FailClosed || r.FailClosed,
 		StrictConfirm:  g.StrictConfirm || r.StrictConfirm,
@@ -141,6 +142,12 @@ func MergeMonotonic(global, repo *Config) (*Config, []DowngradeAttempt) {
 		attempts = append(attempts, DowngradeAttempt{
 			Field:  "strict_confirm",
 			Detail: "repository config tried to disable strict_confirm; preserved global strict_confirm=true",
+		})
+	}
+	if !g.IsShadow() && r.IsShadow() {
+		attempts = append(attempts, DowngradeAttempt{
+			Field:  "mode",
+			Detail: "repository config tried to downgrade mode to shadow; preserved global enforce mode",
 		})
 	}
 
@@ -216,6 +223,18 @@ func stricterProfile(a, b string) string {
 		return a
 	}
 	return "balanced"
+}
+
+func stricterMode(globalMode, repoMode string) string {
+	gm := strings.ToLower(strings.TrimSpace(globalMode))
+	rm := strings.ToLower(strings.TrimSpace(repoMode))
+	if gm == "shadow" && rm == "enforce" {
+		return "enforce"
+	}
+	if gm == "shadow" {
+		return "shadow"
+	}
+	return "enforce"
 }
 
 func maxInt(a, b int) int {

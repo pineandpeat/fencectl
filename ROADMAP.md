@@ -28,16 +28,20 @@ All 7 single-host defense layers and the frozen `v1` compatibility contract are 
 
 ---
 
-## Post-`v1.0.0` Evolution (`v1.x` & Architectural Next-Gen)
+## Focused Post-`v1.0.0` Roadmap (`v1.1.0` → `v1.3.0`)
 
-1. **Community Security Rule Packs (`fencectl pack`)**: Versioned, auditable rule bundles for cloud stacks (AWS/GCP/Azure/Kubernetes/Terraform), enterprise compliance, and emerging agent CVE regressions—still 100% local and deterministic.
-2. **IDE & Team CI Integrations**: First-class GitHub Code Scanning / GitLab / Buildkite templates, PR security provenance comments backed by `fencectl attest`, and lightweight status integration for VS Code / T3 Code / Antigravity / Claude Code.
-3. **Cross-Platform Kernel Parity**: Deepening Windows AppContainer / Job Object sandboxing alongside macOS Seatbelt and Linux Landlock, plus optional eBPF audit collectors for self-hosted CI runners.
-4. **Open Benchmark Standard**: Publishing the `fencectl` adversarial red-team corpus as an open, reproducible benchmark for evaluating any AI coding agent guardrail.
-5. **Next-Gen Multi-Agent Zero-Trust (Future Major Milestone, only when warranted)**:
-   - **Zero-Secret Broker**: Placeholder tokens in agent environments with real credentials injected strictly at the local egress proxy for allowlisted hosts, keeping raw secrets out of LLM context entirely.
-   - **Multi-Agent Capability Isolation**: Distinct least-privilege boundaries across parallel agents (`researcher`, `coder`, `reviewer`, `releaser`) to stop cross-agent privilege escalation.
-   - **Optional Local Control Daemon (`fencectld`)**: Unified cross-session taint tracking, live policy hot-reload, and SIEM/OpenTelemetry audit export—still 100% local-first and MIT open-source at the core.
+Every post-`v1.0.0` milestone is grounded in verified 2025–2026 real-world AI coding agent CVEs and developer adoption bottlenecks—keeping `fencectl` razor-sharp as a **single-binary, zero-cloud, local-first security foundation** without enterprise SaaS bloat:
+
+| Release | Theme | Concrete Deliverables | Target Eval |
+|---|---|---|---|
+| **`v1.1.0`** | **Sandboxed MCP, 2026 CVE Hardening & Zero-Friction Adoption** | • **`fencectl mcp-proxy --sandbox [--no-net \| --allow-host]`**: run untrusted local stdio MCP servers (`npx -y ...`) inside OS kernel isolation (Seatbelt / `bwrap`+Landlock) + bidirectional protocol firewall<br>• **2026 CVE Defense Pack**: block Claude Code `dangerouslyDisableSandbox: true` (`CVE-2026-42074`), reject `\x00` null-byte / control-char hostnames in `EgressProxy` & `WebFetch`, scan `CLAUDE.md`/`AGENTS.md`/`GEMINI.md`/`SKILL.md`/`.mcp.json` for hardcoded plaintext secrets, extend CBSE confirmation to `Makefile`/`Justfile`/`pyproject.toml`/`setup.py`/`.devcontainer/devcontainer.json`<br>• **Zero-Friction UX**: `fencectl install --global`, `fencectl uninstall [--global]`, and `--shadow` (audit-only observe mode before enforcing)<br>• **Architectural Refactor**: shared `internal/fsutil` (`Flock` + atomic writes), modular `policy/` & `cli/` packages, shared `sandbox.PrepareCommand` | **315+ cases** |
+| **`v1.2.0`** | **Zero-Secret Broker (`fencectl secret` + `--secret-broker`)** | • Local AES-256-GCM encrypted secret vault (`fencectl secret set/list/rm --host api.github.com`)<br>• **`fencectl sandbox --secret-broker`**: inject opaque placeholder tokens into sandboxed child env; dynamically swap placeholders for real credentials strictly inside `EgressProxy` only when outbound requests target the bound allowlisted domain, and scrub echoed secrets on response<br>• Guarantees raw API keys never enter sandboxed process memory or LLM context windows | **330+ cases** |
+| **`v1.3.0`** | **Cross-Platform Kernel Parity & Multi-Agent Role Profiles** | • **Windows Native Process Sandbox**: pure-Go Win32 Job Object (`KILL_ON_JOB_CLOSE`) + restricted process isolation for `fencectl sandbox` on Windows<br>• **Linux `seccomp-bpf` Syscall Hardening**: block high-risk host-escape syscalls (`ptrace`, `mount`, `bpf`, `kexec_load`, `unshare`) inside Linux sandbox<br>• **Lightweight Multi-Agent Role Profiles (`--role readonly \| coder \| reviewer`)**: least-privilege read/write/egress boundaries for parallel subagents without heavy enterprise RBAC | **345+ cases** |
+
+### Explicit Non-Goals (What We Intentionally Cut)
+- **No Cloud SaaS / Central RBAC / OAuth Identity Hub**: stays 100% local-first single binary.
+- **No Heavy MicroVM / Docker Orchestration**: stays 3ms daemon-free native OS confinement.
+- **No Bloated Static Rule-Pack Catalogs or General Code-Review AI**: stays strictly focused on deterministic security boundaries.
 
 ---
 

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pineandpeat/fencectl/internal/fsutil"
 	"github.com/pineandpeat/fencectl/internal/policy"
 )
 
@@ -93,7 +94,7 @@ func (l *Ledger) Append(source string, dec policy.Decision, durationMs int64, ex
 		return Entry{}, fmt.Errorf("create audit dir: %w", err)
 	}
 
-	unlock, err := lockFile(l.path)
+	unlock, err := fsutil.LockFile(l.path)
 	if err != nil {
 		return Entry{}, fmt.Errorf("lock audit ledger: %w", err)
 	}

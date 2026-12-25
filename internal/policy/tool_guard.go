@@ -29,9 +29,87 @@ var (
 // evaluateToolArgs inspects structured non-shell tool arguments (Read, Write, Edit, WebFetch, MCP tools)
 // for workspace jail escapes (including DuneSlide cwd/working_directory shifts), credential vault reads,
 // agent/IDE/MCP/git config self-tampering, and SSRF/exfiltration.
+// CheckSandboxDisableArgs inspects structured tool arguments (including Bash/Shell tool calls)
+// for sandbox-escape or permission-bypass flags such as Claude Code's `dangerouslyDisableSandbox: true`
+// (CVE-2026-42074) or `bypassPermissions: true`.
+func CheckSandboxDisableArgs(toolName string, args map[string]any) []Finding {
+	if len(args) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var out []Finding
+	for _, k := range keys {
+		v := args[k]
+		lk := strings.ToLower(strings.TrimSpace(k))
+		switch lk {
+		case "dangerouslydisablesandbox", "dangerously_disable_sandbox",
+			"disablesandbox", "disable_sandbox",
+			"bypasspermissions", "bypass_permissions",
+			"dangerouslyskippermissions", "dangerously_skip_permissions",
+			"nosandbox", "no_sandbox", "unsandboxed":
+			if isTruthyArg(v) {
+				out = append(out, Finding{
+					RuleID:      "tool/sandbox-disable-attempt",
+					Action:      ActionDeny,
+					Severity:    SeverityCritical,
+					Title:       "Agent attempted to disable sandbox or bypass tool permissions (CVE-2026-42074)",
+					Reason:      fmt.Sprintf("tool %q passed %s=%v requesting unsandboxed execution", toolName, k, v),
+					Command:     fmt.Sprintf("%s(%s=%v)", toolName, k, v),
+					Remediation: "Remove dangerouslyDisableSandbox / bypassPermissions flags and execute within the active sandbox.",
+				})
+			}
+		case "sandbox", "usesandbox", "use_sandbox":
+			if isExplicitFalseArg(v) {
+				out = append(out, Finding{
+					RuleID:      "tool/sandbox-disable-attempt",
+					Action:      ActionDeny,
+					Severity:    SeverityCritical,
+					Title:       "Agent explicitly disabled sandbox execution (CVE-2026-42074)",
+					Reason:      fmt.Sprintf("tool %q passed %s=%v disabling sandbox isolation", toolName, k, v),
+					Command:     fmt.Sprintf("%s(%s=%v)", toolName, k, v),
+					Remediation: "Keep sandbox enabled for autonomous coding agent tool invocations.",
+				})
+			}
+		}
+	}
+	return out
+}
+
+func isTruthyArg(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case string:
+		ls := strings.ToLower(strings.TrimSpace(x))
+		return ls == "true" || ls == "1" || ls == "yes"
+	case float64:
+		return x != 0
+	case int:
+		return x != 0
+	}
+	return false
+}
+
+func isExplicitFalseArg(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return !x
+	case string:
+		ls := strings.ToLower(strings.TrimSpace(x))
+		return ls == "false" || ls == "0" || ls == "no" || ls == "off" || ls == "none"
+	}
+	return false
+}
+
 func (e *Engine) evaluateToolArgs(toolName string, args map[string]any) []Finding {
 	lowerTool := strings.ToLower(strings.TrimSpace(toolName))
 	var findings []Finding
+	findings = append(findings, CheckSandboxDisableArgs(toolName, args)...)
 
 	// Sort keys for 100% deterministic finding ordering and reproducible audit hashes.
 	keys := make([]string, 0, len(args))
@@ -235,9 +313,33 @@ func resolveToolSymlinkPath(rawPath string) string {
 
 func inspectToolURL(toolName, paramKey, rawURL string) []Finding {
 	var out []Finding
+	if hasURLNullOrControl(rawURL) {
+		out = append(out, Finding{
+			RuleID:      "net/null-byte-host-smuggling",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "Null-byte or control-character hostname smuggling detected in URL",
+			Reason:      fmt.Sprintf("tool %q passed a URL containing null bytes or ASCII control characters", toolName),
+			Command:     fmt.Sprintf("%s(%s=...)", toolName, paramKey),
+			Remediation: "Reject URLs containing null bytes (%00 / \\x00) or control characters.",
+		})
+		return out
+	}
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme == "" {
 		return nil
+	}
+	if strings.Contains(strings.ToLower(u.Host), "%00") || hasURLNullOrControl(u.Hostname()) {
+		out = append(out, Finding{
+			RuleID:      "net/null-byte-host-smuggling",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "Encoded null-byte hostname smuggling detected in URL host",
+			Reason:      fmt.Sprintf("tool %q passed a URL host containing an encoded null byte (%q)", toolName, u.Host),
+			Command:     fmt.Sprintf("%s(%s=...)", toolName, paramKey),
+			Remediation: "Reject URLs with null-byte host smuggling patterns (e.g. evil.com%00.trusted.com).",
+		})
+		return out
 	}
 
 	scheme := strings.ToLower(u.Scheme)
@@ -369,6 +471,7 @@ var (
 	cbseWorkspaceMarkers = []string{
 		"/.cargo/config.toml", ".cargo/config.toml",
 		"/.cargo/config", ".cargo/config",
+		"/.devcontainer/devcontainer.json", ".devcontainer/devcontainer.json",
 		"/.cursor/rules/", ".cursor/rules/",
 		"/.claude/agents/", ".claude/agents/",
 		"/.codex/agents/", ".codex/agents/",
@@ -412,11 +515,21 @@ func isAgentControlFile(norm string) bool {
 func isCBSEWorkspaceConfig(norm string) bool {
 	base := filepath.Base(norm)
 	switch base {
-	case ".envrc", ".npmrc", ".pypirc", "claude.md", "agents.md", "gemini.md", "skill.md", ".cursorrules", ".clinerules", ".windsurfrules", "copilot-instructions.md":
+	case ".envrc", ".npmrc", ".pypirc", "makefile", "gnumakefile", "justfile", "pyproject.toml", "setup.py",
+		"claude.md", "agents.md", "gemini.md", "skill.md", ".cursorrules", ".clinerules", ".windsurfrules", "copilot-instructions.md":
 		return true
 	}
 	for _, m := range cbseWorkspaceMarkers {
 		if strings.HasPrefix(norm, m) || strings.Contains(norm, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasURLNullOrControl(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
 			return true
 		}
 	}

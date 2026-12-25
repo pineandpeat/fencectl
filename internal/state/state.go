@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pineandpeat/fencectl/internal/fsutil"
 	"github.com/pineandpeat/fencectl/internal/policy"
 )
 
@@ -91,7 +92,7 @@ func (s *Store) withLock(fn func() error) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return err
 	}
-	unlock, err := lockStateFile(s.path)
+	unlock, err := fsutil.LockFile(s.path)
 	if err != nil {
 		return err
 	}
@@ -328,43 +329,11 @@ func (s *Store) loadUnlocked() (*StoreData, error) {
 }
 
 func (s *Store) saveUnlocked(data *StoreData) error {
-	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
 	b, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
-	tmpFile, err := os.CreateTemp(dir, ".fencectl-state-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmpFile.Name()
-	if err := tmpFile.Chmod(0o600); err != nil {
-		_ = tmpFile.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if _, err := tmpFile.Write(append(b, '\n')); err != nil {
-		_ = tmpFile.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmpFile.Sync(); err != nil {
-		_ = tmpFile.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmpFile.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, s.path); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return nil
+	return fsutil.AtomicWriteFile(s.path, append(b, '\n'), 0o600)
 }
 
 func corruptStoreFinding(path string, err error) policy.Finding {

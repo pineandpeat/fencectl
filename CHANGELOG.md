@@ -2,6 +2,23 @@
 
 All notable changes to `fencectl` are documented here. See [ROADMAP.md](ROADMAP.md) for the `v1.x` evolution roadmap.
 
+## [v1.1.0] - 2026-12-25 — Sandboxed MCP Proxy, 2026 CVE Hardening & Zero-Friction Onboarding
+- **Architecture Refactor (Zero-Spaghetti Foundation)**:
+  - Consolidated duplicated cross-process `Flock` and crash-durable atomic writes (`CreateTemp` + `Chmod` + `Sync` + `Rename`) across `audit`, `state`, and `mcpguard` into a single shared `internal/fsutil` package.
+  - Unified `sandbox.PrepareCommand(ctx, opts, argv)` across macOS Seatbelt and Linux `bwrap`/Landlock so both `fencectl sandbox` and `fencectl mcp-proxy --sandbox` share one kernel confinement + egress proxy lifecycle.
+  - Split monolithic `internal/policy/builtins.go` (1,497 lines) into cohesive `builtins.go`, `rules_fs.go`, `rules_exec.go`, and `rules_vcs_cloud.go`, and split `internal/cli/app.go` (1,373 lines) into `app.go`, `cmd_guard.go`, `cmd_policy.go`, `cmd_audit.go`, and `cmd_setup.go`.
+  - Exported `redact.FindMatches` as the single source of truth for secret pattern detection across redaction and config scanning.
+- **Sandboxed Stdio MCP Proxy (`fencectl mcp-proxy --sandbox [--no-net] [--allow-host]`)** ([#8](https://github.com/pineandpeat/fencectl/issues/8)): Confines untrusted local stdio MCP servers (`npx -y ...`, `uvx ...`) inside macOS Seatbelt or Linux `bwrap`/Landlock with default credential vault read-denial, isolated `TMPDIR`, and bidirectional JSON-RPC firewalling.
+- **2026 CVE Defense Pack** ([#8](https://github.com/pineandpeat/fencectl/issues/8)):
+  - Blocks `dangerouslyDisableSandbox: true` (`CVE-2026-42074`), `bypassPermissions: true`, `dangerouslySkipPermissions: true`, and `sandbox: false` across shell and non-shell agent hooks (`tool/sandbox-disable-attempt`).
+  - Rejects `\x00` null bytes, `%00` encoded nulls, and ASCII control characters in `EgressProxy.IsHostAllowed` and `WebFetch` URL hostnames (`net/null-byte-host-smuggling`).
+  - Scans `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `SKILL.md`, `.mcp.json`, and agent configs for hardcoded plaintext API keys/tokens (`config/hardcoded-secret-in-agent-file`) with zero false positives on `.example` and placeholder strings.
+  - Expands CBSE confirmation protection to `Makefile`, `GNUmakefile`, `Justfile`, `pyproject.toml`, `setup.py`, and `.devcontainer/devcontainer.json`.
+- **Zero-Friction Adoption (`install --global`, `uninstall`, `--shadow`)** ([#8](https://github.com/pineandpeat/fencectl/issues/8)):
+  - Added `fencectl install <agent|all> --global` (installs directly into `~/.claude`, `~/.codex`, `~/.gemini`, `~/.gemini/antigravity`, `~/.cursor`, `~/.pi`) and `fencectl uninstall <agent|all> [--global]` (removes only fencectl entries while preserving all unrelated user hooks/settings).
+  - Added `mode: shadow` (monotonically protected so repos cannot downgrade global `enforce` mode) and `--shadow` on `fencectl hook` / `fencectl check` for zero-risk audit-only rollouts.
+- **315-Case Red-Team Benchmark (`fencectl eval`)**: 227 attacks + 88 benign controls (**100.0% TPR / 0.0% FPR**).
+
 ## [v1.0.0] - 2026-12-25 — Production GA (7-Layer AI Coding Agent Security Control Plane)
 - **Frozen `fencectl/v1` Compatibility Contract** ([#7](https://github.com/pineandpeat/fencectl/issues/7)): Stable CLI commands, JSON/SARIF output schemas, `apiVersion: fencectl/v1` policy YAML, `.fencectl.lock` / `.fencectl.config.lock` lockfiles, Ed25519 attestation schema (`fencectl.attestation/v1`), and exit codes (`0`/`2`/`10`/`11`).
 - **Complete 7-Layer Single-Binary Defense (`8.3 MB` static Go binary, 0 cloud deps, fail-closed)**:

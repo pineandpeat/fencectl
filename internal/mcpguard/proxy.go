@@ -18,8 +18,10 @@ import (
 	"sync"
 
 	"github.com/pineandpeat/fencectl/internal/audit"
+	"github.com/pineandpeat/fencectl/internal/fsutil"
 	"github.com/pineandpeat/fencectl/internal/policy"
 	"github.com/pineandpeat/fencectl/internal/redact"
+	"github.com/pineandpeat/fencectl/internal/sandbox"
 	"github.com/pineandpeat/fencectl/internal/scanner"
 )
 
@@ -78,6 +80,7 @@ type Proxy struct {
 	AllowSampling    bool
 	AllowElicitation bool
 	MaxResponseBytes int
+	Sandbox          *sandbox.Options
 
 	mu             sync.Mutex
 	pendingListIDs map[string]bool
@@ -105,7 +108,19 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 		p.ServerKey = strings.Join(upstreamCmd, " ")
 	}
 
-	cmd := exec.CommandContext(ctx, upstreamCmd[0], upstreamCmd[1:]...)
+	var cmd *exec.Cmd
+	var cleanup func()
+	if p.Sandbox != nil {
+		prep, sbErr := sandbox.PrepareCommand(ctx, *p.Sandbox, upstreamCmd)
+		if sbErr != nil {
+			return fmt.Errorf("prepare sandboxed MCP server %q: %w", upstreamCmd[0], sbErr)
+		}
+		cmd = prep.Cmd
+		cleanup = prep.Cleanup
+		defer cleanup()
+	} else {
+		cmd = exec.CommandContext(ctx, upstreamCmd[0], upstreamCmd[1:]...)
+	}
 	upIn, err := cmd.StdinPipe()
 	if err != nil {
 		return fmt.Errorf("upstream stdin pipe: %w", err)
@@ -637,7 +652,7 @@ func (p *Proxy) verifyOrPinHash(currentHash string) *policy.Finding {
 	if err := os.MkdirAll(filepath.Dir(p.LockPath), 0o700); err != nil {
 		return lockCorruptFinding(p.ServerKey, p.LockPath, err)
 	}
-	unlock, err := lockMCPFile(p.LockPath)
+	unlock, err := fsutil.LockFile(p.LockPath)
 	if err != nil {
 		return lockCorruptFinding(p.ServerKey, p.LockPath, err)
 	}
@@ -664,7 +679,7 @@ func (p *Proxy) verifyOrPinHash(currentHash string) *policy.Finding {
 		if err != nil {
 			return lockCorruptFinding(p.ServerKey, p.LockPath, err)
 		}
-		if err := atomicWriteFile(p.LockPath, append(encoded, '\n'), 0o600); err != nil {
+		if err := fsutil.AtomicWriteFile(p.LockPath, append(encoded, '\n'), 0o600); err != nil {
 			return lockCorruptFinding(p.ServerKey, p.LockPath, err)
 		}
 		return nil
@@ -696,39 +711,6 @@ func lockCorruptFinding(serverKey, lockPath string, err error) *policy.Finding {
 		File:        lockPath,
 		Remediation: "Inspect " + lockPath + " for tampering or syntax corruption before re-pinning.",
 	}
-}
-
-func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".fencectl-lock-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return nil
 }
 
 func shortHash(h string) string {

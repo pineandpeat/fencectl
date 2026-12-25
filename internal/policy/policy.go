@@ -70,6 +70,7 @@ type Config struct {
 	APIVersion     string       `yaml:"apiVersion,omitempty"`
 	Version        int          `yaml:"version"`
 	Profile        string       `yaml:"profile,omitempty"`
+	Mode           string       `yaml:"mode,omitempty"`
 	DefaultAction  Action       `yaml:"default_action"`
 	FailClosed     bool         `yaml:"fail_closed"`
 	StrictConfirm  bool         `yaml:"strict_confirm,omitempty"`
@@ -188,6 +189,14 @@ func NewEngine(cfg *Config) (*Engine, error) {
 
 // Config returns the active configuration.
 func (e *Engine) Config() *Config { return e.cfg }
+
+// IsShadow reports whether the policy config is running in non-blocking observe/audit mode.
+func (c *Config) IsShadow() bool {
+	if c == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(c.Mode), "shadow")
+}
 
 // EvaluateCommand parses a shell command with the AST analyzer and applies all rules.
 func (e *Engine) EvaluateCommand(command string) Decision {

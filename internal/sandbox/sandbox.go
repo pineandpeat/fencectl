@@ -3,9 +3,11 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -30,6 +32,14 @@ type Options struct {
 type Result struct {
 	Backend  string `json:"backend"`
 	ExitCode int    `json:"exit_code"`
+}
+
+// PreparedCommand holds a ready-to-start *exec.Cmd wrapped in the host OS kernel sandbox,
+// together with its active backend name and an idempotent Cleanup hook (temp dirs + egress proxy).
+type PreparedCommand struct {
+	Cmd     *exec.Cmd
+	Backend string
+	Cleanup func()
 }
 
 // DefaultDenyReadSubpaths lists host credential vaults and sensitive directories blocked
@@ -140,22 +150,35 @@ func BackendName() string {
 	}
 }
 
-// Run executes `argv` inside the native OS kernel sandbox, streaming stdin/stdout/stderr.
-func Run(ctx context.Context, opts Options, argv []string, stdin io.Reader, stdout, stderr io.Writer) (Result, error) {
+// PrepareCommand normalizes options, starts any domain-allowlist egress proxy,
+// and builds a ready-to-start sandboxed *exec.Cmd usable by both CLI runs and MCP stdio proxies.
+// Callers must invoke Cleanup() once the process finishes or if Start() fails.
+func PrepareCommand(ctx context.Context, opts Options, argv []string) (*PreparedCommand, error) {
 	if len(argv) == 0 {
-		return Result{ExitCode: 2}, fmt.Errorf("sandbox: missing command")
+		return nil, fmt.Errorf("sandbox: missing command")
 	}
 	norm, err := Normalize(opts)
 	if err != nil {
-		return Result{ExitCode: 2}, err
+		return nil, err
 	}
+
+	var cleanups []func()
+	runCleanups := func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			if cleanups[i] != nil {
+				cleanups[i]()
+			}
+		}
+		cleanups = nil
+	}
+
 	if len(norm.AllowHosts) > 0 {
 		ep := &EgressProxy{AllowedHosts: norm.AllowHosts}
 		addr, pErr := ep.Start()
 		if pErr != nil {
-			return Result{ExitCode: 2}, pErr
+			return nil, pErr
 		}
-		defer ep.Close()
+		cleanups = append(cleanups, func() { _ = ep.Close() })
 		norm.EgressProxyAddr = addr
 		if runtime.GOOS == "darwin" {
 			// Combine kernel raw-outbound denial with loopback proxy so only allowlisted domains pass.
@@ -163,7 +186,40 @@ func Run(ctx context.Context, opts Options, argv []string, stdin io.Reader, stdo
 			norm.NoLocalhost = false
 		}
 	}
-	return runPlatform(ctx, norm, argv, stdin, stdout, stderr)
+
+	prep, err := preparePlatform(ctx, norm, argv)
+	if err != nil {
+		runCleanups()
+		return nil, err
+	}
+	if prep.Cleanup != nil {
+		cleanups = append(cleanups, prep.Cleanup)
+	}
+	prep.Cleanup = runCleanups
+	return prep, nil
+}
+
+// Run executes `argv` inside the native OS kernel sandbox, streaming stdin/stdout/stderr.
+func Run(ctx context.Context, opts Options, argv []string, stdin io.Reader, stdout, stderr io.Writer) (Result, error) {
+	prep, err := PrepareCommand(ctx, opts, argv)
+	if err != nil {
+		return Result{Backend: BackendName(), ExitCode: 2}, err
+	}
+	defer prep.Cleanup()
+
+	prep.Cmd.Stdin = stdin
+	prep.Cmd.Stdout = stdout
+	prep.Cmd.Stderr = stderr
+
+	err = prep.Cmd.Run()
+	if err == nil {
+		return Result{Backend: prep.Backend, ExitCode: 0}, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return Result{Backend: prep.Backend, ExitCode: exitErr.ExitCode()}, nil
+	}
+	return Result{Backend: prep.Backend, ExitCode: 1}, err
 }
 
 // RunCaptured executes `argv` inside the sandbox and returns captured stdout/stderr bytes.

@@ -118,3 +118,26 @@ func HasSecrets(input string) bool {
 	}
 	return false
 }
+
+// FindMatches returns all detected credential pattern categories and occurrence counts
+// without constructing redacted output strings.
+func FindMatches(input string) []Match {
+	if input == "" {
+		return nil
+	}
+	var matches []Match
+	for _, p := range patterns {
+		idxs := p.regex.FindAllStringIndex(input, -1)
+		count := 0
+		for _, loc := range idxs {
+			if strings.Contains(input[loc[0]:loc[1]], "[REDACTED:") {
+				continue
+			}
+			count++
+		}
+		if count > 0 {
+			matches = append(matches, Match{Type: p.name, Count: count})
+		}
+	}
+	return matches
+}

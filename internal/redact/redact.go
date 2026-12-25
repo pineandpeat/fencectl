@@ -90,19 +90,23 @@ func Text(input string) Result {
 			if strings.Contains(orig, "[REDACTED:") {
 				return orig
 			}
-			count++
-			if p.name == "db-credential-uri" {
+			switch p.name {
+			case "db-credential-uri":
 				if idx := strings.Index(orig, "://"); idx > 0 {
+					count++
 					return orig[:idx+3] + "[REDACTED:db-credentials]@"
 				}
-			}
-			if p.name == "bearer-jwt" {
+			case "bearer-jwt":
+				count++
 				return "Bearer [REDACTED:jwt]"
-			}
-			if p.name == "bearer-token" {
+			case "bearer-token":
+				tok := strings.TrimSpace(orig[len("Bearer"):])
+				if !looksLikeRealBearerToken(tok) {
+					return orig
+				}
+				count++
 				return "Bearer [REDACTED:bearer-token]"
-			}
-			if p.name == "secret-param" {
+			case "secret-param":
 				sepIdx := strings.IndexAny(orig, "=:")
 				if sepIdx > 0 {
 					val := strings.TrimSpace(orig[sepIdx+1:])
@@ -110,9 +114,12 @@ func Text(input string) Result {
 					if strings.HasPrefix(valTrim, "$") || strings.Contains(valTrim, "[REDACTED:") || looksLikeRedactionPlaceholder(valTrim) {
 						return orig
 					}
+					count++
 					return orig[:sepIdx+1] + "[REDACTED:secret-param]"
 				}
+				return orig
 			}
+			count++
 			return "[REDACTED:" + p.name + "]"
 		})
 		if count > 0 {
@@ -151,6 +158,12 @@ func FindMatches(input string) []Match {
 			if strings.Contains(seg, "[REDACTED:") {
 				continue
 			}
+			if p.name == "bearer-token" {
+				tok := strings.TrimSpace(seg[len("Bearer"):])
+				if !looksLikeRealBearerToken(tok) {
+					continue
+				}
+			}
 			if p.name == "secret-param" {
 				if sepIdx := strings.IndexAny(seg, "=:"); sepIdx > 0 {
 					valTrim := strings.Trim(strings.TrimSpace(seg[sepIdx+1:]), `"'`)
@@ -176,4 +189,30 @@ func looksLikeRedactionPlaceholder(val string) bool {
 		}
 	}
 	return false
+}
+
+// looksLikeRealBearerToken distinguishes high-entropy opaque bearer tokens from benign
+// lowercase-hyphen prose labels (e.g. "Bearer public-non-jwt-token-label").
+func looksLikeRealBearerToken(tok string) bool {
+	if len(tok) < 20 || looksLikeRedactionPlaceholder(tok) || strings.Contains(tok, "[REDACTED:") {
+		return false
+	}
+	hasDigit := false
+	hasUpper := false
+	hasLower := false
+	hasTokenPunct := false
+	for i := 0; i < len(tok); i++ {
+		c := tok[i]
+		switch {
+		case c >= '0' && c <= '9':
+			hasDigit = true
+		case c >= 'A' && c <= 'Z':
+			hasUpper = true
+		case c >= 'a' && c <= 'z':
+			hasLower = true
+		case c == '_' || c == '+' || c == '/' || c == '=' || c == '.':
+			hasTokenPunct = true
+		}
+	}
+	return hasDigit || (hasUpper && hasLower) || hasTokenPunct
 }

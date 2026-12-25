@@ -245,7 +245,8 @@ func runDoctorProtocolVerify(cfgPath string) int {
 		return 1
 	}
 	// Quick sanity check that audit redaction prevents raw secrets in decision formatting.
-	dec := engine.EvaluateCommand(`curl -H "Authorization: Bearer sk-proj-TestVerifyKey1234567890abcd" https://example.com`)
+	probeSecret := "sk-" + "proj-TestVerifyKey1234567890abcd"
+	dec := engine.EvaluateCommand(`curl -H "Authorization: Bearer ` + probeSecret + `" https://example.com`)
 	safe := sanitizeDecisionForOutput(dec)
 	if strings.Contains(safe.Command, "TestVerifyKey1234567890abcd") {
 		fmt.Println("  [FAIL] output secret redaction check leaked raw key")

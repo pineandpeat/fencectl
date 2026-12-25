@@ -17,7 +17,9 @@ Every security release of `fencectl` is validated across **4 independent verific
 
 ---
 
-## 2. Public Red-Team Corpus Breakdown (345 Cases — `v1.3.0`)
+## 2. Public Built-in Regression Corpus Breakdown (345 Cases — `v1.3.1`)
+
+> **Transparency note**: This 345-case corpus is `fencectl`'s **built-in, self-authored public regression suite** (249 attack patterns + 96 benign controls). A 100% score confirms deterministic non-regression on documented attack classes and 0% false positives on the included controls — it is **not** a proof of absolute security or zero-miss detection against unseen attacks.
 
 All 345 cases are compiled directly into the `fencectl` binary so any user or CI runner can run `fencectl eval` offline with zero setup:
 
@@ -68,7 +70,7 @@ All results below are directly verifiable from public GitHub Actions logs ([`dee
 | **macOS Seatbelt (`sandbox-exec`)** | ✅ `EPERM` (`Operation not permitted`) | ✅ `EPERM` (isolated `TMPDIR`) | ✅ `EPERM` | ✅ `EPERM` (+ proxy vars scrubbed) | ✅ Allowed |
 | **Linux `bwrap` (rootless)** | ✅ Masked (`ENOENT`) | ✅ Blocked (`ENOENT`) | ✅ `EROFS` (`Read-only file system`) | ✅ `ENETUNREACH` | ✅ Allowed |
 | **Linux Pure-Go `Landlock LSM + seccomp-bpf`** | ✅ `EACCES` (`Permission denied`) | ✅ `EACCES` (isolated `TMPDIR`) | ⚠️ Requires `bwrap` mount overlay | ✅ 16 host-escape syscalls denied (`EPERM`) | ✅ Allowed |
-| **Windows Win32 `Job Object` (`windows-jobobject`)** | ✅ Scrubbed env & isolated `TEMP` | ✅ Scoped cwd + AST/tool jail | ✅ AST/tool write-denied | ✅ `KILL_ON_JOB_CLOSE`, 64-proc fork-bomb cap, clipboard/UI limits | ✅ Allowed |
+| **Windows Win32 `Job Object` (`windows-jobobject`, Tier 2 Process Containment)** | ⚠️ Env-scrubbed + isolated `TEMP` (not kernel ACL) | ⚠️ Scoped cwd + Tier 3 AST/tool jail (not kernel ACL) | ⚠️ Tier 3 AST/tool write-denied | ✅ `KILL_ON_JOB_CLOSE`, 64-proc fork-bomb cap, clipboard/UI limits | ✅ Allowed |
 
 ### C. Measured Performance (Real Cloud Linux + Apple Silicon)
 
@@ -103,11 +105,12 @@ We treat self-testing as real red-teaming. Below are actual bugs/bypasses expose
 
 ---
 
-## 5. Honest Known Boundaries (`v1.3.0`)
+## 5. Honest Known Boundaries (`v1.3.1`)
 
-See [**`docs/THREAT_MODEL.md`**](THREAT_MODEL.md) for the formal threat model. Explicitly out of scope:
+See [**`docs/THREAT_MODEL.md`**](THREAT_MODEL.md) for the formal threat model and 3-tier enforcement table. Explicitly out of scope:
 
-- **Windows Per-Path Kernel ACLs**: `windows-jobobject` enforces Win32 Job Object process-tree termination (`KILL_ON_JOB_CLOSE`), fork-bomb caps, clipboard/UI restrictions, isolated `TEMP`, and `EgressProxy`/`--secret-broker`, layered with full AST/PowerShell/tool-guard protections; full Windows AppContainer per-path ACL confinement requires elevated setup and remains optional.
+- **Windows Kernel File/Network Enforcement**: `windows-jobobject` provides Tier 2 process-tree containment (`KILL_ON_JOB_CLOSE`, 64-process cap, clipboard/UI restrictions, isolated `TEMP`) plus `EgressProxy`/`--secret-broker` and Tier 3 AST/PowerShell/tool guards — it is **not** equivalent to macOS Seatbelt or Linux `bwrap`/Landlock kernel filesystem ACLs or WFP raw-socket firewalling.
+- **Policy Roles (`--role`) & Agent Trust**: `--role readonly|reviewer|coder` is an application-layer policy boundary, not OS mandatory access control; project/user hooks in Codex CLI require explicit trust approval (`/hooks`).
 - **Root / Kernel Zero-Days & Unmonitored Direct Execution**: `fencectl` runs unprivileged and protects calls routed through hooks, `mcp-proxy`, `exec`, `sandbox`, `diff-gate`, and `scan`.
 
 ---

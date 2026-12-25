@@ -9,6 +9,7 @@ import (
 
 	"github.com/pineandpeat/fencectl/internal/audit"
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/redact"
 	"github.com/pineandpeat/fencectl/internal/state"
 )
 
@@ -109,7 +110,9 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 	toolLower := strings.ToLower(toolName)
 	isShell := toolLower == "bash" || toolLower == "shell" || toolLower == "terminal" ||
 		toolLower == "run_command" || toolLower == "run_shell_command" || toolLower == "exec" || toolLower == "shell_command"
-	if isShell {
+	isApplyPatch := toolLower == "apply_patch" || toolLower == "apply_diff"
+	switch {
+	case isShell:
 		cmdStr = extractFirstString(args, "command", "CommandLine", "cmd", "script", "input")
 		dec = engine.EvaluateCommand(cmdStr)
 		if bypassFindings := policy.CheckSandboxDisableArgs(toolName, args); len(bypassFindings) > 0 {
@@ -118,13 +121,18 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 				dec.Action = policy.MaxAction(dec.Action, bf.Action)
 			}
 		}
-	} else {
+	case isApplyPatch:
+		dec = evaluateApplyPatch(engine, toolName, args)
+	default:
 		dec = engine.EvaluateToolCall(toolName, args)
 	}
 
 	shadow := engine != nil && engine.Config().IsShadow()
 	if !shadow {
 		isMutating, isEgress, touchedSecret, secretSource := classifyHookAction(toolLower, cmdStr, args, dec)
+		if isApplyPatch {
+			isMutating = true
+		}
 		if store != nil {
 			dec = store.EvaluateAndRecord(sessionID, dec, isMutating, isEgress, touchedSecret, secretSource, time.Now())
 		}
@@ -138,13 +146,15 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 		_, _ = ledger.Append(source, dec, 0, nil)
 	}
 
-	reason := formatDecisionReason(dec)
+	safeDec := sanitizeDecision(dec)
+	reason := formatDecisionReason(safeDec)
 	if shadow {
-		if dec.Action != policy.ActionAllow {
-			fmt.Fprintf(stderr, "[SHADOW %s] %s\n", strings.ToUpper(string(dec.Action)), reason)
+		if safeDec.Action != policy.ActionAllow {
+			fmt.Fprintf(stderr, "[SHADOW %s] %s\n", strings.ToUpper(string(safeDec.Action)), reason)
 		}
 		switch dialect {
-		case "claude":
+		case "claude", "codex":
+			// Official PreToolUse contract: exit 0 with empty stdout on allow/observe.
 			return 0
 		case "pi":
 			_ = json.NewEncoder(stdout).Encode(PiOutput{
@@ -155,20 +165,21 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 			})
 			return 0
 		default:
-			_ = json.NewEncoder(stdout).Encode(dec)
+			_ = json.NewEncoder(stdout).Encode(safeDec)
 			return 0
 		}
 	}
 
-	// Handle Claude Code PreToolUse contract: on ALLOW, exit 0 with empty stdout so
-	// fencectl never overrides or bypasses Claude Code's native interactive approval prompts.
+	// Handle Claude Code & Codex CLI PreToolUse contracts:
+	// - On ALLOW, exit 0 with empty stdout so fencectl never emits unknown JSON keys
+	//   or bypasses the agent's native interactive approval prompts.
 	switch dialect {
 	case "claude":
-		if dec.Action == policy.ActionAllow {
+		if safeDec.Action == policy.ActionAllow {
 			return 0
 		}
 		perm := "ask"
-		if dec.Action == policy.ActionDeny {
+		if safeDec.Action == policy.ActionDeny {
 			perm = "deny"
 		}
 		_ = json.NewEncoder(stdout).Encode(ClaudeOutput{
@@ -180,25 +191,35 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 		})
 		return 0
 
+	case "codex":
+		// Official Codex CLI PreToolUse contract:
+		// - ALLOW: exit 0 + empty stdout.
+		// - DENY/CONFIRM: exit 2 + stderr reason (empty stdout so no unknown JSON keys trigger hook parse failures).
+		if safeDec.Action == policy.ActionAllow {
+			return 0
+		}
+		fmt.Fprintln(stderr, reason)
+		return 2
+
 	case "pi":
-		blocked := dec.Action == policy.ActionDeny || dec.Action == policy.ActionConfirm
+		blocked := safeDec.Action == policy.ActionDeny || safeDec.Action == policy.ActionConfirm
 		_ = json.NewEncoder(stdout).Encode(PiOutput{
 			Block:     blocked,
 			Reason:    reason,
-			Terminate: dec.Action == policy.ActionDeny,
-			Action:    string(dec.Action),
+			Terminate: safeDec.Action == policy.ActionDeny,
+			Action:    string(safeDec.Action),
 		})
 		return 0
 
 	default:
-		// Codex CLI, Gemini CLI, Antigravity, Cursor, OpenCode, Generic:
+		// Gemini CLI, Antigravity, Cursor, OpenCode, Generic:
 		// Exit 0 on allow, exit 2 + stderr explanation on deny/confirm (standard BeforeTool block contract).
-		if dec.Action == policy.ActionDeny || dec.Action == policy.ActionConfirm {
+		if safeDec.Action == policy.ActionDeny || safeDec.Action == policy.ActionConfirm {
 			fmt.Fprintln(stderr, reason)
-			_ = json.NewEncoder(stdout).Encode(dec)
+			_ = json.NewEncoder(stdout).Encode(safeDec)
 			return 2
 		}
-		_ = json.NewEncoder(stdout).Encode(dec)
+		_ = json.NewEncoder(stdout).Encode(safeDec)
 		return 0
 	}
 }
@@ -323,7 +344,79 @@ func formatDecisionReason(dec policy.Decision) string {
 	}
 	parts := make([]string, 0, len(dec.Findings))
 	for _, f := range dec.Findings {
-		parts = append(parts, fmt.Sprintf("[%s/%s] %s: %s", f.RuleID, f.Severity, f.Title, f.Reason))
+		parts = append(parts, fmt.Sprintf("[%s/%s] %s: %s", f.RuleID, f.Severity, f.Title, redact.Text(f.Reason).Text))
 	}
 	return "fencectl: " + strings.Join(parts, "; ")
+}
+
+func sanitizeDecision(dec policy.Decision) policy.Decision {
+	out := dec
+	out.Command = redact.Text(dec.Command).Text
+	if len(dec.Findings) > 0 {
+		out.Findings = make([]policy.Finding, len(dec.Findings))
+		for i, f := range dec.Findings {
+			f.Reason = redact.Text(f.Reason).Text
+			f.Command = redact.Text(f.Command).Text
+			f.File = redact.Text(f.File).Text
+			out.Findings[i] = f
+		}
+	}
+	return out
+}
+
+// evaluateApplyPatch extracts every target file path from Codex's `apply_patch` / unified diff
+// payloads (`*** Add File:`, `*** Update File:`, `*** Delete File:`, `*** Move to:`, `+++ b/`)
+// and evaluates each target through the full Write tool-guard & role policy engine.
+func evaluateApplyPatch(engine *policy.Engine, toolName string, args map[string]any) policy.Decision {
+	dec := engine.EvaluateToolCall(toolName, args)
+	patchText := extractFirstString(args, "patch", "input", "diff", "content", "raw")
+	if patchText == "" {
+		// Fall back to scanning all string arguments for patch headers.
+		var parts []string
+		for _, v := range args {
+			if s, ok := v.(string); ok {
+				parts = append(parts, s)
+			}
+		}
+		patchText = strings.Join(parts, "\n")
+	}
+	paths := extractApplyPatchPaths(patchText)
+	for _, p := range paths {
+		sub := engine.EvaluateToolCall("Write", map[string]any{"file_path": p})
+		for _, f := range sub.Findings {
+			dec.Findings = append(dec.Findings, f)
+			dec.Action = policy.MaxAction(dec.Action, f.Action)
+		}
+	}
+	return dec
+}
+
+func extractApplyPatchPaths(patchText string) []string {
+	if patchText == "" {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []string
+	addPath := func(raw string) {
+		p := strings.TrimSpace(raw)
+		p = strings.TrimPrefix(p, "a/")
+		p = strings.TrimPrefix(p, "b/")
+		if p == "" || p == "/dev/null" || seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	for _, line := range strings.Split(patchText, "\n") {
+		trimmed := strings.TrimSpace(line)
+		for _, prefix := range []string{"*** Add File:", "*** Update File:", "*** Delete File:", "*** Move to:"} {
+			if strings.HasPrefix(trimmed, prefix) {
+				addPath(strings.TrimPrefix(trimmed, prefix))
+			}
+		}
+		if strings.HasPrefix(trimmed, "+++ ") {
+			addPath(strings.TrimPrefix(trimmed, "+++ "))
+		}
+	}
+	return out
 }

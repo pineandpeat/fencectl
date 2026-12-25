@@ -4,11 +4,11 @@
 
 **面向 AI Coding Agent 的本地优先全链路安全控制平面与 OS 内核沙箱**
 
-*全平台 OS 内核沙箱（macOS Seatbelt · Linux bwrap/Landlock+seccomp-bpf · Windows Job Object）· 零明文密钥代理（Zero-Secret Broker）· 沙箱化 MCP 防火墙 · 多 Agent 最小权限角色 · 12 大生态仓库/CI 扫毒 · Ed25519 签名 · 345 用例红队基准*
+*OS 内核沙箱（macOS Seatbelt · Linux bwrap/Landlock+seccomp-bpf）· Windows 进程生命周期隔离（Win32 Job Object）· 零明文密钥代理 · 沙箱化 MCP 防火墙 · 策略角色 · 12 大生态扫毒 · 默认脱敏审计 · 345 用例内置回归集*
 
 [![CI](https://img.shields.io/github/actions/workflow/status/pineandpeat/fencectl/ci.yml?style=flat-square&label=CI)](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/pineandpeat/fencectl?style=flat-square&color=2ea44f)](https://github.com/pineandpeat/fencectl/releases)
-[![Red-Team Eval](https://img.shields.io/badge/红队评测-345%2F345%20%7C%20100%25%20拦截%20%7C%200%25%20误杀-brightgreen?style=flat-square)](#性能基准与-345-用例红队评测)
+[![Red-Team Eval](https://img.shields.io/badge/内置回归评测-345%2F345%20%7C%20100%25%20拦截%20%7C%200%25%20误杀-brightgreen?style=flat-square)](#性能基准与-345-用例内置回归评测)
 [![Binary Size](https://img.shields.io/badge/静态单二进制-8.3%20MB-blueviolet?style=flat-square)](#性能基准与-295-用例红队评测)
 [![AI Agents](https://img.shields.io/badge/AI%20生态兼容-12%20大主流工具-orange?style=flat-square)](#全-ai-生态兼容矩阵12-大生态)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](../LICENSE)
@@ -29,8 +29,9 @@
 # 1. 一键安装（macOS / Linux，仅 8.3 MB 纯 Go 静态单文件，零运行时依赖）
 brew install pineandpeat/tap/fencectl
 
-# 2. 一键全局安装（~/.claude / ~/.codex / ~/.gemini / ~/.cursor / ~/.pi）或按项目安装（支持 --shadow 影子观察模式）
-fencectl install all --global
+# 2. 一键全局安装（支持 --shadow 影子观察模式，无损链式兼容已有 git pre-commit，并通过 doctor --verify 自检协议）
+fencectl install all --global --shadow
+fencectl doctor --verify
 
 # 3. 克隆陌生开源仓库后、用 AI 打开前全量扫毒（含 CLAUDE.md/.mcp.json 明文密钥、.git/config、GHA 工作流）
 fencectl scan .
@@ -56,7 +57,12 @@ fencectl mcp-proxy --sandbox --no-net --role readonly -- npx -y @modelcontextpro
 3. **恶意仓库“开箱即 RCE”与静默投毒**：隐藏的 `SessionStart` 钩子、`OPENAI_BASE_URL` 劫持、不可见 Unicode Tag 隐写（`U+E0000..U+E007F`）、以及 PR 中悄悄篡改的 `SKILL.md` / MCP 工具描述。
 4. **提交阶段隐蔽作弊**：AI 常为了过 CI 偷偷塞入 `--no-verify`、`.skip`/`t.Skip`/`@ts-ignore`、硬编码密钥或关闭 TLS 证书校验。
 
-不用再自己拼装 4 个不同语言的安全工具，**`fencectl` v1.3.0 用一个纯 Go 单二进制把 7 层纵深防线 + Zero-Secret 密钥代理 + 三平台 OS 沙箱 + 多 Agent 角色隔离全部收口**——100% 本地优先、零云端上报、默认 Fail-Closed。
+不用再自己拼装 4 个不同语言的安全工具，**`fencectl` v1.3.1 用一个纯 Go 单二进制收口 7 层纵深防线 + Zero-Secret 密钥代理 + 分级 OS/进程隔离 + 策略角色**——100% 本地优先、审计日志默认脱敏、默认 Fail-Closed。
+
+### 保障等级诚实分级（不混同内核隔离与应用层策略）
+- **Tier 1（OS 内核强制隔离）**：macOS Seatbelt、Linux `bwrap` / Landlock LSM + `seccomp-bpf`（强制写隔离、凭证库禁读、网络隔离、16 个高危系统调用拒止）。
+- **Tier 2（进程生命周期与代理边界）**：Windows Win32 Job Object（防孤儿残留 `KILL_ON_JOB_CLOSE`、64 进程上限、剪贴板/UI 限制，**不等同于**内核路径 ACL 或 WFP 网络防火墙，文件/网络边界由 Tier 3 + `EgressProxy` 协同提供）与 Zero-Secret Broker。
+- **Tier 3（应用层 Hook / 协议代理 / 策略角色）**：Claude & Codex `PreToolUse`（含 `apply_patch`）、`--role readonly|reviewer|coder`、`mcp-proxy`、`diff-gate`（需在客户端内启用并信任 Hook，如 Codex `/hooks`）。
 
 ---
 
@@ -96,7 +102,9 @@ DRIFT DETECTED: [MODIFIED] skills/demo/SKILL.md
 
 ---
 
-## 📊 性能基准与 345 用例红队评测（`v1.3.0`）
+## 📊 性能基准与 345 用例内置回归评测（`v1.3.1`）
+
+> **口径说明**：`345/345 (100% 拦截 / 0% 误杀)` 为**内置公开自建红队回归测试集**（249 已知攻击样本 + 96 正常样本）的可复现结果，用于防止安全规则退化，不代表对未知绕过具备绝对安全保障。
 
 **GitHub Actions 云端 Linux（AMD EPYC）、Windows 云主机与 Apple M4 Pro** 实测数据（Go 1.24+）：
 
@@ -115,7 +123,7 @@ DRIFT DETECTED: [MODIFIED] skills/demo/SKILL.md
 | # | AI 编程工具 | `scan` & `lock` 覆盖 | 运行时防护接入 |
 |---:|---|---|---|
 | 1 | **Claude Code** | `.claude/*.json`、`CLAUDE.md`、`.mcp.json` | `fencectl install claude`（全工具面 `PreToolUse`） |
-| 2 | **OpenAI Codex CLI** | `.codex/hooks.json`、`.codex/config.toml`、`AGENTS.md` | `fencectl install codex`（全工具面 `BeforeTool`） |
+| 2 | **OpenAI Codex CLI** | `.codex/hooks.json`、`.codex/config.toml`、`AGENTS.md` | `fencectl install codex`（官方 `PreToolUse`：`Bash\|apply_patch\|...`，需 `/hooks` 信任） |
 | 3 | **Gemini CLI** | `.gemini/settings.json`、`GEMINI.md` | `fencectl install gemini`（`BeforeTool`，退出码 `0`/`2`） |
 | 4 | **Antigravity (`agy`)** | `.agents/`、`hooks.json`、`mcp_config.json`、`SKILL.md` | `fencectl install antigravity` + `mcp-proxy` |
 | 5 | **Pi (`pi-coding-agent`)** | `.pi/extensions/*.ts`、`.pi/*.json` | `fencectl install pi`（极薄 TS 扩展调用 `fencectl hook pi`） |

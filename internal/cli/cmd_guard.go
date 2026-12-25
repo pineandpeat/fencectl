@@ -140,7 +140,7 @@ func runCheck(args []string) int {
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(dec)
+		_ = enc.Encode(sanitizeDecisionForOutput(dec))
 	} else {
 		if isShadow && dec.Action != policy.ActionAllow {
 			fmt.Fprintln(os.Stderr, "[SHADOW MODE — observe only, not blocking]")

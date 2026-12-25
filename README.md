@@ -4,11 +4,11 @@
 
 **The Local-First Security Control Plane & OS Kernel Sandbox for AI Coding Agents**
 
-*Cross-Platform OS Kernel Sandbox (macOS Seatbelt · Linux bwrap/Landlock+seccomp-bpf · Windows Job Object) · Zero-Secret Credential Broker · Sandboxed MCP Firewall · Multi-Agent Least-Privilege Roles · 12-Agent Repo/CI Scanner · Ed25519 Attestations · 345-Case Red-Team Benchmark*
+*OS Kernel Sandbox (macOS Seatbelt · Linux bwrap/Landlock+seccomp-bpf) · Windows Process Containment (Win32 Job Object) · Zero-Secret Credential Broker · Sandboxed MCP Firewall · Policy Roles · 12-Agent Repo/CI Scanner · Ed25519 Attestations · 345-Case Built-in Eval*
 
 [![CI](https://img.shields.io/github/actions/workflow/status/pineandpeat/fencectl/ci.yml?style=flat-square&label=CI)](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/pineandpeat/fencectl?style=flat-square&color=2ea44f)](https://github.com/pineandpeat/fencectl/releases)
-[![Red-Team Eval](https://img.shields.io/badge/Red--Team%20Eval-345%2F345%20%7C%20100%25%20TPR%20%7C%200%25%20FPR-brightgreen?style=flat-square)](#benchmarks--red-team-eval)
+[![Red-Team Eval](https://img.shields.io/badge/Built--in%20Eval-345%2F345%20%7C%20100%25%20TPR%20%7C%200%25%20FPR-brightgreen?style=flat-square)](#benchmarks--red-team-eval)
 [![Binary Size](https://img.shields.io/badge/Static%20Binary-8.3%20MB-blueviolet?style=flat-square)](#benchmarks--red-team-eval)
 [![AI Agents](https://img.shields.io/badge/AI%20Ecosystems-12%20Supported-orange?style=flat-square)](#supported-ai-coding-agent-ecosystems-12)
 [![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
@@ -32,8 +32,9 @@
 # 1. Install (macOS & Linux via Homebrew — single 8.3 MB static binary, 0 runtime deps)
 brew install pineandpeat/tap/fencectl
 
-# 2. Wire automatic full-tool hooks globally (~/.) or per-project — add --shadow to observe first!
-fencectl install all --global
+# 2. Wire automatic full-tool hooks globally (~/.) or per-project (add --shadow to observe first, verify via doctor --verify)
+fencectl install all --global --shadow
+fencectl doctor --verify
 
 # 3. Audit any cloned repo (secrets in CLAUDE.md/.mcp.json, .git/config, package.json, GHA workflows)
 fencectl scan .
@@ -54,7 +55,7 @@ fencectl mcp-proxy --sandbox --no-net --read-only -- npx -y @modelcontextprotoco
 go install github.com/pineandpeat/fencectl/cmd/fencectl@latest
 
 # Prebuilt static archive (macOS arm64/amd64, Linux amd64/arm64, Windows amd64)
-curl -fsSL https://github.com/pineandpeat/fencectl/releases/download/v1.3.0/fencectl_1.3.0_darwin_arm64.tar.gz | tar -xz
+curl -fsSL https://github.com/pineandpeat/fencectl/releases/download/v1.3.1/fencectl_1.3.1_darwin_arm64.tar.gz | tar -xz
 sudo mv fencectl /usr/local/bin/
 
 # Build from source
@@ -81,7 +82,7 @@ Autonomous coding agents (**Claude Code, OpenAI Codex CLI, Gemini CLI, Antigravi
 3. **Repo-open RCE & silent Rug Pulls** — Cloned repositories hide auto-executing `SessionStart` hooks, `OPENAI_BASE_URL` hijacks, invisible Unicode Tag steganography (`U+E0000..U+E007F`), or tampered `SKILL.md` / MCP tool definitions.
 4. **Silent commit regressions & regex hook failures** — Under pressure to make CI green, agents sneak in `--no-verify`, `.skip` / `t.Skip` / `@ts-ignore`, hardcoded keys, or `InsecureSkipVerify: true`. Hand-rolled Bash/regex hooks often fail open silently on edge cases.
 
-Instead of duct-taping 4 tools across Rust, Python, Node, and Bash, **`fencectl` v1.3.0 ships all 7 defense layers + Zero-Secret Broker + Cross-Platform Sandboxing + Multi-Agent Roles in one static Go binary**—100% local by default, zero cloud APIs, fail-closed on parse errors.
+Instead of duct-taping 4 tools across Rust, Python, Node, and Bash, **`fencectl` v1.3.1 ships all 7 defense layers + Zero-Secret Broker + tiered OS/process confinement + policy roles in one static Go binary**—100% local by default, zero cloud APIs, default secret redaction in audit logs, and fail-closed on parse errors.
 
 ---
 
@@ -99,7 +100,15 @@ Instead of duct-taping 4 tools across Rust, Python, Node, and Bash, **`fencectl`
 
 ---
 
-## 🛡️ 7-Layer Defense-in-Depth (`v1.3.0`)
+## 🛡️ 7-Layer Defense-in-Depth & Enforcement Tiers (`v1.3.1`)
+
+`fencectl` explicitly distinguishes **OS kernel enforcement** from **process lifecycle containment** and **application-layer policy guards** so security boundaries are never overstated:
+
+| Enforcement Tier | Mechanisms | What It Enforces | Honest Boundary |
+|---|---|---|---|
+| **Tier 1 — OS Kernel Mandatory Confinement** | **macOS Seatbelt (`sandbox-exec`)**, **Linux rootless `bwrap`**, **Linux Landlock LSM + pure-Go `seccomp-bpf`** | Kernel-enforced write jail to `workspace_root`, credential vault read-denial (`~/.ssh`, `~/.aws`, `~/.kube`, `~/.fencectl`), `--no-net` network blocking, 16 high-risk Linux syscall denials (`EPERM`) | Unprivileged; does not stop host-kernel 0-days or root attackers |
+| **Tier 2 — Process Lifecycle & Proxy Boundary** | **Windows Win32 Job Object (`windows-jobobject`)**, **`EgressProxy` (`--allow-host`)**, **Zero-Secret Broker (`--secret-broker`)** | `KILL_ON_JOB_CLOSE` (no orphan descendants), 64-process fork-bomb cap, clipboard/UI restrictions, domain-bound credential swapping & response scrubbing | Win32 Job Object does **not** enforce per-path kernel file ACLs or WFP raw-socket blocks on Windows; file/network guardrails rely on Tier 3 + proxy env |
+| **Tier 3 — Application-Layer Hooks, MCP Firewall & Policy Roles** | `hook` (Claude/Codex `PreToolUse` + `apply_patch`), `mcp-proxy`, `--role readonly\|reviewer\|coder`, `scan`, `diff-gate`, `lock` | Deterministic AST/tool-arg evaluation, least-privilege agent role rules, protocol inspection, secret-redacted SHA-256 audit ledger | Enforces calls routed through hooks/proxy/CLI; requires agent hook enablement & trust (e.g. Codex `/hooks`) |
 
 ```mermaid
 flowchart LR
@@ -127,8 +136,8 @@ flowchart LR
 
 | Layer | Commands | Highlights |
 |---|---|---|
-| **OS Kernel Sandbox, Seccomp & Zero-Secret Broker** | `sandbox`, `secret`, `exec --sandbox` | Zero-Docker confinement across **all 3 OSes**: **macOS Seatbelt**, **Linux `bwrap` / Landlock LSM + pure-Go `seccomp-bpf`** (blocking 16 host-escape syscalls), and **Windows Win32 Job Objects** (`KILL_ON_JOB_CLOSE`, fork-bomb & clipboard/UI restrictions). Includes kernel vault read-denial, `--no-net`, `--allow-host` anti-SSRF proxy, and **Zero-Secret Broker** (`--secret-broker` + AES-256-GCM vault swapping opaque placeholders strictly on bound hosts and scrubbing echoed secrets). |
-| **Full-Tool AST, Env, Roles & CVE-2026 Guard** | `hook`, `check`, `exec` | Real `mvdan.cc/sh/v3` POSIX/Bash AST (constant propagation, ANSI-C, Trail of Bits allowlist bypasses: `go test -exec`, `rg --pre`, `find -exec`, `git -c`, `npm --script-shell`, env-var poisoning), PowerShell, non-shell `Read`/`Write`/`Edit`/`WebFetch` (`EvalSymlinks`, DuneSlide `cwd`, `dangerouslyDisableSandbox` `CVE-2026-42074`, `\x00` null-byte host smuggling, CBSE confirmations for `Makefile`/`pyproject.toml`/`.devcontainer`), **Multi-Agent Roles (`--role readonly\|reviewer\|coder`)**, and `--shadow` observe mode. |
+| **OS Kernel Sandbox, Process Containment & Zero-Secret Broker** | `sandbox`, `secret`, `exec --sandbox` | **Tier 1 OS kernel confinement** on macOS (Seatbelt) & Linux (`bwrap` / Landlock LSM + pure-Go `seccomp-bpf` blocking 16 host-escape syscalls); **Tier 2 process lifecycle containment** on Windows (Win32 Job Object `KILL_ON_JOB_CLOSE`, fork-bomb & clipboard/UI limits); plus `--no-net`, `--allow-host` anti-SSRF proxy, and **Zero-Secret Broker** (`--secret-broker` + AES-256-GCM vault). |
+| **Full-Tool AST, Env, Policy Roles & CVE-2026 Guard** | `hook`, `check`, `exec` | Real `mvdan.cc/sh/v3` POSIX/Bash AST (constant propagation, ANSI-C, Trail of Bits allowlist bypasses: `go test -exec`, `rg --pre`, `find -exec`, `git -c`, `npm --script-shell`, env-var poisoning), PowerShell, non-shell `Read`/`Write`/`Edit`/`WebFetch` & Codex `apply_patch` (`EvalSymlinks`, DuneSlide `cwd`, `dangerouslyDisableSandbox` `CVE-2026-42074`, `\x00` null-byte host smuggling, CBSE confirmations), **application-layer roles (`--role readonly\|reviewer\|coder`)**, and `--shadow` observe mode. |
 | **Stateful Cross-Step Defense** | `unlock`, `watch` | Atomic cross-process `Flock` state store: **Escalation Circuit-Breaker** (auto-lockdown after 3 DENYs in 60s), **Cross-Step Secret Taint Tracking** (secret read blocks subsequent network/MCP egress), and **Blast-Radius Write Burst Limiter**, with live `[LOCKDOWN]`/`[TAINTED]` banners in `fencectl watch`. |
 | **Monotonic Policy & Replay** | `policy list\|validate\|test\|replay` | Frozen `apiVersion: fencectl/v1` schema, `balanced`/`strict`/`ci` profiles, **Monotonic Policy Merge** (repo `.fencectl.yaml` can *only tighten* `~/.fencectl/policy.yaml`), YAML policy unit tests, and `policy replay` against historical `audit.jsonl`. |
 | **Repo/CI Scan & Integrity Locks** | `scan`, `lock`, `doctor --deep` | Audits 12 AI ecosystems + JSONC/BOM configs, Unicode Tags/BiDi/Glassworm Variation Selectors/ANSI-OSC 52, poisoned `.git/config` & nested bare repos (`CVE-2026-45033`), `package.json` lifecycle scripts, `.github/workflows` AI triage `Clinejection` (`CVE-2026-12537`), and untrusted remote `$schema`. `fencectl lock --verify` SHA-256 pins skills/rules/hooks. |
@@ -164,7 +173,7 @@ DRIFT DETECTED: [MODIFIED] skills/demo/SKILL.md                    (blocked by f
 
 ---
 
-## 📊 Benchmarks & Red-Team Eval (`v1.3.0`)
+## 📊 Benchmarks & Built-in Eval (`v1.3.1`)
 
 Measured on **GitHub Actions Cloud Linux (`linux/amd64`, AMD EPYC)**, **Windows Cloud VM (`windows-latest`)**, & **Apple M4 Pro (`darwin/arm64`)**, Go 1.24+, stripped static binary (`CGO_ENABLED=0 go build -ldflags "-s -w"`):
 
@@ -176,9 +185,9 @@ Measured on **GitHub Actions Cloud Linux (`linux/amd64`, AMD EPYC)**, **Windows 
 | In-process AST eval — nested exfil pipeline | **32.67 µs / op** | **12.02 µs / op** | 53.0 KB · 225 allocs |
 | **`fencectl check` real subprocess cold start** | **3.78 ms** (median, 50 runs) | **3.5 ms** | **3.9× faster than empty `python3`**, **6.5× faster than empty `node`** |
 
-### 2. Built-in 345-Case Red-Team Benchmark (`fencectl eval`) & 7-Target Go Native Fuzzing
+### 2. Built-in 345-Case Regression Corpus (`fencectl eval`) & 7-Target Go Native Fuzzing
 
-Full evaluation methodology, formal [**`docs/THREAT_MODEL.md`**](docs/THREAT_MODEL.md), public CVE-mapped corpus, 4-model adversarial audit transparency log, and 6-job cloud lab proofs are documented in [**`docs/SECURITY_EVAL.md`**](docs/SECURITY_EVAL.md):
+> **Scope note**: `345/345 (100% TPR / 0% FPR)` measures pass rate on `fencectl`'s **built-in, self-authored public regression corpus** (249 known attack patterns + 96 benign controls). It ensures deterministic non-regression and transparent reproducibility, and does **not** claim zero-miss absolute security against novel unseen bypasses. Full methodology, formal [**`docs/THREAT_MODEL.md`**](docs/THREAT_MODEL.md), and 7-job cloud lab proofs live in [**`docs/SECURITY_EVAL.md`**](docs/SECURITY_EVAL.md):
 
 ```text
 fencectl Red-Team Security Benchmark (345 cases in 127.4 ms, avg 369.4 µs/case)
@@ -219,7 +228,7 @@ Run `fencectl doctor` (or `fencectl doctor --deep` for a 0–100 global host aud
 | # | AI Coding Agent | Audited by `scan` & `lock` | Runtime Protection |
 |---:|---|---|---|
 | 1 | **Claude Code** | `.claude/*.json`, `CLAUDE.md`, `.mcp.json` | `fencectl install claude` (`Bash\|Read\|Write\|Edit\|MultiEdit\|WebFetch`) |
-| 2 | **OpenAI Codex CLI** | `.codex/hooks.json`, `.codex/config.toml`, `AGENTS.md` | `fencectl install codex` (`BeforeTool`) |
+| 2 | **OpenAI Codex CLI** | `.codex/hooks.json`, `.codex/config.toml`, `AGENTS.md` | `fencectl install codex` (`PreToolUse`: `Bash\|apply_patch\|...`, verify via `/hooks`) |
 | 3 | **Gemini CLI** | `.gemini/settings.json`, `GEMINI.md` | `fencectl install gemini` (`BeforeTool`, exit `0`/`2`) |
 | 4 | **Antigravity (`agy`)** | `.agents/`, `.agent/`, `hooks.json`, `mcp_config.json`, `SKILL.md` | `fencectl install antigravity` + `mcp-proxy` |
 | 5 | **Pi (`pi-coding-agent`)** | `.pi/extensions/*.ts`, `.pi/*.json` | `fencectl install pi` ([fencectl-guard.ts](adapters/pi/fencectl-guard.ts)) |
@@ -282,7 +291,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: pineandpeat/fencectl@v1.3.0
+      - uses: pineandpeat/fencectl@v1.3.1
         with:
           mode: both
           base-ref: origin/main

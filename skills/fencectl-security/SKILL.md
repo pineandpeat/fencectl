@@ -4,7 +4,7 @@ description: >-
   Local-first 7-layer security control plane & OS kernel sandbox for 12 AI coding agent ecosystems: scan repos/CI for poisoning (.git/config, package.json, GHA Clinejection, Unicode/Glassworm/ANSI), guard Bash/PowerShell/Read/Write/Edit/WebFetch calls, confine untrusted commands in Seatbelt/Landlock + anti-SSRF egress allowlist, proxy stdio & HTTP/SSE MCP servers against tool/response injection & rug pulls, gate git diffs, and emit Ed25519 signed audit attestations.
 ---
 
-# fencectl v1.3.0 — Security Audit, Sandbox, Zero-Secret Broker & Guardrail Workflow
+# fencectl v1.3.1 — Security Audit, Sandbox, Zero-Secret Broker & Guardrail Workflow
 
 Use `fencectl` (single static Go binary, 0 cloud dependencies, fail-closed) whenever you open an untrusted repository, connect an MCP server, run untrusted builds/scripts, isolate subagents by role, or prepare a pull request with AI coding agents.
 
@@ -13,7 +13,7 @@ Use `fencectl` (single static Go binary, 0 cloud dependencies, fail-closed) when
 ```bash
 brew install pineandpeat/tap/fencectl
 # or Go 1.24+:
-go install github.com/pineandpeat/fencectl/cmd/fencectl@v1.3.0
+go install github.com/pineandpeat/fencectl/cmd/fencectl@v1.3.1
 ```
 
 ## 2. Pre-Open Repo, Config & CI Poisoning Audit (12 AI Ecosystems)
@@ -43,8 +43,9 @@ fencectl sandbox --secret-broker --allow-host "*.npmjs.org" -- npm ci
 ## 4. Full-Tool Guardrails, Multi-Agent Roles, Shadow Mode & Sandboxed MCP Firewall
 
 ```bash
-# Wire global (~/) or per-project hooks (cleanly removable via `fencectl uninstall all --global`)
-fencectl install all --global
+# Wire global (~/) or per-project hooks with optional --shadow observe mode & lossless git-hook chaining
+fencectl install all --global --shadow
+fencectl doctor --verify
 
 # Least-privilege multi-agent subagent roles (`readonly`, `reviewer`, `coder`) & observe-only `--shadow`
 fencectl hook claude --role reviewer

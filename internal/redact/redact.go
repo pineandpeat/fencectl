@@ -51,6 +51,14 @@ var patterns = []secretPattern{
 		name:  "bearer-jwt",
 		regex: regexp.MustCompile(`(?i)\bBearer\s+eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
 	},
+	{
+		name:  "bearer-token",
+		regex: regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{20,}`),
+	},
+	{
+		name:  "secret-param",
+		regex: regexp.MustCompile(`(?i)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|password)\s*[:=]\s*["']?[A-Za-z0-9._/+=-]{12,}["']?`),
+	},
 }
 
 // Match records a single secret redaction category and count.
@@ -91,6 +99,20 @@ func Text(input string) Result {
 			if p.name == "bearer-jwt" {
 				return "Bearer [REDACTED:jwt]"
 			}
+			if p.name == "bearer-token" {
+				return "Bearer [REDACTED:bearer-token]"
+			}
+			if p.name == "secret-param" {
+				sepIdx := strings.IndexAny(orig, "=:")
+				if sepIdx > 0 {
+					val := strings.TrimSpace(orig[sepIdx+1:])
+					valTrim := strings.Trim(val, `"'`)
+					if strings.HasPrefix(valTrim, "$") || strings.Contains(valTrim, "[REDACTED:") || looksLikeRedactionPlaceholder(valTrim) {
+						return orig
+					}
+					return orig[:sepIdx+1] + "[REDACTED:secret-param]"
+				}
+			}
 			return "[REDACTED:" + p.name + "]"
 		})
 		if count > 0 {
@@ -111,12 +133,7 @@ func HasSecrets(input string) bool {
 	if input == "" {
 		return false
 	}
-	for _, p := range patterns {
-		if p.regex.MatchString(input) {
-			return true
-		}
-	}
-	return false
+	return len(FindMatches(input)) > 0
 }
 
 // FindMatches returns all detected credential pattern categories and occurrence counts
@@ -130,8 +147,17 @@ func FindMatches(input string) []Match {
 		idxs := p.regex.FindAllStringIndex(input, -1)
 		count := 0
 		for _, loc := range idxs {
-			if strings.Contains(input[loc[0]:loc[1]], "[REDACTED:") {
+			seg := input[loc[0]:loc[1]]
+			if strings.Contains(seg, "[REDACTED:") {
 				continue
+			}
+			if p.name == "secret-param" {
+				if sepIdx := strings.IndexAny(seg, "=:"); sepIdx > 0 {
+					valTrim := strings.Trim(strings.TrimSpace(seg[sepIdx+1:]), `"'`)
+					if strings.HasPrefix(valTrim, "$") || looksLikeRedactionPlaceholder(valTrim) {
+						continue
+					}
+				}
 			}
 			count++
 		}
@@ -140,4 +166,14 @@ func FindMatches(input string) []Match {
 		}
 	}
 	return matches
+}
+
+func looksLikeRedactionPlaceholder(val string) bool {
+	lv := strings.ToLower(val)
+	for _, hint := range []string{"example", "placeholder", "your_", "your-", "changeme", "dummy", "sample", "xxxx", "0000000000", "1111111111"} {
+		if strings.Contains(lv, hint) {
+			return true
+		}
+	}
+	return false
 }

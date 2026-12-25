@@ -37,9 +37,16 @@
 
 ---
 
-## 4. Non-Goals / Out-of-Scope Boundaries
+## 4. Non-Goals, Enforcement Tiers & Out-of-Scope Boundaries
 
-- **Root / Kernel Zero-Days**: `fencectl` runs as an unprivileged user process and relies on host OS kernel enforcement (macOS Seatbelt, Linux namespaces/Landlock). It does not defend against a compromised host kernel or local root attacker.
+To avoid conflating kernel enforcement with application-layer controls, `fencectl` classifies its guarantees into three explicit tiers:
+
+- **Tier 1 (OS Kernel Mandatory Confinement)**: macOS Seatbelt (`sandbox-exec`) and Linux `bwrap` / Landlock LSM + pure-Go `seccomp-bpf` enforce filesystem write boundaries, credential vault read denials, network isolation, and 16 high-risk syscall denials in the host kernel.
+- **Tier 2 (Process Lifecycle & Proxy Containment)**: Windows Win32 Job Object (`windows-jobobject`) enforces descendant termination (`KILL_ON_JOB_CLOSE`), active-process caps, and UI/clipboard limits, paired with `EgressProxy` and Zero-Secret Broker (`--secret-broker`). It does **not** provide per-path Windows kernel file ACLs or WFP raw-socket firewalling.
+- **Tier 3 (Application-Layer Hooks, MCP Firewall & Policy Roles)**: `hook` (Claude Code & Codex `PreToolUse` including `apply_patch`), `--role readonly|reviewer|coder`, `mcp-proxy`, `scan`, `lock`, and `diff-gate` enforce policy deterministically on intercepted invocations, and require agent-side hook enablement and user trust (e.g. Codex `/hooks`).
+
+Explicitly out of scope:
+- **Root / Kernel Zero-Days**: `fencectl` runs as an unprivileged user process and does not defend against a compromised host kernel or local root attacker.
 - **Unmonitored Direct Execution**: Commands executed outside `fencectl` hooks, `mcp-proxy`, `exec`, or `sandbox` are not intercepted.
 - **Semantic Business-Logic Bugs**: `fencectl` blocks security/destructive primitives, secret leaks, test/TLS tampering, and prompt injections — it is not a replacement for human code review of business logic.
-- **Windows Kernel Sandbox**: On Windows, `fencectl` provides full AST, PowerShell, tool-guard, repo-scan, diff-gate, MCP proxy, and audit protections, while OS kernel sandboxing (`sandbox`) currently targets macOS Seatbelt and Linux (`bwrap`/Landlock).
+- **Benchmark Completeness**: Passing 100% of the built-in 345-case public regression corpus proves deterministic non-regression on known attack classes, not absolute immunity against novel bypasses.

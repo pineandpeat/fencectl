@@ -2,6 +2,22 @@
 
 All notable changes to `fencectl` are documented here. See [ROADMAP.md](ROADMAP.md) for the `v1.x` evolution roadmap.
 
+## [v1.3.1] - 2026-12-25 — Real-World Loop Reliability & Independent Audit Fixes
+Focused reliability release addressing all 5 findings from independent security & protocol review (no new defense layers added):
+- **Official Codex CLI `PreToolUse` Protocol, `apply_patch` Parsing & Tiered `doctor` Status**:
+  - Migrated `fencectl install codex [--global]` from legacy `BeforeTool` to official **`PreToolUse`** with `Bash|apply_patch|Edit|Write|Read|WebFetch` matcher (auto-migrating legacy `BeforeTool` entries on reinstall and cleaning both on uninstall).
+  - Updated `codex` hook dialect to honor official `PreToolUse` stdout/stderr rules (empty stdout + exit `0` on allow/shadow; `stderr` reason + exit `2` + empty stdout on deny/confirm) and added `apply_patch` header path extraction (`*** Add/Update/Delete File:`, `*** Move to:`, `+++ b/`) routed through `EvaluateToolCall("Write", ...)`.
+  - Upgraded `fencectl doctor` to distinguish **`unconfigured` / `misconfigured` / `configured` / `verified`** (checking valid JSON, official event keys, Codex `config.toml` `[features] hooks = false`, trust requirement notices, and observed runtime records in `audit.jsonl`) + added `fencectl doctor --verify` protocol self-checks.
+- **Default Secret Redaction in Audit Ledger & CLI/Hook Outputs**:
+  - `audit.Ledger.Append`, `printDecision`, `check --json`, and all `hook` responses now redact credentials by default (including generic `Bearer <token>` and `api_key=`/`token=`/`password=` literals) so `audit.jsonl` never becomes a plaintext secret store while preserving shell syntax for `fencectl policy replay`.
+- **Lossless `git-hook` Chaining/Restore & `install --shadow` Alignment**:
+  - `fencectl install git-hook` now preserves any existing user `.git/hooks/pre-commit` script to `.git/hooks/pre-commit.fencectl-backup` and chains it automatically after fencectl checks; `fencectl uninstall git-hook` restores the original hook byte-for-byte. Refuses to write unused hooks when `core.hooksPath` is customized.
+  - Added `--shadow` flag directly to `fencectl install` (in-place toggle between `--shadow` and enforce) to match README documentation.
+- **Fail-Closed `action.yml` & Real Consumer CI Integration Tests**:
+  - `action.yml` now strictly validates `inputs.mode`, auto-detects PR/Push base commits, fails closed when `mode: diff-gate` cannot resolve a valid `base-ref` (and warns + exports explicit `diff-gate-status=skipped` in `both` mode), and is verified live via real `uses: ./` consumer steps in a new 7th Cloud CI job.
+- **Honest Enforcement-Tier Documentation**:
+  - Clearly separated Tier 1 OS kernel confinement (macOS Seatbelt, Linux `bwrap`/Landlock+`seccomp-bpf`), Tier 2 process lifecycle & proxy containment (Windows Win32 Job Object, `EgressProxy`, Zero-Secret Broker), and Tier 3 application-layer hooks/roles, and explicitly labeled `345/345` as the built-in self-authored regression corpus.
+
 ## [v1.3.0] - 2026-12-25 — Windows Native Sandbox, Linux `seccomp-bpf` & Multi-Agent Role Profiles
 - **Windows Native Process Sandbox (`windows-jobobject`)** ([#10](https://github.com/pineandpeat/fencectl/issues/10)):
   - Pure-Go Win32 Job Object isolation (`kernel32.dll`, zero CGo) with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (eliminating orphan persistence processes), `ActiveProcessLimit = 64` (fork-bomb protection), full UI restrictions (blocking clipboard hijacking, window handles, and host shutdown calls), isolated per-run `TEMP`/`TMP`, scrubbed environment variables, and full `EgressProxy` / `--secret-broker` parity on Windows.

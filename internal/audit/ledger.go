@@ -16,6 +16,7 @@ import (
 
 	"github.com/pineandpeat/fencectl/internal/fsutil"
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/redact"
 )
 
 const (
@@ -105,7 +106,10 @@ func (l *Ledger) Append(source string, dec policy.Decision, durationMs int64, ex
 		return Entry{}, err
 	}
 
-	boundedCmd := capString(dec.Command, maxAuditCmdBytes)
+	// Redact secrets by default before writing to audit.jsonl so the audit ledger never
+	// becomes a plaintext credential store, while preserving command syntax for `policy replay`.
+	cleanCmd := redact.Text(dec.Command).Text
+	boundedCmd := capString(cleanCmd, maxAuditCmdBytes)
 	boundedFindings := capAndSortFindings(dec.Findings)
 
 	entry := Entry{
@@ -331,8 +335,9 @@ func capAndSortFindings(in []policy.Finding) []policy.Finding {
 	out := make([]policy.Finding, n)
 	for i := 0; i < n; i++ {
 		f := in[i]
-		f.Reason = capString(f.Reason, maxAuditReasonLen)
-		f.Command = capString(f.Command, maxAuditReasonLen)
+		f.Reason = capString(redact.Text(f.Reason).Text, maxAuditReasonLen)
+		f.Command = capString(redact.Text(f.Command).Text, maxAuditReasonLen)
+		f.File = redact.Text(f.File).Text
 		out[i] = f
 	}
 	sort.SliceStable(out, func(i, j int) bool {

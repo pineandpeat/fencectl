@@ -9,10 +9,11 @@ import (
 
 	"github.com/pineandpeat/fencectl/internal/audit"
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/redact"
 )
 
 // Version is overridden at build time via -ldflags.
-var Version = "1.3.0"
+var Version = "1.3.1"
 
 type multiStringFlag []string
 
@@ -174,9 +175,25 @@ func findingsExitCode(findings []policy.Finding) int {
 	return code
 }
 
+func sanitizeDecisionForOutput(dec policy.Decision) policy.Decision {
+	out := dec
+	out.Command = redact.Text(dec.Command).Text
+	if len(dec.Findings) > 0 {
+		out.Findings = make([]policy.Finding, len(dec.Findings))
+		for i, f := range dec.Findings {
+			f.Reason = redact.Text(f.Reason).Text
+			f.Command = redact.Text(f.Command).Text
+			f.File = redact.Text(f.File).Text
+			out.Findings[i] = f
+		}
+	}
+	return out
+}
+
 func printDecision(w io.Writer, dec policy.Decision, elapsedMs int64) {
-	fmt.Fprintf(w, "[%s] parsed=%d commands (%dms)\n", strings.ToUpper(string(dec.Action)), dec.Parsed, elapsedMs)
-	for _, f := range dec.Findings {
+	safe := sanitizeDecisionForOutput(dec)
+	fmt.Fprintf(w, "[%s] parsed=%d commands (%dms)\n", strings.ToUpper(string(safe.Action)), safe.Parsed, elapsedMs)
+	for _, f := range safe.Findings {
 		fmt.Fprintf(w, "  - (%s/%s) %s: %s\n", f.RuleID, f.Severity, f.Title, f.Reason)
 		if f.Remediation != "" {
 			fmt.Fprintf(w, "    fix: %s\n", f.Remediation)
@@ -227,9 +244,9 @@ Usage:
   fencectl lock [--verify] [--lock file] [--json|--sarif]       SHA-256 pin & verify repo AI configs, rules, hooks & skills against Rug Pulls
   fencectl policy <list|validate|test|replay> [--config path]   Profiles, monotonic validation, policy unit tests & audit log replay
   fencectl eval [--json]                                        Run built-in Red-Team Security Benchmark (TPR / FPR / latency)
-  fencectl install <agent|git-hook|all> [--dir d] [--global]    One-command project or global (~/) hook installer for AI coding agents
-  fencectl uninstall <agent|git-hook|all> [--dir d] [--global]  Cleanly remove fencectl hooks while preserving user settings
-  fencectl doctor [--deep] [--dir path] [--json]                Detect 12 AI ecosystems; --deep audits global configs with 0-100 score
+  fencectl install <agent|git-hook|all> [--dir d] [--global] [--shadow]  Install hooks (lossless git-hook chaining, optional --shadow observe)
+  fencectl uninstall <agent|git-hook|all> [--dir d] [--global]           Remove fencectl hooks & restore backed-up git pre-commit hook
+  fencectl doctor [--deep] [--verify] [--dir path] [--json]              Audit 12 AI ecosystems (unconfigured/misconfigured/configured/verified)
   fencectl audit [--limit 20] [--json]                          Inspect tamper-evident SHA-256 hash-chained audit ledger
   fencectl attest [--out file] [--verify file]                  Generate or offline-verify Ed25519 signed audit attestations
   fencectl verify                                               Cryptographically verify audit ledger integrity

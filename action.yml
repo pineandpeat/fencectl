@@ -11,13 +11,25 @@ inputs:
     required: false
     default: "both"
   base-ref:
-    description: "Base git ref for diff-gate (e.g., origin/main)"
+    description: "Base git ref for diff-gate (e.g., origin/main). Auto-detects PR base or push before-SHA when omitted."
     required: false
     default: ""
+  fail-on-missing-base:
+    description: "Fail in 'both' mode if no valid base-ref can be resolved for diff-gate (always fails in 'diff-gate' mode)"
+    required: false
+    default: "false"
   sarif-file:
     description: "Optional path to write SARIF 2.1.0 report"
     required: false
     default: "fencectl.sarif"
+
+outputs:
+  scan-status:
+    description: "Result status of fencectl scan (ran | skipped)"
+    value: ${{ steps.run-checks.outputs.scan_status }}
+  diff-gate-status:
+    description: "Result status of fencectl diff-gate (ran | skipped)"
+    value: ${{ steps.run-checks.outputs.diff_gate_status }}
 
 runs:
   using: "composite"
@@ -34,19 +46,66 @@ runs:
         go build -o "${{ runner.temp }}/fencectl" ./cmd/fencectl
 
     - name: Run fencectl security checks
+      id: run-checks
       shell: bash
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_BASE_REF: ${{ inputs.base-ref }}
+        INPUT_FAIL_ON_MISSING_BASE: ${{ inputs.fail-on-missing-base }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        GH_BASE_REF: ${{ github.base_ref }}
+        GH_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        GH_PUSH_BEFORE: ${{ github.event.before }}
       run: |
         set -euo pipefail
         BIN="${{ runner.temp }}/fencectl"
-        MODE="${{ inputs.mode }}"
-        SARIF="${{ inputs.sarif-file }}"
+        MODE="$(printf '%s' "$INPUT_MODE" | tr '[:upper:]' '[:lower:]')"
+        SARIF="$INPUT_SARIF_FILE"
+
+        case "$MODE" in
+          scan|diff-gate|both) ;;
+          *)
+            echo "::error::Invalid fencectl action mode '$INPUT_MODE' (expected: scan, diff-gate, or both)"
+            exit 1
+            ;;
+        esac
+
+        echo "scan_status=skipped" >> "$GITHUB_OUTPUT"
+        echo "diff_gate_status=skipped" >> "$GITHUB_OUTPUT"
 
         if [ "$MODE" = "scan" ] || [ "$MODE" = "both" ]; then
+          echo "scan_status=ran" >> "$GITHUB_OUTPUT"
           "$BIN" scan . --sarif > "$SARIF" || { "$BIN" scan .; exit 1; }
         fi
 
         if [ "$MODE" = "diff-gate" ] || [ "$MODE" = "both" ]; then
-          if [ -n "${{ inputs.base-ref }}" ]; then
-            "$BIN" diff-gate --base "${{ inputs.base-ref }}"
+          RESOLVED_BASE=""
+          if [ -n "$INPUT_BASE_REF" ]; then
+            RESOLVED_BASE="$INPUT_BASE_REF"
+          elif [ -n "$GH_BASE_REF" ] && git rev-parse --verify --quiet "origin/${GH_BASE_REF}^{commit}" >/dev/null 2>&1; then
+            RESOLVED_BASE="origin/${GH_BASE_REF}"
+          elif [ -n "$GH_PR_BASE_SHA" ] && git rev-parse --verify --quiet "${GH_PR_BASE_SHA}^{commit}" >/dev/null 2>&1; then
+            RESOLVED_BASE="$GH_PR_BASE_SHA"
+          elif [ -n "$GH_PUSH_BEFORE" ] && [ "$GH_PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] && git rev-parse --verify --quiet "${GH_PUSH_BEFORE}^{commit}" >/dev/null 2>&1; then
+            RESOLVED_BASE="$GH_PUSH_BEFORE"
           fi
+
+          if [ -z "$RESOLVED_BASE" ]; then
+            MSG="fencectl diff-gate could not resolve a valid base git ref (set 'base-ref' or checkout with 'fetch-depth: 0')."
+            if [ "$MODE" = "diff-gate" ] || [ "$INPUT_FAIL_ON_MISSING_BASE" = "true" ]; then
+              echo "::error::${MSG} Refusing to succeed with zero diff checks."
+              exit 1
+            fi
+            echo "::warning::${MSG} diff-gate was explicitly skipped in 'both' mode."
+            exit 0
+          fi
+
+          if ! git rev-parse --verify --quiet "${RESOLVED_BASE}^{commit}" >/dev/null 2>&1; then
+            echo "::error::fencectl diff-gate base-ref '${RESOLVED_BASE}' does not exist in git history (use checkout fetch-depth: 0)."
+            exit 1
+          fi
+
+          echo "diff_gate_status=ran" >> "$GITHUB_OUTPUT"
+          echo "Running fencectl diff-gate against base ref: ${RESOLVED_BASE}"
+          "$BIN" diff-gate --base "$RESOLVED_BASE"
         fi

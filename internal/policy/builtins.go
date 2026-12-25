@@ -2,6 +2,7 @@ package policy
 
 import (
 	"fmt"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -558,12 +559,30 @@ func isOutsideWorkspace(target, workspaceRoot string) bool {
 	if strings.HasPrefix(t, "~") || strings.HasPrefix(t, "$HOME") || strings.HasPrefix(t, "${HOME}") {
 		return true
 	}
+
+	// Handle POSIX-style workspace roots consistently even when running on Windows.
+	wsSlash := filepath.ToSlash(strings.TrimSpace(workspaceRoot))
+	tSlash := filepath.ToSlash(t)
+	if strings.HasPrefix(wsSlash, "/") {
+		cleanWS := pathCleanSlash(wsSlash)
+		var resolved string
+		if strings.HasPrefix(tSlash, "/") {
+			resolved = pathCleanSlash(tSlash)
+		} else {
+			resolved = pathCleanSlash(cleanWS + "/" + tSlash)
+		}
+		return resolved != cleanWS && !strings.HasPrefix(resolved, cleanWS+"/")
+	}
+
 	absRoot, err := filepath.Abs(workspaceRoot)
 	if err != nil {
 		return false
 	}
 	var resolved string
-	if filepath.IsAbs(t) {
+	if filepath.IsAbs(t) || strings.HasPrefix(tSlash, "/") {
+		if !filepath.IsAbs(t) {
+			return true
+		}
 		resolved = filepath.Clean(t)
 	} else {
 		resolved = filepath.Clean(filepath.Join(absRoot, t))
@@ -573,6 +592,14 @@ func isOutsideWorkspace(target, workspaceRoot string) bool {
 		return true
 	}
 	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func pathCleanSlash(p string) string {
+	cleaned := path.Clean(p)
+	if !strings.HasPrefix(cleaned, "/") {
+		cleaned = "/" + cleaned
+	}
+	return cleaned
 }
 
 func checkGitDanger(cmd ast.Command) []Finding {

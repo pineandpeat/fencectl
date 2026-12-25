@@ -369,17 +369,18 @@ func isWriteTool(tool string) bool {
 }
 
 func isSensitivePath(p string, protected []string) bool {
-	cleaned := filepath.Clean(strings.TrimSpace(p))
+	cleaned := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
 	base := filepath.Base(cleaned)
 	if isSecretFile(cleaned) {
 		return true
 	}
 	for _, pat := range protected {
-		norm := strings.TrimPrefix(pat, "~/")
-		if strings.HasPrefix(cleaned, pat) || strings.Contains(cleaned, "/"+norm) || cleaned == norm {
+		patSlash := filepath.ToSlash(strings.TrimSpace(pat))
+		norm := strings.TrimPrefix(patSlash, "~/")
+		if strings.HasPrefix(cleaned, patSlash) || strings.Contains(cleaned, "/"+norm) || cleaned == norm {
 			return true
 		}
-		if matched, _ := filepath.Match(pat, base); matched {
+		if matched, _ := filepath.Match(patSlash, base); matched {
 			return true
 		}
 	}

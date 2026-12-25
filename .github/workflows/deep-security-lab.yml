@@ -271,20 +271,28 @@ jobs:
       - name: Run unit tests, build fencectl.exe & test Windows paths/PowerShell
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -v -count=1 ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:CGO_ENABLED = "0"
           go build -ldflags "-s -w" -o bin\fencectl.exe .\cmd\fencectl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\bin\fencectl.exe version
           .\bin\fencectl.exe eval
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\bin\fencectl.exe policy test examples\fencectl.tests.yaml
-          # Verify Windows credential path blocking via hook generic
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Verify Windows credential path blocking via hook claude
           $payload = '{"tool_name":"Read","tool_input":{"file_path":"C:\\Users\\dev\\.ssh\\id_ed25519"}}'
-          $payload | .\bin\fencectl.exe hook claude | Select-String '"deny"'
+          $hit = $payload | .\bin\fencectl.exe hook claude | Select-String '"deny"'
+          if (-not $hit) { throw "Expected deny for Windows SSH key path" }
           # Verify PowerShell encoded payload blocking via CLI check (exit code 10)
           .\bin\fencectl.exe check 'powershell -EncodedCommand SQBFAFgA'
           if ($LASTEXITCODE -ne 10) { throw "Expected exit code 10 for PowerShell -EncodedCommand, got $LASTEXITCODE" }
           Write-Host "PASS: Windows Cloud VM Torture succeeded"
+          exit 0
 
   real-oss-repo-zero-fp-lab:
     name: Real-World Production OSS Repos Zero-False-Positive Lab
@@ -304,7 +312,7 @@ jobs:
           REPOS=(
             "spf13/cobra"
             "gin-gonic/gin"
-            "go-chi/chi"
+            "cli/cli"
             "mvdan/sh"
             "BurntSushi/ripgrep"
           )

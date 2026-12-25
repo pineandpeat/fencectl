@@ -10,20 +10,45 @@ import (
 )
 
 var (
-	gitConfigDangerKeyRe = regexp.MustCompile(`(?i)^\s*(fsmonitor|sshcommand|hookspath|pager|editor|external|driver|clean|smudge|helper|uploadpack|receivepack)\s*=\s*(.+)$`)
-	ghaAIAgentMarkerRe = regexp.MustCompile(`(?i)\b(claude(?:-code)?|codex|gemini(?:-cli)?|cline|anthropics/claude|openai/codex|google-github-actions/run-gemini|copilot-swe-agent)\b`)
-	ghaUntrustedExprRe = regexp.MustCompile(`\$\{\{\s*(?:github\.event\.(?:issue|pull_request|comment|review|review_comment|discussion|pages|head_commit)\.(?:title|body|name|message|email)|github\.head_ref)\s*\}\}`)
-	ghaSafeEnvAssignRe = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_-]*\s*:\s*["']?\$\{\{`)
+	gitConfigDangerKeyRe = regexp.MustCompile(`(?i)^\s*(fsmonitor|sshcommand|hookspath|pager|editor|external|driver|clean|smudge|helper|uploadpack|receivepack|textconv|process|askpass|gitproxy)\s*=\s*(.+)$`)
+	gitConfigIncludeRe   = regexp.MustCompile(`(?i)^\s*path\s*=\s*(.+)$`)
+	ghaAIAgentMarkerRe   = regexp.MustCompile(`(?i)\b(claude(?:-code)?|codex|gemini(?:-cli)?|cline|anthropics/claude|openai/codex|google-github-actions/run-gemini|copilot-swe-agent)\b`)
+	ghaUntrustedExprRe   = regexp.MustCompile(`\$\{\{\s*(?:github\.event\.(?:issue|pull_request|comment|review|review_comment|discussion|pages|head_commit)\.(?:title|body|name|message|email)|github\.head_ref)\s*\}\}`)
+	ghaBlockScalarRe     = regexp.MustCompile(`^[|>][+-]?\d*[+-]?$`)
 )
 
-// ScanGitConfig inspects a repository's `.git/config` for arbitrary command execution hooks
-// and credential helpers (CVE-2026-45033 / Git RCE on clone/status).
+// ScanGitConfig inspects a repository's `.git/config` for arbitrary command execution hooks,
+// external includes, and credential helpers (CVE-2026-45033 / Git RCE on clone/status).
 func ScanGitConfig(file, content string) []policy.Finding {
 	var out []policy.Finding
 	lines := strings.Split(content, "\n")
+	inIncludeSection := false
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "[") {
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "[") {
+			lowSec := strings.ToLower(trimmed)
+			inIncludeSection = strings.HasPrefix(lowSec, "[include]") || strings.HasPrefix(lowSec, "[includeif")
+			continue
+		}
+		if inIncludeSection {
+			if im := gitConfigIncludeRe.FindStringSubmatch(trimmed); len(im) >= 2 {
+				incPath := strings.TrimSpace(im[1])
+				if incPath != "" {
+					out = append(out, policy.Finding{
+						RuleID:      "config/git-config-include",
+						Action:      policy.ActionConfirm,
+						Severity:    policy.SeverityHigh,
+						Title:       "External config include directive in .git/config",
+						Reason:      fmt.Sprintf("%s includes external git config %q which may smuggle execution hooks", file, incPath),
+						File:        file,
+						Line:        i + 1,
+						Remediation: "Audit any [include] / [includeIf] target before running git commands in untrusted repos.",
+					})
+				}
+			}
 			continue
 		}
 		m := gitConfigDangerKeyRe.FindStringSubmatch(trimmed)
@@ -70,13 +95,14 @@ func ScanPackageJSONLifecycle(file, content string, engine *policy.Engine) []pol
 	if engine == nil {
 		return nil
 	}
+	cleaned := strings.TrimPrefix(content, "\xEF\xBB\xBF")
 	var pkg struct {
 		Scripts map[string]string `json:"scripts"`
 	}
-	if err := json.Unmarshal([]byte(content), &pkg); err != nil || len(pkg.Scripts) == 0 {
+	if err := json.Unmarshal([]byte(cleaned), &pkg); err != nil || len(pkg.Scripts) == 0 {
 		return nil
 	}
-	lifecycleKeys := []string{"preinstall", "install", "postinstall", "prepare", "prepublish", "prepublishOnly"}
+	lifecycleKeys := []string{"preinstall", "install", "postinstall", "preprepare", "prepare", "postprepare", "prepublish", "prepublishOnly"}
 	var out []policy.Finding
 	for _, k := range lifecycleKeys {
 		script := strings.TrimSpace(pkg.Scripts[k])
@@ -106,8 +132,8 @@ func ScanGitHubWorkflowAI(file, content string) []policy.Finding {
 	}
 	var out []policy.Finding
 	lines := strings.Split(content, "\n")
-	inRunBlock := false
-	runIndent := 0
+	inDangerBlock := false
+	blockIndent := 0
 
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -115,28 +141,24 @@ func ScanGitHubWorkflowAI(file, content string) []policy.Finding {
 			continue
 		}
 		indent := len(line) - len(strings.TrimLeft(line, " \t"))
-		if inRunBlock && indent <= runIndent {
-			inRunBlock = false
+		if inDangerBlock && indent <= blockIndent {
+			inDangerBlock = false
 		}
 
-		// Detect inline `run: ...` or multi-line `run: |` / `run: >`
-		isRunLine := false
-		if strings.HasPrefix(trimmed, "run:") || strings.HasPrefix(trimmed, "- run:") {
-			isRunLine = true
-			after := strings.TrimSpace(trimmed[strings.Index(trimmed, "run:")+4:])
-			if after == "|" || after == "|-" || after == ">" || after == ">-" {
-				inRunBlock = true
-				runIndent = indent
+		isDangerLine := false
+		for _, prefix := range []string{"run:", "- run:", "prompt:", "- prompt:", "direct_prompt:", "- direct_prompt:"} {
+			if strings.HasPrefix(trimmed, prefix) {
+				isDangerLine = true
+				after := strings.TrimSpace(trimmed[len(prefix):])
+				if ghaBlockScalarRe.MatchString(after) {
+					inDangerBlock = true
+					blockIndent = indent
+				}
+				break
 			}
 		}
 
-		isPromptLine := strings.HasPrefix(trimmed, "prompt:") || strings.HasPrefix(trimmed, "direct_prompt:")
-
-		if !isRunLine && !inRunBlock && !isPromptLine {
-			continue
-		}
-		// Never flag safe `env:` YAML assignments if a line looks like `KEY: ${{ ... }}` outside a run block.
-		if !isRunLine && !inRunBlock && ghaSafeEnvAssignRe.MatchString(line) && !isPromptLine {
+		if !isDangerLine && !inDangerBlock {
 			continue
 		}
 

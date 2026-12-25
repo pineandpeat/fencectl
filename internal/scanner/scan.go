@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/pineandpeat/fencectl/internal/policy"
@@ -154,6 +155,7 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 	for a := range agentSet {
 		report.AgentsDetected = append(report.AgentsDetected, a)
 	}
+	sort.Strings(report.AgentsDetected)
 	return report, nil
 }
 

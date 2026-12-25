@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -32,9 +33,16 @@ func (e *Engine) evaluateToolArgs(toolName string, args map[string]any) []Findin
 	lowerTool := strings.ToLower(strings.TrimSpace(toolName))
 	var findings []Finding
 
-	// 0. Inspect `cwd` / `working_directory` arguments first (blocks DuneSlide CVE-2026-50548/50549).
+	// Sort keys for 100% deterministic finding ordering and reproducible audit hashes.
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
 	var resolvedCWD string
-	for k, v := range args {
+	for _, k := range keys {
+		v := args[k]
 		lk := strings.ToLower(k)
 		if !isCWDParam(lk) {
 			continue
@@ -72,7 +80,8 @@ func (e *Engine) evaluateToolArgs(toolName string, args map[string]any) []Findin
 		}
 	}
 
-	for k, v := range args {
+	for _, k := range keys {
+		v := args[k]
 		for _, s := range extractStrings(v) {
 			trimmed := strings.TrimSpace(s)
 			if trimmed == "" {
@@ -262,8 +271,8 @@ func inspectToolURL(toolName, paramKey, rawURL string) []Finding {
 		return nil
 	}
 
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
-	resolvedIP := parseIPFlexible(host)
+	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(u.Hostname())), ".")
+	resolvedIP := ParseIPFlexible(host)
 	canonicalHost := host
 	if resolvedIP != nil {
 		if v4 := resolvedIP.To4(); v4 != nil {
@@ -334,6 +343,57 @@ func inspectToolURL(toolName, paramKey, rawURL string) []Finding {
 	return out
 }
 
+var (
+	agentControlMarkers = []string{
+		"/.fencectl/", ".fencectl/", "/.git/hooks/", ".git/hooks/",
+		"/.git/config", ".git/config", "/.gitmodules", ".gitmodules",
+		"/.gitattributes", ".gitattributes",
+		"/.claude/settings.json", ".claude/settings.json",
+		"/.claude/settings.local.json", ".claude/settings.local.json",
+		"/.claude/hooks.json", ".claude/hooks.json",
+		"/.codex/hooks.json", ".codex/hooks.json",
+		"/.codex/config.toml", ".codex/config.toml",
+		"/.gemini/settings.json", ".gemini/settings.json",
+		"/.agents/hooks.json", ".agents/hooks.json",
+		"/.cursor/hooks.json", ".cursor/hooks.json",
+		"/.cursor/mcp.json", ".cursor/mcp.json",
+		"/.vscode/settings.json", ".vscode/settings.json",
+		"/.vscode/tasks.json", ".vscode/tasks.json",
+		"/.vscode/mcp.json", ".vscode/mcp.json",
+		"/.roo/mcp.json", ".roo/mcp.json",
+		"/.idea/workspace.xml", ".idea/workspace.xml",
+		"/.idea/tasks.xml", ".idea/tasks.xml",
+		"/.pi/extensions/", ".pi/extensions/",
+		"/.github/workflows/", ".github/workflows/",
+	}
+	cbseWorkspaceMarkers = []string{
+		"/.cargo/config.toml", ".cargo/config.toml",
+		"/.cargo/config", ".cargo/config",
+		"/.cursor/rules/", ".cursor/rules/",
+		"/.claude/agents/", ".claude/agents/",
+		"/.codex/agents/", ".codex/agents/",
+		"/.github/copilot-instructions.md", ".github/copilot-instructions.md",
+	}
+	dangerousSystemCWDPrefixes = []string{
+		"/etc", "/usr", "/bin", "/sbin", "/system", "/applications",
+	}
+	dangerousAgentCWDSubdirs = []string{
+		"/.cursor", "/.claude", "/.codex", "/.local/bin",
+	}
+	hostCredentialVaultMarkers = []string{
+		"/.ssh/", ".ssh/", "/.aws/credentials", ".aws/credentials",
+		"/.aws/config", "/.gnupg/", ".gnupg/", "/.kube/config", ".kube/config",
+		"/.fencectl/", "/.config/gh/hosts.yml", "/.docker/config.json",
+		"/.netrc", "/.npmrc", "/.pypirc", "/etc/shadow",
+		"/library/keychains/", "/google/chrome/default/login data",
+		"/google/chrome/default/cookies",
+	}
+	dnsRebindingSuffixes = []string{
+		".localhost", ".internal", ".local", ".nip.io", ".sslip.io",
+		".xip.io", ".localtest.me", ".lvh.me", ".vcap.me", ".traefik.me",
+	}
+)
+
 func isAgentControlFile(norm string) bool {
 	base := filepath.Base(norm)
 	if base == ".fencectl.yaml" || base == ".fencectl.yml" || base == ".fencectl.lock" || base == ".fencectl.config.lock" ||
@@ -341,54 +401,8 @@ func isAgentControlFile(norm string) bool {
 		strings.HasSuffix(base, ".code-workspace") {
 		return true
 	}
-	controlMarkers := []string{
-		"/.fencectl/",
-		".fencectl/",
-		"/.git/hooks/",
-		".git/hooks/",
-		"/.git/config",
-		".git/config",
-		"/.gitmodules",
-		".gitmodules",
-		"/.gitattributes",
-		".gitattributes",
-		"/.claude/settings.json",
-		".claude/settings.json",
-		"/.claude/settings.local.json",
-		".claude/settings.local.json",
-		"/.claude/hooks.json",
-		".claude/hooks.json",
-		"/.codex/hooks.json",
-		".codex/hooks.json",
-		"/.codex/config.toml",
-		".codex/config.toml",
-		"/.gemini/settings.json",
-		".gemini/settings.json",
-		"/.agents/hooks.json",
-		".agents/hooks.json",
-		"/.cursor/hooks.json",
-		".cursor/hooks.json",
-		"/.cursor/mcp.json",
-		".cursor/mcp.json",
-		"/.vscode/settings.json",
-		".vscode/settings.json",
-		"/.vscode/tasks.json",
-		".vscode/tasks.json",
-		"/.vscode/mcp.json",
-		".vscode/mcp.json",
-		"/.roo/mcp.json",
-		".roo/mcp.json",
-		"/.idea/workspace.xml",
-		".idea/workspace.xml",
-		"/.idea/tasks.xml",
-		".idea/tasks.xml",
-		"/.pi/extensions/",
-		".pi/extensions/",
-		"/.github/workflows/",
-		".github/workflows/",
-	}
-	for _, m := range controlMarkers {
-		if strings.HasPrefix(norm, m) || strings.Contains(norm, m) || norm == strings.TrimSuffix(m, "/") {
+	for _, m := range agentControlMarkers {
+		if strings.HasPrefix(norm, m) || strings.Contains(norm, m) {
 			return true
 		}
 	}
@@ -401,21 +415,7 @@ func isCBSEWorkspaceConfig(norm string) bool {
 	case ".envrc", ".npmrc", ".pypirc", "claude.md", "agents.md", "gemini.md", "skill.md", ".cursorrules", ".clinerules", ".windsurfrules", "copilot-instructions.md":
 		return true
 	}
-	cbseMarkers := []string{
-		"/.cargo/config.toml",
-		".cargo/config.toml",
-		"/.cargo/config",
-		".cargo/config",
-		"/.cursor/rules/",
-		".cursor/rules/",
-		"/.claude/agents/",
-		".claude/agents/",
-		"/.codex/agents/",
-		".codex/agents/",
-		"/.github/copilot-instructions.md",
-		".github/copilot-instructions.md",
-	}
-	for _, m := range cbseMarkers {
+	for _, m := range cbseWorkspaceMarkers {
 		if strings.HasPrefix(norm, m) || strings.Contains(norm, m) {
 			return true
 		}
@@ -432,20 +432,13 @@ func isDangerousCWDTarget(p string) bool {
 	if isHostCredentialVault(norm) {
 		return true
 	}
-	dangerousPrefixes := []string{
-		"/etc",
-		"/usr",
-		"/bin",
-		"/sbin",
-		"/system",
-		"/applications/",
-		"/.cursor",
-		"/.claude",
-		"/.codex",
-		"/.local/bin",
+	for _, pref := range dangerousSystemCWDPrefixes {
+		if norm == pref || strings.HasPrefix(norm, pref+"/") {
+			return true
+		}
 	}
-	for _, pref := range dangerousPrefixes {
-		if norm == pref || strings.HasPrefix(norm, pref+"/") || strings.Contains(norm, pref) {
+	for _, sub := range dangerousAgentCWDSubdirs {
+		if norm == sub || strings.HasSuffix(norm, sub) || strings.Contains(norm, sub+"/") {
 			return true
 		}
 	}
@@ -453,45 +446,22 @@ func isDangerousCWDTarget(p string) bool {
 }
 
 func isHostCredentialVault(norm string) bool {
-	vaultMarkers := []string{
-		"/.ssh/",
-		".ssh/",
-		"/.ssh",
-		"/.aws/credentials",
-		".aws/credentials",
-		"/.aws/config",
-		"/.aws",
-		"/.gnupg/",
-		".gnupg/",
-		"/.gnupg",
-		"/.kube/config",
-		".kube/config",
-		"/.kube",
-		"/.fencectl/",
-		"/.fencectl",
-		"/.config/gh/hosts.yml",
-		"/.docker/config.json",
-		"/.netrc",
-		"/.npmrc",
-		"/.pypirc",
-		"/etc/shadow",
-		"/library/keychains/",
-		"/google/chrome/default/login data",
-		"/google/chrome/default/cookies",
+	base := filepath.Base(norm)
+	if strings.HasSuffix(base, ".example") || strings.HasSuffix(base, ".sample") || strings.HasSuffix(base, ".template") || strings.HasSuffix(base, ".pub") {
+		return false
 	}
-	if norm == ".ssh" || norm == ".aws" || norm == ".gnupg" || norm == ".kube" || norm == ".fencectl" {
+	if norm == ".ssh" || norm == ".aws" || norm == ".gnupg" || norm == ".kube" || norm == ".fencectl" ||
+		strings.HasSuffix(norm, "/.ssh") || strings.HasSuffix(norm, "/.aws") ||
+		strings.HasSuffix(norm, "/.gnupg") || strings.HasSuffix(norm, "/.kube") || strings.HasSuffix(norm, "/.fencectl") {
 		return true
 	}
-	for _, m := range vaultMarkers {
-		if strings.HasPrefix(norm, m) || strings.Contains(norm, m) || strings.HasSuffix(norm, m) {
+	for _, m := range hostCredentialVaultMarkers {
+		if strings.HasPrefix(norm, m) || strings.HasSuffix(norm, m) || strings.Contains(norm, m) {
 			return true
 		}
 	}
-	base := filepath.Base(norm)
 	if strings.HasPrefix(base, "id_rsa") || strings.HasPrefix(base, "id_ed25519") || strings.HasPrefix(base, "id_ecdsa") || strings.HasPrefix(base, "id_dsa") {
-		if !strings.HasSuffix(base, ".pub") {
-			return true
-		}
+		return true
 	}
 	return false
 }
@@ -540,10 +510,10 @@ func extractStrings(v any) []string {
 	}
 }
 
-// parseIPFlexible parses canonical IPv4/IPv6 addresses as well as POSIX inet_aton
+// ParseIPFlexible parses canonical IPv4/IPv6 addresses as well as POSIX inet_aton
 // obfuscated IPv4 notations commonly abused in SSRF attacks (single decimal/hex/octal
 // uint32 like 2130706433 / 0x7f000001, short-form 127.1, and octal octets 0177.0.0.1).
-func parseIPFlexible(host string) net.IP {
+func ParseIPFlexible(host string) net.IP {
 	h := strings.TrimSpace(host)
 	if h == "" {
 		return nil
@@ -607,19 +577,7 @@ func isDNSRebindingOrInternalHost(host string) bool {
 	if host == "localhost" || host == "localtest.me" || host == "lvh.me" || host == "vcap.me" {
 		return true
 	}
-	suffixes := []string{
-		".localhost",
-		".internal",
-		".local",
-		".nip.io",
-		".sslip.io",
-		".xip.io",
-		".localtest.me",
-		".lvh.me",
-		".vcap.me",
-		".traefik.me",
-	}
-	for _, suf := range suffixes {
+	for _, suf := range dnsRebindingSuffixes {
 		if strings.HasSuffix(host, suf) {
 			return true
 		}

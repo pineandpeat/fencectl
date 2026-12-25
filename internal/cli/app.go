@@ -1164,6 +1164,7 @@ func runAttest(args []string) int {
 	keyDir := fs.String("key-dir", "", "directory storing Ed25519 signing.key/signing.pub (default ~/.fencectl/keys)")
 	outPath := fs.String("out", "", "write signed attestation JSON to file (defaults to stdout)")
 	verifyPath := fs.String("verify", "", "verify an existing signed attestation JSON file offline")
+	pubKeyPath := fs.String("pubkey", "", "trusted Ed25519 public key file (signing.pub) to pin verification against")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -1179,12 +1180,25 @@ func runAttest(args []string) int {
 			fmt.Fprintf(os.Stderr, "parse attestation %q: %v\n", *verifyPath, err)
 			return 2
 		}
-		if err := audit.VerifyAttestation(&att); err != nil {
+		var trustedPub []byte
+		if strings.TrimSpace(*pubKeyPath) != "" {
+			pub, pErr := audit.LoadPublicKey(*pubKeyPath)
+			if pErr != nil {
+				fmt.Fprintf(os.Stderr, "FAIL: %v\n", pErr)
+				return 1
+			}
+			trustedPub = pub
+		}
+		if err := audit.VerifyAttestationWithKey(&att, trustedPub); err != nil {
 			fmt.Fprintf(os.Stderr, "FAIL: %v\n", err)
 			return 1
 		}
-		fmt.Printf("OK: valid Ed25519 attestation (version=%s, entries=%d, head_seq=%d, denied=%d, confirmed=%d, allowed=%d)\n",
-			att.Payload.FencectlVersion, att.Payload.EntriesCount, att.Payload.HeadSeq, att.Payload.Denied, att.Payload.Confirmed, att.Payload.Allowed)
+		pinnedNote := "unpinned (pass --pubkey signing.pub to pin key)"
+		if len(trustedPub) > 0 {
+			pinnedNote = "pinned to " + *pubKeyPath
+		}
+		fmt.Printf("OK: valid Ed25519 attestation (%s, version=%s, entries=%d, head_seq=%d, denied=%d, confirmed=%d, allowed=%d)\n",
+			pinnedNote, att.Payload.FencectlVersion, att.Payload.EntriesCount, att.Payload.HeadSeq, att.Payload.Denied, att.Payload.Confirmed, att.Payload.Allowed)
 		return 0
 	}
 
@@ -1347,7 +1361,7 @@ Usage:
   fencectl unlock [--session id|--all]                          Clear escalation circuit-breaker lockdown & cross-step secret taint
   fencectl lock [--verify] [--lock file] [--json|--sarif]       SHA-256 pin & verify repo AI configs, rules, hooks & skills against Rug Pulls
   fencectl policy <list|validate|test|replay> [--config path]   Profiles, monotonic validation, policy unit tests & audit log replay
-  fencectl eval [--json]                                        Run built-in 280-case Red-Team Security Benchmark (TPR / FPR / latency)
+  fencectl eval [--json]                                        Run built-in 295-case Red-Team Security Benchmark (TPR / FPR / latency)
   fencectl install <agent|git-hook|all> [--dir path]            One-command hook & extension installer for AI coding agents
   fencectl doctor [--deep] [--dir path] [--json]                Detect 12 AI ecosystems; --deep audits global configs with 0-100 score
   fencectl audit [--limit 20] [--json]                          Inspect tamper-evident SHA-256 hash-chained audit ledger

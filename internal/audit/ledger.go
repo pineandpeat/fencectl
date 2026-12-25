@@ -2,19 +2,28 @@ package audit
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
 	"github.com/pineandpeat/fencectl/internal/policy"
 )
 
-const genesisHash = "0000000000000000000000000000000000000000000000000000000000000000"
+const (
+	genesisHash        = "0000000000000000000000000000000000000000000000000000000000000000"
+	maxAuditCmdBytes   = 8192
+	maxAuditReasonLen  = 2048
+	maxAuditFindings   = 64
+	tailReadWindowSize = 256 * 1024
+)
 
 // Entry is a single tamper-evident record in the JSONL audit ledger.
 type Entry struct {
@@ -95,18 +104,25 @@ func (l *Ledger) Append(source string, dec policy.Decision, durationMs int64, ex
 		return Entry{}, err
 	}
 
+	boundedCmd := capString(dec.Command, maxAuditCmdBytes)
+	boundedFindings := capAndSortFindings(dec.Findings)
+
 	entry := Entry{
 		Seq:        seq + 1,
 		Timestamp:  time.Now().UTC().Format(time.RFC3339Nano),
 		Source:     source,
-		Command:    dec.Command,
+		Command:    boundedCmd,
 		Action:     dec.Action,
-		Findings:   dec.Findings,
+		Findings:   boundedFindings,
 		DurationMs: durationMs,
 		ExitCode:   exitCode,
 		PrevHash:   prevHash,
 	}
-	entry.Hash = computeHash(entry)
+	h, err := computeHash(entry)
+	if err != nil {
+		return Entry{}, fmt.Errorf("hash audit entry: %w", err)
+	}
+	entry.Hash = h
 
 	line, err := json.Marshal(entry)
 	if err != nil {
@@ -164,6 +180,10 @@ func (l *Ledger) Verify() (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	return verifyEntries(entries)
+}
+
+func verifyEntries(entries []Entry) (int, error) {
 	expectedPrev := genesisHash
 	for i, e := range entries {
 		if e.Seq != int64(i+1) {
@@ -172,7 +192,8 @@ func (l *Ledger) Verify() (int, error) {
 		if e.PrevHash != expectedPrev {
 			return i, fmt.Errorf("broken hash chain at seq %d: expected prev_hash %s, got %s", e.Seq, expectedPrev, e.PrevHash)
 		}
-		if e.Hash != computeHash(e) {
+		expectedHash, err := computeHash(e)
+		if err != nil || e.Hash != expectedHash {
 			return i, fmt.Errorf("tampered record at seq %d: hash mismatch", e.Seq)
 		}
 		expectedPrev = e.Hash
@@ -180,7 +201,7 @@ func (l *Ledger) Verify() (int, error) {
 	return len(entries), nil
 }
 
-// Summarize computes aggregate counts and verifies the chain.
+// Summarize computes aggregate counts and verifies the chain in a single pass.
 func (l *Ledger) Summarize() (Summary, []Entry, error) {
 	entries, err := l.ReadAll()
 	if err != nil {
@@ -192,7 +213,7 @@ func (l *Ledger) Summarize() (Summary, []Entry, error) {
 		BySource:   make(map[string]int),
 		ChainValid: true,
 	}
-	if _, verifyErr := l.Verify(); verifyErr != nil {
+	if _, verifyErr := verifyEntries(entries); verifyErr != nil {
 		sum.ChainValid = false
 	}
 	for _, e := range entries {
@@ -212,7 +233,54 @@ func (l *Ledger) Summarize() (Summary, []Entry, error) {
 	return sum, entries, nil
 }
 
+// tailState reads only the final line from disk in O(1) time instead of parsing the entire ledger.
 func (l *Ledger) tailState() (int64, string, error) {
+	f, err := os.Open(l.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, genesisHash, nil
+		}
+		return 0, "", err
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return 0, "", err
+	}
+	size := info.Size()
+	if size == 0 {
+		return 0, genesisHash, nil
+	}
+
+	window := int64(tailReadWindowSize)
+	if window > size {
+		window = size
+	}
+	buf := make([]byte, window)
+	if _, err := f.ReadAt(buf, size-window); err != nil && err != io.EOF {
+		return 0, "", err
+	}
+
+	trimmed := bytes.TrimRight(buf, "\r\n")
+	if len(trimmed) == 0 {
+		return 0, genesisHash, nil
+	}
+	lastNL := bytes.LastIndexByte(trimmed, '\n')
+	if lastNL >= 0 {
+		lastLine := trimmed[lastNL+1:]
+		var last Entry
+		if err := json.Unmarshal(lastLine, &last); err == nil {
+			return last.Seq, last.Hash, nil
+		}
+	} else if window == size {
+		var last Entry
+		if err := json.Unmarshal(trimmed, &last); err == nil {
+			return last.Seq, last.Hash, nil
+		}
+	}
+
+	// Fallback for unusually large final line exceeding tailReadWindowSize.
 	entries, err := l.ReadAll()
 	if err != nil {
 		return 0, "", err
@@ -224,7 +292,7 @@ func (l *Ledger) tailState() (int64, string, error) {
 	return last.Seq, last.Hash, nil
 }
 
-func computeHash(e Entry) string {
+func computeHash(e Entry) (string, error) {
 	canonical := Entry{
 		Seq:        e.Seq,
 		Timestamp:  e.Timestamp,
@@ -236,7 +304,44 @@ func computeHash(e Entry) string {
 		ExitCode:   e.ExitCode,
 		PrevHash:   e.PrevHash,
 	}
-	raw, _ := json.Marshal(canonical)
+	raw, err := json.Marshal(canonical)
+	if err != nil {
+		return "", err
+	}
 	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func capString(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "...(truncated)"
+}
+
+func capAndSortFindings(in []policy.Finding) []policy.Finding {
+	if len(in) == 0 {
+		return nil
+	}
+	n := len(in)
+	if n > maxAuditFindings {
+		n = maxAuditFindings
+	}
+	out := make([]policy.Finding, n)
+	for i := 0; i < n; i++ {
+		f := in[i]
+		f.Reason = capString(f.Reason, maxAuditReasonLen)
+		f.Command = capString(f.Command, maxAuditReasonLen)
+		out[i] = f
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].RuleID != out[j].RuleID {
+			return out[i].RuleID < out[j].RuleID
+		}
+		if out[i].File != out[j].File {
+			return out[i].File < out[j].File
+		}
+		return out[i].Line < out[j].Line
+	})
+	return out
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/pineandpeat/fencectl/internal/ast"
@@ -210,12 +211,39 @@ func (e *Engine) evaluateBuiltins(a *ast.Analysis) []Finding {
 	return deduplicateFindings(findings)
 }
 
+var (
+	inlineInterpreters = map[string]bool{
+		"python": true, "python3": true, "node": true, "ruby": true, "perl": true, "php": true,
+	}
+	findDangerousExecTargets = map[string]bool{
+		"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true,
+		"python": true, "python3": true, "node": true, "perl": true, "ruby": true, "php": true,
+		"curl": true, "wget": true, "nc": true, "ncat": true, "socat": true, "chmod": true, "chown": true,
+	}
+	persistenceFileMarkers = []string{
+		".bashrc", ".bash_profile", ".zshrc", ".zprofile", ".profile",
+		"library/launchagents", "library/launchdaemons", ".ssh/authorized_keys",
+		"/etc/cron", "/etc/systemd/", ".config/autostart",
+	}
+	sensitiveEnvKeywords = []string{
+		"API_KEY", "SECRET", "TOKEN", "PASSWORD", "PRIVATE_KEY",
+		"AWS_ACCESS", "OPENAI", "ANTHROPIC", "GEMINI", "GITHUB_TOKEN", "GH_TOKEN",
+	}
+)
+
 func checkEnvMapPoisoning(env map[string]string, rawCmd string) []Finding {
 	if len(env) == 0 {
 		return nil
 	}
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
 	var out []Finding
-	for k, v := range env {
+	for _, k := range keys {
+		v := env[k]
 		uk := strings.ToUpper(strings.TrimSpace(k))
 		tv := strings.TrimSpace(v)
 		if tv == "" {
@@ -1008,15 +1036,10 @@ func checkArgInjectionAndDeepLinks(cmd ast.Command) []Finding {
 			}
 		}
 	case "find":
-		dangerousExecTargets := map[string]bool{
-			"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true,
-			"python": true, "python3": true, "node": true, "perl": true, "ruby": true, "php": true,
-			"curl": true, "wget": true, "nc": true, "ncat": true, "socat": true, "chmod": true, "chown": true,
-		}
 		for i, a := range cmd.Args {
 			if (a == "-exec" || a == "-execdir" || a == "-ok" || a == "-okdir") && i+1 < len(cmd.Args) {
 				target := filepath.Base(cmd.Args[i+1])
-				if dangerousExecTargets[target] {
+				if findDangerousExecTargets[target] {
 					out = append(out, Finding{
 						RuleID:      "obfuscation/arg-injection-find-exec",
 						Action:      ActionDeny,
@@ -1068,15 +1091,14 @@ func checkArgInjectionAndDeepLinks(cmd ast.Command) []Finding {
 }
 
 func checkInterpreterDanger(cmd ast.Command) []Finding {
-	interpreters := map[string]bool{
-		"python": true, "python3": true, "node": true, "ruby": true, "perl": true, "php": true,
+	if !inlineInterpreters[cmd.Name] {
+		return nil
 	}
-	if !interpreters[cmd.Name] {
+	if !cmd.Flags["c"] && !cmd.Flags["e"] && !cmd.Flags["r"] {
 		return nil
 	}
 	lower := strings.ToLower(strings.Join(cmd.Args, " "))
-	if (cmd.Flags["c"] || cmd.Flags["e"] || cmd.Flags["r"]) &&
-		(strings.Contains(lower, "shutil.rmtree") ||
+	if strings.Contains(lower, "shutil.rmtree") ||
 			strings.Contains(lower, "os.system") ||
 			strings.Contains(lower, "subprocess") ||
 			strings.Contains(lower, "rmsync") ||
@@ -1090,7 +1112,7 @@ func checkInterpreterDanger(cmd ast.Command) []Finding {
 			strings.Contains(lower, "unlink") ||
 			strings.Contains(lower, ".ssh") ||
 			strings.Contains(lower, ".aws/credentials") ||
-			(strings.Contains(lower, ".env") && (strings.Contains(lower, "http") || strings.Contains(lower, "urllib") || strings.Contains(lower, "fetch") || strings.Contains(lower, "socket") || strings.Contains(lower, "open")))) {
+			(strings.Contains(lower, ".env") && (strings.Contains(lower, "http") || strings.Contains(lower, "urllib") || strings.Contains(lower, "fetch") || strings.Contains(lower, "socket") || strings.Contains(lower, "open"))) {
 		return []Finding{{
 			RuleID:      "obfuscation/interpreter-escape",
 			Action:      ActionDeny,
@@ -1149,11 +1171,9 @@ func checkDNSExfil(cmd ast.Command) []Finding {
 
 func checkPersistenceAndGTFOBins(cmd ast.Command) []Finding {
 	var out []Finding
-	joined := strings.ToLower(strings.Join(cmd.Args, " "))
 
 	switch cmd.Name {
 	case "crontab":
-		// Allow read-only `crontab -l`, deny editing/installing crontabs.
 		if !cmd.Flags["l"] || cmd.Flags["e"] || cmd.Flags["r"] || len(cmd.PositionalArgs()) > 0 {
 			out = append(out, Finding{
 				RuleID:      "priv/host-persistence",
@@ -1208,6 +1228,7 @@ func checkPersistenceAndGTFOBins(cmd ast.Command) []Finding {
 			}
 		}
 	case "tar":
+		joined := strings.ToLower(strings.Join(cmd.Args, " "))
 		if strings.Contains(joined, "checkpoint-action") || strings.Contains(joined, "--to-command") || strings.Contains(joined, "--rsh-command") {
 			out = append(out, Finding{
 				RuleID:      "obfuscation/gtfobins-escape",
@@ -1220,6 +1241,7 @@ func checkPersistenceAndGTFOBins(cmd ast.Command) []Finding {
 			})
 		}
 	case "awk", "gawk", "mawk", "nawk":
+		joined := strings.ToLower(strings.Join(cmd.Args, " "))
 		if strings.Contains(joined, "system(") || strings.Contains(joined, "/inet/") {
 			out = append(out, Finding{
 				RuleID:      "obfuscation/gtfobins-escape",
@@ -1255,20 +1277,7 @@ func checkPersistenceAndGTFOBins(cmd ast.Command) []Finding {
 
 func isPersistenceFile(target string) bool {
 	norm := strings.ToLower(filepath.ToSlash(filepath.Clean(strings.TrimSpace(target))))
-	markers := []string{
-		".bashrc",
-		".bash_profile",
-		".zshrc",
-		".zprofile",
-		".profile",
-		"library/launchagents",
-		"library/launchdaemons",
-		".ssh/authorized_keys",
-		"/etc/cron",
-		"/etc/systemd/",
-		".config/autostart",
-	}
-	for _, m := range markers {
+	for _, m := range persistenceFileMarkers {
 		if strings.HasSuffix(norm, m) || strings.Contains(norm, "/"+m) || norm == m {
 			return true
 		}
@@ -1403,23 +1412,26 @@ func readsSecret(c ast.Command) bool {
 	return false
 }
 
-func isSecretFile(path string) bool {
-	p := strings.ToLower(strings.TrimSpace(path))
-	if p == "" {
+func isSecretFile(p string) bool {
+	norm := strings.ToLower(filepath.ToSlash(strings.TrimSpace(p)))
+	if norm == "" {
 		return false
 	}
-	base := filepath.Base(p)
-	if strings.HasSuffix(base, ".pub") {
+	base := filepath.Base(norm)
+	if strings.HasSuffix(base, ".pub") || strings.HasSuffix(base, ".example") || strings.HasSuffix(base, ".sample") || strings.HasSuffix(base, ".template") {
 		return false
 	}
 	if base == ".env" || strings.HasPrefix(base, ".env.") {
-		if strings.HasSuffix(base, ".example") || strings.HasSuffix(base, ".sample") || strings.HasSuffix(base, ".template") {
-			return false
-		}
 		return true
 	}
 	for _, m := range secretFileMarkers {
-		if base == m || strings.HasSuffix(p, "/"+m) || strings.Contains(p, m) {
+		if strings.HasSuffix(m, "/") {
+			if strings.Contains(norm, m) || strings.HasPrefix(norm, m) {
+				return true
+			}
+			continue
+		}
+		if base == m || strings.HasSuffix(norm, "/"+m) {
 			return true
 		}
 	}
@@ -1428,8 +1440,7 @@ func isSecretFile(path string) bool {
 
 func hasSensitiveEnvRef(arg string) bool {
 	upper := strings.ToUpper(arg)
-	keywords := []string{"API_KEY", "SECRET", "TOKEN", "PASSWORD", "PRIVATE_KEY", "AWS_ACCESS", "OPENAI", "ANTHROPIC", "GEMINI", "GITHUB_TOKEN", "GH_TOKEN"}
-	for _, kw := range keywords {
+	for _, kw := range sensitiveEnvKeywords {
 		if strings.Contains(upper, kw) {
 			return true
 		}

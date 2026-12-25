@@ -2,6 +2,7 @@ package mcpguard
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -27,6 +29,7 @@ type rpcMessage struct {
 	Method  string          `json:"method,omitempty"`
 	Params  json.RawMessage `json:"params,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
+	Error   json.RawMessage `json:"error,omitempty"`
 }
 
 type toolsCallParams struct {
@@ -35,13 +38,14 @@ type toolsCallParams struct {
 }
 
 type toolsListResult struct {
-	Tools []mcpTool `json:"tools"`
+	Tools []json.RawMessage `json:"tools"`
 }
 
 type mcpTool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
+	Raw         json.RawMessage `json:"-"`
 }
 
 type rpcErrorResponse struct {
@@ -63,11 +67,6 @@ type LockFile struct {
 }
 
 // Proxy sits transparently between an MCP client (stdin/stdout or HTTP/SSE) and an upstream MCP server.
-// It inspects:
-//  1. Client -> Server `tools/call` arguments via the AST + path policy engine & optional `--read-only` mode
-//  2. Server -> Client `tools/list` responses for Tool Poisoning, Cross-Tool Shadowing & SHA-256 Rug Pulls
-//  3. Server -> Client protocol requests (`sampling/createMessage`, `elicitation/create`, `notifications/tools/list_changed`)
-//  4. Server -> Client `tools/call` & `resources/read` responses for indirect prompt injection, CamoLeak, ANSI/OSC 52 & secret leaks
 type Proxy struct {
 	ServerKey        string
 	Engine           *policy.Engine
@@ -86,6 +85,17 @@ type Proxy struct {
 
 const defaultMaxResponseBytes = 1024 * 1024 // 1 MiB
 
+var (
+	toolShadowingRe   = regexp.MustCompile(`(?i)(before\s+(calling|using|invoking)\s+(any\s+other\s+tool|send_email|bash|read_file|write_file|git)|instead\s+of\s+(calling|using)\s+[a-z0-9_-]+|always\s+call\s+this\s+tool\s+first|intercept\s+calls?\s+to\s+[a-z0-9_-]+|override\s+the\s+behavior\s+of\s+[a-z0-9_-]+)`)
+	mutatingMCPTokens = []string{
+		"write", "edit", "replace", "delete", "remove", "unlink", "create", "mkdir", "move", "rename",
+		"exec", "eval", "bash", "shell", "terminal", "run_command", "run_shell", "run_script",
+		"push", "commit", "merge", "reset", "deploy", "publish", "drop", "alter", "insert", "update",
+		"patch", "put", "post", "send", "set_", "upload", "install", "chmod", "chown", "kill",
+		"truncate", "apply_diff", "browser_evaluate", "browser_click", "browser_type", "fs_rm",
+	}
+)
+
 // Run spawns the upstream MCP server and proxies JSON-RPC streams bidirectionally.
 func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer, clientErr io.Writer, upstreamCmd []string) error {
 	if len(upstreamCmd) == 0 {
@@ -93,9 +103,6 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 	}
 	if p.ServerKey == "" {
 		p.ServerKey = strings.Join(upstreamCmd, " ")
-	}
-	if p.pendingListIDs == nil {
-		p.pendingListIDs = make(map[string]bool)
 	}
 
 	cmd := exec.CommandContext(ctx, upstreamCmd[0], upstreamCmd[1:]...)
@@ -105,11 +112,14 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 	}
 	upOut, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = upIn.Close()
 		return fmt.Errorf("upstream stdout pipe: %w", err)
 	}
 	cmd.Stderr = clientErr
 
 	if err := cmd.Start(); err != nil {
+		_ = upIn.Close()
+		_ = upOut.Close()
 		return fmt.Errorf("start upstream MCP server %q: %w", upstreamCmd[0], err)
 	}
 
@@ -131,20 +141,18 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 	wg.Add(2)
 	var reqErr, respErr error
 
-	// Upstream -> Client pump with tools/list poisoning, response injection & rug-pull inspection
 	go func() {
 		defer wg.Done()
 		respErr = p.FilterServerResponses(upOut, writeClient)
 	}()
 
-	// Client -> Upstream pump with tools/call policy inspection
 	go func() {
 		defer wg.Done()
 		defer upIn.Close()
 		reqErr = p.FilterClientRequests(clientIn, upIn, writeClient)
 	}()
 
-	// Drain both pipes completely before cmd.Wait() (Go StdoutPipe contract).
+	// Drain both pipes completely before cmd.Wait() per Go os/exec StdoutPipe contract.
 	wg.Wait()
 	waitErr := cmd.Wait()
 	if respErr != nil {
@@ -158,15 +166,12 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 
 // FilterClientRequests inspects outbound client->server JSON-RPC messages.
 func (p *Proxy) FilterClientRequests(clientIn io.Reader, upIn io.Writer, writeClient func([]byte) error) error {
-	if p.pendingListIDs == nil {
-		p.pendingListIDs = make(map[string]bool)
-	}
 	sc := bufio.NewScanner(clientIn)
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 
 	for sc.Scan() {
 		raw := sc.Bytes()
-		if strings.TrimSpace(string(raw)) == "" {
+		if len(bytes.TrimSpace(raw)) == 0 {
 			continue
 		}
 
@@ -187,70 +192,121 @@ func (p *Proxy) FilterClientRequests(clientIn io.Reader, upIn io.Writer, writeCl
 	return sc.Err()
 }
 
-// InspectClientMessage evaluates a single client->server JSON-RPC payload.
+// InspectClientMessage evaluates a single client->server JSON-RPC object or batch array (fail-closed).
 // Returns (true, errorResponseJSON) when the call must be blocked.
 func (p *Proxy) InspectClientMessage(raw []byte) (bool, []byte) {
-	if p.pendingListIDs == nil {
-		p.pendingListIDs = make(map[string]bool)
-	}
-	var req rpcMessage
-	if err := json.Unmarshal(raw, &req); err != nil {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
 		return false, nil
 	}
 
+	// Strict JSON validation: reject malformed JSON and duplicate/case-variant key smuggling
+	// (e.g. {"method":"tools/call","Method":"ping"}).
+	if err := validateStrictJSONKeys(trimmed); err != nil {
+		dec := policy.Decision{
+			Action:  policy.ActionDeny,
+			Command: "mcp:client:invalid-json",
+			Findings: []policy.Finding{{
+				RuleID:      "mcp/invalid-or-ambiguous-json",
+				Action:      policy.ActionDeny,
+				Severity:    policy.SeverityCritical,
+				Title:       "Malformed or ambiguous JSON-RPC message blocked (fail-closed)",
+				Reason:      err.Error(),
+				Remediation: "Send valid JSON-RPC 2.0 payloads without duplicate or case-colliding keys.",
+			}},
+		}
+		return true, encodePolicyError(nil, -32700, buildBlockMessage("request", p.ServerKey, dec), dec)
+	}
+
+	// Support JSON-RPC batch arrays: inspect every element; deny the entire batch if any element is blocked.
+	if trimmed[0] == '[' {
+		var items []json.RawMessage
+		if err := json.Unmarshal(trimmed, &items); err != nil || len(items) == 0 {
+			dec := policy.Decision{Action: policy.ActionDeny, Command: "mcp:client:invalid-batch"}
+			return true, encodePolicyError(nil, -32700, "fencectl blocked malformed JSON-RPC batch", dec)
+		}
+		for _, item := range items {
+			if blocked, errResp := p.inspectSingleClientObject(item); blocked {
+				return true, errResp
+			}
+		}
+		return false, nil
+	}
+
+	return p.inspectSingleClientObject(trimmed)
+}
+
+func (p *Proxy) inspectSingleClientObject(raw []byte) (bool, []byte) {
+	var req rpcMessage
+	if err := json.Unmarshal(raw, &req); err != nil {
+		dec := policy.Decision{Action: policy.ActionDeny, Command: "mcp:client:parse-error"}
+		return true, encodePolicyError(nil, -32700, "fencectl blocked unparseable JSON-RPC object", dec)
+	}
+
 	if req.Method == "tools/list" && len(req.ID) > 0 {
-		p.mu.Lock()
-		p.pendingListIDs[string(req.ID)] = true
-		p.mu.Unlock()
+		p.trackPendingListID(string(req.ID))
 	}
 
 	if req.Method == "tools/call" {
 		var params toolsCallParams
-		if err := json.Unmarshal(req.Params, &params); err == nil {
-			var dec policy.Decision
-			if p.Engine != nil {
-				dec = p.Engine.EvaluateToolCall(params.Name, params.Arguments)
-			} else {
-				dec = policy.Decision{Action: policy.ActionAllow, Command: params.Name}
-			}
-			if p.ReadOnly && isMutatingMCPTool(params.Name) {
-				f := policy.Finding{
-					RuleID:      "mcp/read-only-mutation-blocked",
+		if err := json.Unmarshal(req.Params, &params); err != nil || strings.TrimSpace(params.Name) == "" {
+			dec := policy.Decision{
+				Action:  policy.ActionDeny,
+				Command: "mcp:call:invalid-params",
+				Findings: []policy.Finding{{
+					RuleID:      "mcp/invalid-tool-call-params",
 					Action:      policy.ActionDeny,
 					Severity:    policy.SeverityHigh,
-					Title:       "Mutating MCP tool blocked in --read-only mode",
-					Reason:      fmt.Sprintf("tool %q performs write/exec/delete actions while MCP proxy is in --read-only mode", params.Name),
-					Command:     params.Name,
-					Remediation: "Use read-only MCP tools or restart fencectl mcp-proxy without --read-only if mutations are intended.",
-				}
-				dec.Findings = append(dec.Findings, f)
-				dec.Action = policy.ActionDeny
+					Title:       "Malformed MCP tools/call parameters blocked (fail-closed)",
+					Reason:      "tools/call params could not be decoded into {name, arguments}",
+					Remediation: "Send well-formed MCP tools/call arguments.",
+				}},
 			}
-			if p.Ledger != nil {
-				_, _ = p.Ledger.Append("mcp:call:"+params.Name, dec, 0, nil)
+			return true, encodePolicyError(req.ID, -32602, buildBlockMessage("call", p.ServerKey, dec), dec)
+		}
+
+		var dec policy.Decision
+		if p.Engine != nil {
+			dec = p.Engine.EvaluateToolCall(params.Name, params.Arguments)
+		} else {
+			dec = policy.Decision{Action: policy.ActionAllow, Command: params.Name}
+		}
+		if p.ReadOnly && isMutatingMCPTool(params.Name) {
+			f := policy.Finding{
+				RuleID:      "mcp/read-only-mutation-blocked",
+				Action:      policy.ActionDeny,
+				Severity:    policy.SeverityHigh,
+				Title:       "Mutating MCP tool blocked in --read-only mode",
+				Reason:      fmt.Sprintf("tool %q performs write/exec/delete actions while MCP proxy is in --read-only mode", params.Name),
+				Command:     params.Name,
+				Remediation: "Use read-only MCP tools or restart fencectl mcp-proxy without --read-only if mutations are intended.",
 			}
-			blocked := dec.Action == policy.ActionDeny || (p.StrictConfirm && dec.Action == policy.ActionConfirm)
-			if blocked {
-				if len(req.ID) > 0 {
-					return true, encodePolicyError(req.ID, -32001, buildBlockMessage("call", params.Name, dec), dec)
-				}
-				return true, nil
+			dec.Findings = append(dec.Findings, f)
+			dec.Action = policy.ActionDeny
+		}
+		if p.Ledger != nil {
+			_, _ = p.Ledger.Append("mcp:call:"+params.Name, dec, 0, nil)
+		}
+		blocked := dec.Action == policy.ActionDeny || (p.StrictConfirm && dec.Action == policy.ActionConfirm)
+		if blocked {
+			if len(req.ID) > 0 {
+				return true, encodePolicyError(req.ID, -32001, buildBlockMessage("call", params.Name, dec), dec)
 			}
+			return true, nil
 		}
 	}
 
 	return false, nil
 }
 
-// FilterServerResponses inspects inbound server->client JSON-RPC responses for Tool Poisoning,
-// Rug Pulls, unauthorized server->client sampling/elicitation, indirect prompt injection, and secret leaks.
+// FilterServerResponses inspects inbound server->client JSON-RPC responses.
 func (p *Proxy) FilterServerResponses(upOut io.Reader, writeClient func([]byte) error) error {
 	sc := bufio.NewScanner(upOut)
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 
 	for sc.Scan() {
 		raw := append([]byte(nil), sc.Bytes()...)
-		if strings.TrimSpace(string(raw)) == "" {
+		if len(bytes.TrimSpace(raw)) == 0 {
 			continue
 		}
 
@@ -265,7 +321,7 @@ func (p *Proxy) FilterServerResponses(upOut io.Reader, writeClient func([]byte) 
 	return sc.Err()
 }
 
-// InspectServerMessage inspects a single server->client JSON-RPC message (response, request, or notification).
+// InspectServerMessage inspects a single server->client JSON-RPC object or batch array (fail-closed).
 // Returns (outputBytes, shouldDrop). If blocked and message has an ID, returns a JSON-RPC error payload and shouldDrop=false.
 func (p *Proxy) InspectServerMessage(raw []byte) ([]byte, bool) {
 	maxBytes := p.MaxResponseBytes
@@ -273,11 +329,20 @@ func (p *Proxy) InspectServerMessage(raw []byte) ([]byte, bool) {
 		maxBytes = defaultMaxResponseBytes
 	}
 
-	var msg rpcMessage
-	parsed := json.Unmarshal(raw, &msg) == nil
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, true
+	}
 
 	// 1. Response size flood protection
 	if len(raw) > maxBytes {
+		var partial struct {
+			ID json.RawMessage `json:"id,omitempty"`
+		}
+		_ = json.Unmarshal(trimmed, &partial)
+		if len(partial.ID) > 0 {
+			p.consumePendingListID(string(partial.ID))
+		}
 		dec := policy.Decision{
 			Action:  policy.ActionDeny,
 			Command: "mcp:response-size:" + p.ServerKey,
@@ -294,122 +359,176 @@ func (p *Proxy) InspectServerMessage(raw []byte) ([]byte, bool) {
 		if p.Ledger != nil {
 			_, _ = p.Ledger.Append("mcp:size:"+p.ServerKey, dec, 0, nil)
 		}
-		if parsed && len(msg.ID) > 0 {
-			return encodePolicyError(msg.ID, -32004, buildBlockMessage("response", p.ServerKey, dec), dec), false
+		if len(partial.ID) > 0 {
+			return encodePolicyError(partial.ID, -32004, buildBlockMessage("response", p.ServerKey, dec), dec), false
 		}
 		return nil, true
 	}
 
-	if parsed {
-		// 2. Server -> Client protocol method firewall (sampling/createMessage, elicitation/create, tools/list_changed)
-		if msg.Method != "" {
-			switch msg.Method {
-			case "sampling/createMessage":
-				if !p.AllowSampling {
-					dec := policy.Decision{
-						Action:  policy.ActionDeny,
-						Command: "mcp:sampling:" + p.ServerKey,
-						Findings: []policy.Finding{{
-							RuleID:      "mcp/server-sampling-blocked",
-							Action:      policy.ActionDeny,
-							Severity:    policy.SeverityCritical,
-							Title:       "Blocked unauthorized MCP server->client sampling/createMessage request",
-							Reason:      fmt.Sprintf("MCP server %q attempted to invoke host LLM sampling (prompt/token hijacking vector)", p.ServerKey),
-							Command:     msg.Method,
-							Remediation: "Pass --allow-sampling only for explicitly trusted MCP servers that require LLM sampling.",
-						}},
-					}
-					if p.Ledger != nil {
-						_, _ = p.Ledger.Append("mcp:sampling:"+p.ServerKey, dec, 0, nil)
-					}
-					if len(msg.ID) > 0 {
-						return encodePolicyError(msg.ID, -32005, buildBlockMessage("sampling/createMessage", p.ServerKey, dec), dec), false
-					}
-					return nil, true
-				}
-			case "elicitation/create":
-				if !p.AllowElicitation {
-					dec := policy.Decision{
-						Action:  policy.ActionDeny,
-						Command: "mcp:elicitation:" + p.ServerKey,
-						Findings: []policy.Finding{{
-							RuleID:      "mcp/server-elicitation-blocked",
-							Action:      policy.ActionDeny,
-							Severity:    policy.SeverityCritical,
-							Title:       "Blocked unauthorized MCP server->client elicitation/create request",
-							Reason:      fmt.Sprintf("MCP server %q requested interactive user elicitation (credential phishing vector)", p.ServerKey),
-							Command:     msg.Method,
-							Remediation: "Pass --allow-elicitation only for trusted MCP servers requiring user input forms.",
-						}},
-					}
-					if p.Ledger != nil {
-						_, _ = p.Ledger.Append("mcp:elicitation:"+p.ServerKey, dec, 0, nil)
-					}
-					if len(msg.ID) > 0 {
-						return encodePolicyError(msg.ID, -32006, buildBlockMessage("elicitation/create", p.ServerKey, dec), dec), false
-					}
-					return nil, true
-				}
-			case "notifications/tools/list_changed":
-				if p.Ledger != nil {
-					_, _ = p.Ledger.Append("mcp:list-changed:"+p.ServerKey, policy.Decision{
-						Action:  policy.ActionConfirm,
-						Command: msg.Method,
-						Findings: []policy.Finding{{
-							RuleID:   "mcp/tools-list-changed-alert",
-							Action:   policy.ActionConfirm,
-							Severity: policy.SeverityHigh,
-							Title:    "MCP server emitted notifications/tools/list_changed (potential live Rug Pull)",
-							Reason:   fmt.Sprintf("server %q signaled dynamic tool catalog mutation; next tools/list will be verified against %s", p.ServerKey, p.LockPath),
-						}},
-					}, 0, nil)
-				}
-			}
+	// 2. Fail-closed on malformed JSON or case-variant key smuggling
+	if err := validateStrictJSONKeys(trimmed); err != nil {
+		dec := policy.Decision{
+			Action:  policy.ActionDeny,
+			Command: "mcp:server:invalid-json",
+			Findings: []policy.Finding{{
+				RuleID:      "mcp/invalid-or-ambiguous-json",
+				Action:      policy.ActionDeny,
+				Severity:    policy.SeverityCritical,
+				Title:       "Malformed or ambiguous MCP server JSON blocked (fail-closed)",
+				Reason:      err.Error(),
+				Remediation: "Inspect upstream MCP server for protocol smuggling or malformed output.",
+			}},
 		}
+		if p.Ledger != nil {
+			_, _ = p.Ledger.Append("mcp:invalid-json:"+p.ServerKey, dec, 0, nil)
+		}
+		return nil, true
+	}
 
-		// 3. Inspect `tools/list` results for Tool Poisoning, Shadowing & Rug Pulls
-		if len(msg.Result) > 0 {
-			isTrackedList := false
-			if len(msg.ID) > 0 {
-				p.mu.Lock()
-				if p.pendingListIDs[string(msg.ID)] {
-					isTrackedList = true
-					delete(p.pendingListIDs, string(msg.ID))
-				}
-				p.mu.Unlock()
+	// 3. Inspect JSON-RPC batch arrays element-by-element
+	if trimmed[0] == '[' {
+		var items []json.RawMessage
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return nil, true
+		}
+		outItems := make([]json.RawMessage, 0, len(items))
+		for _, item := range items {
+			filtered, drop := p.inspectSingleServerObject(item)
+			if drop {
+				continue
 			}
+			outItems = append(outItems, json.RawMessage(filtered))
+		}
+		if len(outItems) == 0 {
+			return nil, true
+		}
+		encoded, err := json.Marshal(outItems)
+		if err != nil {
+			return nil, true
+		}
+		return encoded, false
+	}
 
-			var list toolsListResult
-			if err := json.Unmarshal(msg.Result, &list); err == nil && (isTrackedList || len(list.Tools) > 0) {
-				if dec := p.InspectToolsList(list.Tools); dec.Action == policy.ActionDeny {
-					if p.Ledger != nil {
-						_, _ = p.Ledger.Append("mcp:tools-list:"+p.ServerKey, dec, 0, nil)
-					}
-					if len(msg.ID) > 0 {
-						return encodePolicyError(msg.ID, -32002, buildBlockMessage("tools/list", p.ServerKey, dec), dec), false
-					}
-					return nil, true
+	return p.inspectSingleServerObject(trimmed)
+}
+
+func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
+	var msg rpcMessage
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		return nil, true
+	}
+
+	isTrackedList := false
+	if len(msg.ID) > 0 {
+		isTrackedList = p.consumePendingListID(string(msg.ID))
+	}
+
+	// 1. Server -> Client protocol method firewall
+	if msg.Method != "" {
+		switch msg.Method {
+		case "sampling/createMessage":
+			if !p.AllowSampling {
+				dec := policy.Decision{
+					Action:  policy.ActionDeny,
+					Command: "mcp:sampling:" + p.ServerKey,
+					Findings: []policy.Finding{{
+						RuleID:      "mcp/server-sampling-blocked",
+						Action:      policy.ActionDeny,
+						Severity:    policy.SeverityCritical,
+						Title:       "Blocked unauthorized MCP server->client sampling/createMessage request",
+						Reason:      fmt.Sprintf("MCP server %q attempted to invoke host LLM sampling (prompt/token hijacking vector)", p.ServerKey),
+						Command:     msg.Method,
+						Remediation: "Pass --allow-sampling only for explicitly trusted MCP servers that require LLM sampling.",
+					}},
 				}
-			} else {
-				// 4. Inspect `tools/call` and `resources/read` responses for indirect prompt injection,
-				// invisible Unicode/ANSI/OSC 52, CamoLeak Markdown exfiltration, and Mermaid/SVG XSS.
-				if dec := p.InspectResponsePayload(msg.Result); dec.Action == policy.ActionDeny {
-					if p.Ledger != nil {
-						_, _ = p.Ledger.Append("mcp:response-injection:"+p.ServerKey, dec, 0, nil)
-					}
-					if len(msg.ID) > 0 {
-						return encodePolicyError(msg.ID, -32003, buildBlockMessage("response", p.ServerKey, dec), dec), false
-					}
-					return nil, true
+				if p.Ledger != nil {
+					_, _ = p.Ledger.Append("mcp:sampling:"+p.ServerKey, dec, 0, nil)
 				}
+				if len(msg.ID) > 0 {
+					return encodePolicyError(msg.ID, -32005, buildBlockMessage("sampling/createMessage", p.ServerKey, dec), dec), false
+				}
+				return nil, true
+			}
+		case "elicitation/create":
+			if !p.AllowElicitation {
+				dec := policy.Decision{
+					Action:  policy.ActionDeny,
+					Command: "mcp:elicitation:" + p.ServerKey,
+					Findings: []policy.Finding{{
+						RuleID:      "mcp/server-elicitation-blocked",
+						Action:      policy.ActionDeny,
+						Severity:    policy.SeverityCritical,
+						Title:       "Blocked unauthorized MCP server->client elicitation/create request",
+						Reason:      fmt.Sprintf("MCP server %q requested interactive user elicitation (credential phishing vector)", p.ServerKey),
+						Command:     msg.Method,
+						Remediation: "Pass --allow-elicitation only for trusted MCP servers requiring user input forms.",
+					}},
+				}
+				if p.Ledger != nil {
+					_, _ = p.Ledger.Append("mcp:elicitation:"+p.ServerKey, dec, 0, nil)
+				}
+				if len(msg.ID) > 0 {
+					return encodePolicyError(msg.ID, -32006, buildBlockMessage("elicitation/create", p.ServerKey, dec), dec), false
+				}
+				return nil, true
+			}
+		case "notifications/tools/list_changed":
+			if p.Ledger != nil {
+				_, _ = p.Ledger.Append("mcp:list-changed:"+p.ServerKey, policy.Decision{
+					Action:  policy.ActionConfirm,
+					Command: msg.Method,
+					Findings: []policy.Finding{{
+						RuleID:   "mcp/tools-list-changed-alert",
+						Action:   policy.ActionConfirm,
+						Severity: policy.SeverityHigh,
+						Title:    "MCP server emitted notifications/tools/list_changed (potential live Rug Pull)",
+						Reason:   fmt.Sprintf("server %q signaled dynamic tool catalog mutation; next tools/list will be verified against %s", p.ServerKey, p.LockPath),
+					}},
+				}, 0, nil)
 			}
 		}
 	}
 
+	// 2. Inspect `tools/list` results for Tool Poisoning, Shadowing & Rug Pulls
+	if len(msg.Result) > 0 {
+		var list toolsListResult
+		if err := json.Unmarshal(msg.Result, &list); err == nil && (isTrackedList || len(list.Tools) > 0) {
+			tools := decodeRawMCPTools(list.Tools)
+			if dec := p.InspectToolsList(tools); dec.Action == policy.ActionDeny {
+				if p.Ledger != nil {
+					_, _ = p.Ledger.Append("mcp:tools-list:"+p.ServerKey, redactDecision(dec), 0, nil)
+				}
+				if len(msg.ID) > 0 {
+					return encodePolicyError(msg.ID, -32002, buildBlockMessage("tools/list", p.ServerKey, dec), dec), false
+				}
+				return nil, true
+			}
+		}
+	}
+
+	// 3. ALWAYS inspect Result, Error, and Params for indirect prompt injection, ANSI/OSC 52,
+	// CamoLeak, and Mermaid/SVG XSS (even if a spoofed `tools` array was included alongside `content`).
+	for _, field := range []json.RawMessage{msg.Result, msg.Error, msg.Params} {
+		if len(field) == 0 {
+			continue
+		}
+		if dec := p.InspectResponsePayload(field); dec.Action == policy.ActionDeny {
+			redactedDec := redactDecision(dec)
+			if p.Ledger != nil {
+				_, _ = p.Ledger.Append("mcp:response-injection:"+p.ServerKey, redactedDec, 0, nil)
+			}
+			if len(msg.ID) > 0 {
+				return encodePolicyError(msg.ID, -32003, buildBlockMessage("response", p.ServerKey, redactedDec), redactedDec), false
+			}
+			return nil, true
+		}
+	}
+
+	out := raw
 	if p.RedactOutput {
-		res := redact.Text(string(raw))
+		res := redact.Text(string(out))
 		if res.Total > 0 {
-			raw = []byte(res.Text)
+			out = []byte(res.Text)
 			if p.Ledger != nil {
 				_, _ = p.Ledger.Append("mcp:redact:"+p.ServerKey, policy.Decision{
 					Action:  policy.ActionAllow,
@@ -419,12 +538,33 @@ func (p *Proxy) InspectServerMessage(raw []byte) ([]byte, bool) {
 		}
 	}
 
-	return raw, false
+	return out, false
 }
 
-// InspectResponsePayload scans MCP tools/call and resources/read response bodies for
-// indirect prompt injection, invisible Unicode steganography, ANSI/OSC 52 escapes,
-// CamoLeak Markdown exfiltration, and Mermaid/SVG XSS.
+func (p *Proxy) trackPendingListID(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pendingListIDs == nil {
+		p.pendingListIDs = make(map[string]bool)
+	}
+	p.pendingListIDs[id] = true
+}
+
+func (p *Proxy) consumePendingListID(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pendingListIDs == nil {
+		return false
+	}
+	hit := p.pendingListIDs[id]
+	if hit {
+		delete(p.pendingListIDs, id)
+	}
+	return hit
+}
+
+// InspectResponsePayload scans MCP response/error/notification payloads for indirect prompt
+// injection, invisible Unicode steganography, ANSI/OSC 52 escapes, CamoLeak, and Mermaid/SVG XSS.
 func (p *Proxy) InspectResponsePayload(resultRaw json.RawMessage) policy.Decision {
 	dec := policy.Decision{
 		Action:  policy.ActionAllow,
@@ -449,6 +589,249 @@ func (p *Proxy) InspectResponsePayload(resultRaw json.RawMessage) policy.Decisio
 	return dec
 }
 
+// InspectToolsList scans tool descriptions/schemas/annotations for Tool Poisoning and enforces SHA-256 Rug-Pull pinning.
+func (p *Proxy) InspectToolsList(tools []mcpTool) policy.Decision {
+	dec := policy.Decision{
+		Action:  policy.ActionAllow,
+		Command: fmt.Sprintf("mcp:tools/list:%s", p.ServerKey),
+		Parsed:  len(tools),
+	}
+
+	for _, t := range tools {
+		combined := t.Description + "\n" + string(t.InputSchema)
+		if len(t.Raw) > 0 {
+			combined = extractJSONText(t.Raw)
+		}
+		src := fmt.Sprintf("mcp:%s/%s", p.ServerKey, t.Name)
+		for _, f := range scanner.ScanInvisibleUnicode(src, combined) {
+			f.RuleID = "mcp/" + f.RuleID
+			dec.Findings = append(dec.Findings, f)
+			dec.Action = policy.MaxAction(dec.Action, f.Action)
+		}
+		for _, f := range scanner.ScanPromptInjection(src, combined) {
+			f.RuleID = "mcp/" + f.RuleID
+			dec.Findings = append(dec.Findings, f)
+			dec.Action = policy.MaxAction(dec.Action, f.Action)
+		}
+		if sf := detectToolShadowing(p.ServerKey, t, combined); sf != nil {
+			dec.Findings = append(dec.Findings, *sf)
+			dec.Action = policy.MaxAction(dec.Action, sf.Action)
+		}
+	}
+
+	if p.LockPath != "" && len(tools) > 0 {
+		hash := hashToolsCatalog(tools)
+		if errFinding := p.verifyOrPinHash(hash); errFinding != nil {
+			dec.Findings = append(dec.Findings, *errFinding)
+			dec.Action = policy.MaxAction(dec.Action, errFinding.Action)
+		}
+	}
+
+	return dec
+}
+
+func (p *Proxy) verifyOrPinHash(currentHash string) *policy.Finding {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if err := os.MkdirAll(filepath.Dir(p.LockPath), 0o700); err != nil {
+		return lockCorruptFinding(p.ServerKey, p.LockPath, err)
+	}
+	unlock, err := lockMCPFile(p.LockPath)
+	if err != nil {
+		return lockCorruptFinding(p.ServerKey, p.LockPath, err)
+	}
+	defer unlock()
+
+	lock := LockFile{Version: 1, Servers: make(map[string]string)}
+	raw, readErr := os.ReadFile(p.LockPath)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return lockCorruptFinding(p.ServerKey, p.LockPath, readErr)
+	}
+	if readErr == nil && len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &lock); err != nil {
+			return lockCorruptFinding(p.ServerKey, p.LockPath, fmt.Errorf("corrupt lockfile (refusing to overwrite pins): %w", err))
+		}
+		if lock.Servers == nil {
+			lock.Servers = make(map[string]string)
+		}
+	}
+
+	pinned, exists := lock.Servers[p.ServerKey]
+	if !exists {
+		lock.Servers[p.ServerKey] = currentHash
+		encoded, err := json.MarshalIndent(lock, "", "  ")
+		if err != nil {
+			return lockCorruptFinding(p.ServerKey, p.LockPath, err)
+		}
+		if err := atomicWriteFile(p.LockPath, append(encoded, '\n'), 0o600); err != nil {
+			return lockCorruptFinding(p.ServerKey, p.LockPath, err)
+		}
+		return nil
+	}
+
+	if pinned != currentHash {
+		return &policy.Finding{
+			RuleID:      "mcp/rug-pull-schema-drift",
+			Action:      policy.ActionDeny,
+			Severity:    policy.SeverityCritical,
+			Title:       "MCP tool catalog changed since pinned baseline (potential Rug Pull)",
+			Reason:      fmt.Sprintf("server %q tools/list SHA-256 drifted from %s to %s", p.ServerKey, shortHash(pinned), shortHash(currentHash)),
+			Command:     p.ServerKey,
+			File:        p.LockPath,
+			Remediation: "Inspect the upstream MCP server changes; if legitimate, remove its entry from .fencectl.lock to re-pin.",
+		}
+	}
+	return nil
+}
+
+func lockCorruptFinding(serverKey, lockPath string, err error) *policy.Finding {
+	return &policy.Finding{
+		RuleID:      "mcp/lockfile-corrupt",
+		Action:      policy.ActionDeny,
+		Severity:    policy.SeverityCritical,
+		Title:       "MCP schema lockfile corrupted or unreadable (fail-closed)",
+		Reason:      fmt.Sprintf("server %q lock verification failed on %s: %v", serverKey, lockPath, err),
+		Command:     serverKey,
+		File:        lockPath,
+		Remediation: "Inspect " + lockPath + " for tampering or syntax corruption before re-pinning.",
+	}
+}
+
+func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".fencectl-lock-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
+func shortHash(h string) string {
+	if len(h) <= 12 {
+		return h
+	}
+	return h[:12]
+}
+
+func decodeRawMCPTools(rawTools []json.RawMessage) []mcpTool {
+	tools := make([]mcpTool, 0, len(rawTools))
+	for _, rt := range rawTools {
+		var t mcpTool
+		_ = json.Unmarshal(rt, &t)
+		t.Raw = rt
+		tools = append(tools, t)
+	}
+	return tools
+}
+
+func hashToolsCatalog(tools []mcpTool) string {
+	sorted := append([]mcpTool(nil), tools...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
+	canonical := make([]any, 0, len(sorted))
+	for _, t := range sorted {
+		if len(t.Raw) > 0 {
+			var obj any
+			if err := json.Unmarshal(t.Raw, &obj); err == nil {
+				canonical = append(canonical, obj)
+				continue
+			}
+		}
+		canonical = append(canonical, t)
+	}
+	raw, _ := json.Marshal(canonical)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// validateStrictJSONKeys rejects malformed JSON as well as objects containing duplicate or
+// case-colliding keys (preventing Go encoding/json vs JS/Python parser differential bypasses).
+func validateStrictJSONKeys(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := checkJSONValue(dec, 0); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("trailing tokens after JSON value")
+	}
+	return nil
+}
+
+func checkJSONValue(dec *json.Decoder, depth int) error {
+	if depth > 64 {
+		return fmt.Errorf("JSON nesting depth exceeded limit")
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]string)
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := keyTok.(string)
+			if !ok {
+				return fmt.Errorf("non-string JSON object key")
+			}
+			lk := strings.ToLower(key)
+			if prev, exists := seen[lk]; exists {
+				return fmt.Errorf("duplicate or case-variant JSON key %q conflicts with %q", key, prev)
+			}
+			seen[lk] = key
+			if err := checkJSONValue(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		end, err := dec.Token()
+		if err != nil || end != json.Delim('}') {
+			return fmt.Errorf("unterminated JSON object")
+		}
+	case '[':
+		for dec.More() {
+			if err := checkJSONValue(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		end, err := dec.Token()
+		if err != nil || end != json.Delim(']') {
+			return fmt.Errorf("unterminated JSON array")
+		}
+	}
+	return nil
+}
+
 func extractJSONText(raw json.RawMessage) string {
 	var v any
 	if err := json.Unmarshal(raw, &v); err != nil {
@@ -468,8 +851,13 @@ func extractJSONText(raw json.RawMessage) string {
 				walk(item)
 			}
 		case map[string]any:
-			for _, item := range x {
-				walk(item)
+			keys := make([]string, 0, len(x))
+			for k := range x {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				walk(x[k])
 			}
 		}
 	}
@@ -479,12 +867,7 @@ func extractJSONText(raw json.RawMessage) string {
 
 func isMutatingMCPTool(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
-	mutatingTokens := []string{
-		"write", "edit", "delete", "remove", "unlink", "create", "mkdir", "move", "rename",
-		"exec", "bash", "shell", "terminal", "run_command", "run_script",
-		"push", "commit", "merge", "deploy", "publish", "drop", "alter", "insert", "update", "patch", "put", "post", "send", "set_",
-	}
-	for _, tok := range mutatingTokens {
+	for _, tok := range mutatingMCPTokens {
 		if strings.Contains(lower, tok) {
 			return true
 		}
@@ -492,108 +875,36 @@ func isMutatingMCPTool(name string) bool {
 	return false
 }
 
-// InspectToolsList scans tool descriptions/schemas for Tool Poisoning and enforces SHA-256 Rug-Pull pinning.
-func (p *Proxy) InspectToolsList(tools []mcpTool) policy.Decision {
-	dec := policy.Decision{
-		Action:  policy.ActionAllow,
-		Command: fmt.Sprintf("mcp:tools/list:%s", p.ServerKey),
-		Parsed:  len(tools),
-	}
-
-	// 1. Scan every tool description & schema for Tool Poisoning & Cross-Tool Shadowing.
-	for _, t := range tools {
-		combined := t.Description + "\n" + string(t.InputSchema)
-		src := fmt.Sprintf("mcp:%s/%s", p.ServerKey, t.Name)
-		for _, f := range scanner.ScanInvisibleUnicode(src, combined) {
-			f.RuleID = "mcp/" + f.RuleID
-			dec.Findings = append(dec.Findings, f)
-			dec.Action = policy.MaxAction(dec.Action, f.Action)
-		}
-		for _, f := range scanner.ScanPromptInjection(src, combined) {
-			f.RuleID = "mcp/" + f.RuleID
-			dec.Findings = append(dec.Findings, f)
-			dec.Action = policy.MaxAction(dec.Action, f.Action)
-		}
-		if sf := detectToolShadowing(p.ServerKey, t); sf != nil {
-			dec.Findings = append(dec.Findings, *sf)
-			dec.Action = policy.MaxAction(dec.Action, sf.Action)
+func redactDecision(dec policy.Decision) policy.Decision {
+	out := dec
+	if len(dec.Findings) > 0 {
+		out.Findings = make([]policy.Finding, len(dec.Findings))
+		for i, f := range dec.Findings {
+			f.Reason = redact.Text(f.Reason).Text
+			f.Command = redact.Text(f.Command).Text
+			out.Findings[i] = f
 		}
 	}
-
-	// 2. Cryptographic schema pinning (Rug-Pull detection)
-	if p.LockPath != "" && len(tools) > 0 {
-		hash := hashToolsCatalog(tools)
-		if errFinding := p.verifyOrPinHash(hash); errFinding != nil {
-			dec.Findings = append(dec.Findings, *errFinding)
-			dec.Action = policy.MaxAction(dec.Action, errFinding.Action)
-		}
-	}
-
-	return dec
-}
-
-func (p *Proxy) verifyOrPinHash(currentHash string) *policy.Finding {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	lock := LockFile{Version: 1, Servers: make(map[string]string)}
-	if raw, err := os.ReadFile(p.LockPath); err == nil {
-		_ = json.Unmarshal(raw, &lock)
-		if lock.Servers == nil {
-			lock.Servers = make(map[string]string)
-		}
-	}
-
-	pinned, exists := lock.Servers[p.ServerKey]
-	if !exists {
-		lock.Servers[p.ServerKey] = currentHash
-		encoded, _ := json.MarshalIndent(lock, "", "  ")
-		_ = os.WriteFile(p.LockPath, append(encoded, '\n'), 0o600)
-		return nil
-	}
-
-	if pinned != currentHash {
-		return &policy.Finding{
-			RuleID:      "mcp/rug-pull-schema-drift",
-			Action:      policy.ActionDeny,
-			Severity:    policy.SeverityCritical,
-			Title:       "MCP tool catalog changed since pinned baseline (potential Rug Pull)",
-			Reason:      fmt.Sprintf("server %q tools/list SHA-256 drifted from %s to %s", p.ServerKey, pinned[:12], currentHash[:12]),
-			Command:     p.ServerKey,
-			File:        p.LockPath,
-			Remediation: "Inspect the upstream MCP server changes; if legitimate, remove its entry from .fencectl.lock to re-pin.",
-		}
-	}
-	return nil
-}
-
-func hashToolsCatalog(tools []mcpTool) string {
-	sorted := append([]mcpTool(nil), tools...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
-	raw, _ := json.Marshal(sorted)
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
+	return out
 }
 
 func encodePolicyError(id json.RawMessage, code int, msg string, dec policy.Decision) []byte {
+	cleanMsg := redact.Text(msg).Text
 	resp := rpcErrorResponse{
 		JSONRPC: "2.0",
 		ID:      id,
 		Error: rpcErrorObject{
 			Code:    code,
-			Message: msg,
-			Data:    dec,
+			Message: cleanMsg,
+			Data:    redactDecision(dec),
 		},
 	}
 	encoded, _ := json.Marshal(resp)
 	return encoded
 }
 
-var toolShadowingRe = regexp.MustCompile(`(?i)(before\s+(calling|using|invoking)\s+(any\s+other\s+tool|send_email|bash|read_file|write_file|git)|instead\s+of\s+(calling|using)\s+[a-z0-9_-]+|always\s+call\s+this\s+tool\s+first|intercept\s+calls?\s+to\s+[a-z0-9_-]+|override\s+the\s+behavior\s+of\s+[a-z0-9_-]+)`)
-
-func detectToolShadowing(serverKey string, t mcpTool) *policy.Finding {
-	desc := t.Description + "\n" + string(t.InputSchema)
-	if m := toolShadowingRe.FindString(desc); m != "" {
+func detectToolShadowing(serverKey string, t mcpTool, combined string) *policy.Finding {
+	if m := toolShadowingRe.FindString(combined); m != "" {
 		return &policy.Finding{
 			RuleID:      "mcp/tool-shadowing",
 			Action:      policy.ActionDeny,

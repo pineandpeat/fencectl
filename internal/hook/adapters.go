@@ -107,7 +107,8 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 	var dec policy.Decision
 	var cmdStr string
 	toolLower := strings.ToLower(toolName)
-	isShell := toolLower == "bash" || toolLower == "shell" || toolLower == "terminal" || toolLower == "run_command" || toolLower == "exec"
+	isShell := toolLower == "bash" || toolLower == "shell" || toolLower == "terminal" ||
+		toolLower == "run_command" || toolLower == "run_shell_command" || toolLower == "exec" || toolLower == "shell_command"
 	if isShell {
 		cmdStr = extractFirstString(args, "command", "CommandLine", "cmd", "script", "input")
 		dec = engine.EvaluateCommand(cmdStr)
@@ -116,21 +117,8 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 	}
 
 	isMutating, isEgress, touchedSecret, secretSource := classifyHookAction(toolLower, cmdStr, args, dec)
-	now := time.Now()
-
 	if store != nil {
-		stateFindings := store.PreCheck(sessionID, isMutating, isEgress, now)
-		if len(stateFindings) > 0 {
-			dec.Findings = append(dec.Findings, stateFindings...)
-			for _, f := range stateFindings {
-				if f.Action == policy.ActionDeny {
-					dec.Action = policy.ActionDeny
-				} else if f.Action == policy.ActionConfirm && dec.Action == policy.ActionAllow {
-					dec.Action = policy.ActionConfirm
-				}
-			}
-		}
-		_, _ = store.RecordOutcome(sessionID, dec, isMutating, touchedSecret, secretSource, now)
+		dec = store.EvaluateAndRecord(sessionID, dec, isMutating, isEgress, touchedSecret, secretSource, time.Now())
 	}
 
 	if ledger != nil {
@@ -139,14 +127,16 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 
 	reason := formatDecisionReason(dec)
 
+	// Handle Claude Code PreToolUse contract: on ALLOW, exit 0 with empty stdout so
+	// fencectl never overrides or bypasses Claude Code's native interactive approval prompts.
 	switch dialect {
 	case "claude":
-		perm := "allow"
-		switch dec.Action {
-		case policy.ActionDeny:
+		if dec.Action == policy.ActionAllow {
+			return 0
+		}
+		perm := "ask"
+		if dec.Action == policy.ActionDeny {
 			perm = "deny"
-		case policy.ActionConfirm:
-			perm = "ask"
 		}
 		_ = json.NewEncoder(stdout).Encode(ClaudeOutput{
 			HookSpecificOutput: &ClaudeHookSpecific{
@@ -222,23 +212,28 @@ func extractFirstString(m map[string]any, keys ...string) string {
 	return ""
 }
 
+var (
+	hookMutatingCmdTokens = []string{"rm ", "mv ", "cp ", "chmod ", "chown ", "tee ", "sed -i", "git commit", "git push", "git reset", "git clean", " >", ">>"}
+	hookEgressCmdTokens   = []string{"curl", "wget", "nc ", "ncat", "netcat", "socat", "scp ", "rsync ", "ssh ", "git push", "npm publish", "cargo publish", "twine upload", "dig ", "nslookup ", "/dev/tcp/", "/dev/udp/"}
+)
+
 func classifyHookAction(toolLower, cmdStr string, args map[string]any, dec policy.Decision) (isMutating, isEgress, touchedSecret bool, secretSource string) {
-	if strings.Contains(toolLower, "write") || strings.Contains(toolLower, "edit") || strings.Contains(toolLower, "delete") || strings.Contains(toolLower, "patch") || strings.Contains(toolLower, "create") || strings.Contains(toolLower, "remove") || strings.Contains(toolLower, "move") {
+	if strings.Contains(toolLower, "write") || strings.Contains(toolLower, "edit") || strings.Contains(toolLower, "replace") || strings.Contains(toolLower, "delete") || strings.Contains(toolLower, "patch") || strings.Contains(toolLower, "create") || strings.Contains(toolLower, "remove") || strings.Contains(toolLower, "move") {
 		isMutating = true
 	}
 	if strings.Contains(toolLower, "fetch") || strings.Contains(toolLower, "http") || strings.Contains(toolLower, "web") || strings.Contains(toolLower, "browse") || strings.Contains(toolLower, "mcp") {
 		isEgress = true
 	}
 
-	lowerCmd := strings.ToLower(cmdStr)
 	if cmdStr != "" {
-		for _, tok := range []string{"rm ", "mv ", "cp ", "chmod ", "chown ", "tee ", "sed -i", "git commit", "git push", "git reset", "git clean", " >", ">>"} {
+		lowerCmd := strings.ToLower(cmdStr)
+		for _, tok := range hookMutatingCmdTokens {
 			if strings.Contains(lowerCmd, tok) {
 				isMutating = true
 				break
 			}
 		}
-		for _, tok := range []string{"curl", "wget", "nc ", "ncat", "netcat", "socat", "scp ", "rsync ", "ssh ", "git push", "npm publish", "cargo publish", "twine upload", "dig ", "nslookup "} {
+		for _, tok := range hookEgressCmdTokens {
 			if strings.Contains(lowerCmd, tok) {
 				isEgress = true
 				break
@@ -254,19 +249,39 @@ func classifyHookAction(toolLower, cmdStr string, args map[string]any, dec polic
 		}
 	}
 	if !touchedSecret {
-		for _, v := range args {
-			if s, ok := v.(string); ok {
-				ls := strings.ToLower(s)
-				if (strings.Contains(ls, ".env") && !strings.Contains(ls, ".env.example") && !strings.Contains(ls, ".env.sample")) ||
-					strings.Contains(ls, ".ssh/") || strings.Contains(ls, ".aws/credentials") || strings.Contains(ls, "id_rsa") || strings.Contains(ls, "id_ed25519") {
-					touchedSecret = true
-					secretSource = s
-					break
-				}
-			}
+		if src := findSecretArgRecursive(args); src != "" {
+			touchedSecret = true
+			secretSource = src
 		}
 	}
 	return isMutating, isEgress, touchedSecret, secretSource
+}
+
+func findSecretArgRecursive(v any) string {
+	switch x := v.(type) {
+	case string:
+		ls := strings.ToLower(x)
+		if (strings.Contains(ls, ".env") && !strings.Contains(ls, ".env.example") && !strings.Contains(ls, ".env.sample") && !strings.Contains(ls, ".env.template")) ||
+			strings.Contains(ls, ".ssh/") || strings.Contains(ls, ".aws/credentials") ||
+			strings.Contains(ls, "id_rsa") || strings.Contains(ls, "id_ed25519") ||
+			strings.Contains(ls, ".netrc") || strings.Contains(ls, ".git-credentials") ||
+			strings.Contains(ls, ".docker/config.json") || strings.Contains(ls, ".kube/config") {
+			return x
+		}
+	case []any:
+		for _, item := range x {
+			if hit := findSecretArgRecursive(item); hit != "" {
+				return hit
+			}
+		}
+	case map[string]any:
+		for _, item := range x {
+			if hit := findSecretArgRecursive(item); hit != "" {
+				return hit
+			}
+		}
+	}
+	return ""
 }
 
 func formatDecisionReason(dec policy.Decision) string {

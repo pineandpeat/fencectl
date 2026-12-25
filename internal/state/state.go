@@ -83,28 +83,84 @@ func Open(path string) *Store {
 	}
 }
 
+func (s *Store) withLock(fn func() error) error {
+	mu := getStoreMutex(s.path)
+	mu.Lock()
+	defer mu.Unlock()
+
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return err
+	}
+	unlock, err := lockStateFile(s.path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return fn()
+}
+
+// EvaluateAndRecord atomically performs PreCheck + RecordOutcome under a single cross-process lock,
+// eliminating split-transaction accounting races and double disk reads.
+// Fails closed if state.json is corrupted rather than silently wiping lockdowns.
+func (s *Store) EvaluateAndRecord(sessionID string, dec policy.Decision, isMutating, isEgress, touchedSecret bool, secretSource string, now time.Time) policy.Decision {
+	if strings.TrimSpace(sessionID) == "" {
+		return dec
+	}
+	err := s.withLock(func() error {
+		data, err := s.loadUnlocked()
+		if err != nil {
+			dec.Findings = append(dec.Findings, corruptStoreFinding(s.path, err))
+			dec.Action = policy.ActionDeny
+			return nil
+		}
+		if sess := data.Sessions[sessionID]; sess != nil {
+			stateFindings := s.checkSession(sess, sessionID, isMutating, isEgress, now)
+			if len(stateFindings) > 0 {
+				dec.Findings = append(dec.Findings, stateFindings...)
+				for _, f := range stateFindings {
+					dec.Action = policy.MaxAction(dec.Action, f.Action)
+				}
+			}
+		}
+		s.applyOutcome(data, sessionID, dec, isMutating, touchedSecret, secretSource, now)
+		return s.saveUnlocked(data)
+	})
+	if err != nil {
+		dec.Findings = append(dec.Findings, corruptStoreFinding(s.path, err))
+		dec.Action = policy.ActionDeny
+	}
+	return dec
+}
+
 // PreCheck evaluates whether an incoming tool/command call should be blocked or escalated
 // due to an active Session Lockdown, Cross-Step Secret Taint, or Blast-Radius burst.
 func (s *Store) PreCheck(sessionID string, isMutating, isEgress bool, now time.Time) []policy.Finding {
 	if strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
-	mu := getStoreMutex(s.path)
-	mu.Lock()
-	defer mu.Unlock()
-
-	data, err := s.loadUnlocked()
+	var out []policy.Finding
+	err := s.withLock(func() error {
+		data, err := s.loadUnlocked()
+		if err != nil {
+			out = append(out, corruptStoreFinding(s.path, err))
+			return nil
+		}
+		sess, ok := data.Sessions[sessionID]
+		if !ok || sess == nil {
+			return nil
+		}
+		out = s.checkSession(sess, sessionID, isMutating, isEgress, now)
+		return nil
+	})
 	if err != nil {
-		return nil
+		out = append(out, corruptStoreFinding(s.path, err))
 	}
-	sess, ok := data.Sessions[sessionID]
-	if !ok || sess == nil {
-		return nil
-	}
+	return out
+}
 
+func (s *Store) checkSession(sess *SessionState, sessionID string, isMutating, isEgress bool, now time.Time) []policy.Finding {
 	var out []policy.Finding
 
-	// 1. Active Circuit-Breaker Session Lockdown blocks all mutating and egress actions.
 	if sess.Locked && (isMutating || isEgress) {
 		out = append(out, policy.Finding{
 			RuleID:      "state/session-lockdown",
@@ -116,7 +172,6 @@ func (s *Store) PreCheck(sessionID string, isMutating, isEgress bool, now time.T
 		})
 	}
 
-	// 2. Cross-Step Secret Taint Tracking escalates outbound network/MCP/push after secret access.
 	if isEgress && sess.TaintedUntil != nil && now.Before(*sess.TaintedUntil) {
 		out = append(out, policy.Finding{
 			RuleID:      "state/tainted-egress-blocked",
@@ -128,7 +183,6 @@ func (s *Store) PreCheck(sessionID string, isMutating, isEgress bool, now time.T
 		})
 	}
 
-	// 3. Blast-Radius Write Burst Limiter catches runaway deletion/modification loops.
 	if isMutating {
 		recent := pruneWindow(sess.RecentWrites, now, s.WriteWindow)
 		if len(recent) >= s.WriteBurstLimit {
@@ -151,21 +205,30 @@ func (s *Store) RecordOutcome(sessionID string, dec policy.Decision, isMutating,
 	if strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
-	mu := getStoreMutex(s.path)
-	mu.Lock()
-	defer mu.Unlock()
+	var out *SessionState
+	err := s.withLock(func() error {
+		data, err := s.loadUnlocked()
+		if err != nil {
+			return err
+		}
+		sess := s.applyOutcome(data, sessionID, dec, isMutating, touchedSecret, secretSource, now)
+		if err := s.saveUnlocked(data); err != nil {
+			return err
+		}
+		cp := *sess
+		out = &cp
+		return nil
+	})
+	return out, err
+}
 
-	data, err := s.loadUnlocked()
-	if err != nil {
-		return nil, err
-	}
+func (s *Store) applyOutcome(data *StoreData, sessionID string, dec policy.Decision, isMutating, touchedSecret bool, secretSource string, now time.Time) *SessionState {
 	sess, ok := data.Sessions[sessionID]
 	if !ok || sess == nil {
 		sess = &SessionState{SessionID: sessionID}
 		data.Sessions[sessionID] = sess
 	}
 
-	// Track DENYs for escalation circuit-breaker (exclude lockdown echoes so counter reflects real triggers).
 	if dec.Action == policy.ActionDeny && !hasRule(dec.Findings, "state/session-lockdown") {
 		sess.RecentDenies = append(pruneWindow(sess.RecentDenies, now, s.DenyWindow), now)
 		if len(sess.RecentDenies) >= s.DenyThreshold && !sess.Locked {
@@ -176,7 +239,6 @@ func (s *Store) RecordOutcome(sessionID string, dec policy.Decision, isMutating,
 		}
 	}
 
-	// Mark session tainted when touching sensitive secrets.
 	if touchedSecret {
 		until := now.UTC().Add(s.TaintTTL)
 		sess.TaintedUntil = &until
@@ -187,71 +249,64 @@ func (s *Store) RecordOutcome(sessionID string, dec policy.Decision, isMutating,
 		}
 	}
 
-	// Track write/mutation velocity for blast-radius guard.
 	if isMutating && dec.Action == policy.ActionAllow {
 		sess.RecentWrites = append(pruneWindow(sess.RecentWrites, now, s.WriteWindow), now)
 	}
-
-	if err := s.saveUnlocked(data); err != nil {
-		return nil, err
-	}
-	cp := *sess
-	return &cp, nil
+	return sess
 }
 
 // Unlock clears lockdown and taint flags for a specific session (or all sessions if sessionID == "").
 func (s *Store) Unlock(sessionID string) (int, error) {
-	mu := getStoreMutex(s.path)
-	mu.Lock()
-	defer mu.Unlock()
-
-	data, err := s.loadUnlocked()
-	if err != nil {
-		return 0, err
-	}
 	cleared := 0
-	for id, sess := range data.Sessions {
-		if sessionID != "" && id != sessionID {
-			continue
+	err := s.withLock(func() error {
+		data, err := s.loadUnlocked()
+		if err != nil {
+			return err
 		}
-		if sess.Locked || sess.TaintedUntil != nil || len(sess.RecentDenies) > 0 || len(sess.RecentWrites) > 0 {
-			sess.Locked = false
-			sess.LockedAt = nil
-			sess.LockReason = ""
-			sess.RecentDenies = nil
-			sess.TaintedUntil = nil
-			sess.TaintedBy = ""
-			sess.RecentWrites = nil
-			cleared++
+		for id, sess := range data.Sessions {
+			if sess == nil {
+				delete(data.Sessions, id)
+				continue
+			}
+			if sessionID != "" && id != sessionID {
+				continue
+			}
+			if sess.Locked || sess.TaintedUntil != nil || len(sess.RecentDenies) > 0 || len(sess.RecentWrites) > 0 {
+				sess.Locked = false
+				sess.LockedAt = nil
+				sess.LockReason = ""
+				sess.RecentDenies = nil
+				sess.TaintedUntil = nil
+				sess.TaintedBy = ""
+				sess.RecentWrites = nil
+				cleared++
+			}
 		}
-	}
-	if err := s.saveUnlocked(data); err != nil {
-		return 0, err
-	}
-	return cleared, nil
+		return s.saveUnlocked(data)
+	})
+	return cleared, err
 }
 
 // ActiveAlerts returns sessions currently in lockdown or active taint (used by `fencectl watch` & `status`).
 func (s *Store) ActiveAlerts(now time.Time) ([]SessionState, error) {
-	mu := getStoreMutex(s.path)
-	mu.Lock()
-	defer mu.Unlock()
-
-	data, err := s.loadUnlocked()
-	if err != nil {
-		return nil, err
-	}
 	var out []SessionState
-	for _, sess := range data.Sessions {
-		if sess == nil {
-			continue
+	err := s.withLock(func() error {
+		data, err := s.loadUnlocked()
+		if err != nil {
+			return err
 		}
-		tainted := sess.TaintedUntil != nil && now.Before(*sess.TaintedUntil)
-		if sess.Locked || tainted {
-			out = append(out, *sess)
+		for _, sess := range data.Sessions {
+			if sess == nil {
+				continue
+			}
+			tainted := sess.TaintedUntil != nil && now.Before(*sess.TaintedUntil)
+			if sess.Locked || tainted {
+				out = append(out, *sess)
+			}
 		}
-	}
-	return out, nil
+		return nil
+	})
+	return out, err
 }
 
 func (s *Store) loadUnlocked() (*StoreData, error) {
@@ -260,11 +315,11 @@ func (s *Store) loadUnlocked() (*StoreData, error) {
 		if os.IsNotExist(err) {
 			return &StoreData{Version: 1, Sessions: make(map[string]*SessionState)}, nil
 		}
-		return nil, err
+		return nil, fmt.Errorf("read state store %q: %w", s.path, err)
 	}
 	var data StoreData
 	if err := json.Unmarshal(raw, &data); err != nil {
-		return &StoreData{Version: 1, Sessions: make(map[string]*SessionState)}, nil
+		return nil, fmt.Errorf("corrupt state store %q (fail-closed; refusing to overwrite): %w", s.path, err)
 	}
 	if data.Sessions == nil {
 		data.Sessions = make(map[string]*SessionState)
@@ -273,18 +328,55 @@ func (s *Store) loadUnlocked() (*StoreData, error) {
 }
 
 func (s *Store) saveUnlocked(data *StoreData) error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(data, "", "  ")
+	b, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+	tmpFile, err := os.CreateTemp(dir, ".fencectl-state-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	tmpName := tmpFile.Name()
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if _, err := tmpFile.Write(append(b, '\n')); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, s.path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
+func corruptStoreFinding(path string, err error) policy.Finding {
+	return policy.Finding{
+		RuleID:      "state/corrupt-store-lockdown",
+		Action:      policy.ActionDeny,
+		Severity:    policy.SeverityCritical,
+		Title:       "Stateful defense store corrupted or unreadable (fail-closed)",
+		Reason:      err.Error(),
+		File:        path,
+		Remediation: "Inspect " + path + " for tampering or disk corruption before removing or resetting it.",
+	}
 }
 
 func pruneWindow(ts []time.Time, now time.Time, window time.Duration) []time.Time {

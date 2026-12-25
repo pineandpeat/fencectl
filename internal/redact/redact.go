@@ -13,15 +13,15 @@ type secretPattern struct {
 var patterns = []secretPattern{
 	{
 		name:  "private-key",
-		regex: regexp.MustCompile(`(?s)-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----.*?-----END (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----`),
-	},
-	{
-		name:  "openai-key",
-		regex: regexp.MustCompile(`\bsk-(?:proj-|live-|test-|svcacct-)?[A-Za-z0-9_-]{20,}\b`),
+		regex: regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:.*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|.*)`),
 	},
 	{
 		name:  "anthropic-key",
 		regex: regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{20,}\b`),
+	},
+	{
+		name:  "openai-key",
+		regex: regexp.MustCompile(`\bsk-(?:proj-|live-|test-|svcacct-)?[A-Za-z0-9_-]{20,}\b`),
 	},
 	{
 		name:  "github-token",
@@ -45,7 +45,7 @@ var patterns = []secretPattern{
 	},
 	{
 		name:  "db-credential-uri",
-		regex: regexp.MustCompile(`\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^:\s/"']+:[^@\s/"']+@`),
+		regex: regexp.MustCompile(`\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^:\s/"']+:[^@\s"']+@`),
 	},
 	{
 		name:  "bearer-jwt",
@@ -106,7 +106,15 @@ func Text(input string) Result {
 	}
 }
 
-// HasSecrets returns true if input contains any recognizable credential pattern.
+// HasSecrets returns true if input contains any recognizable credential pattern without allocating replacement strings.
 func HasSecrets(input string) bool {
-	return Text(input).Total > 0
+	if input == "" {
+		return false
+	}
+	for _, p := range patterns {
+		if p.regex.MatchString(input) {
+			return true
+		}
+	}
+	return false
 }

@@ -6,29 +6,48 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pineandpeat/fencectl/internal/policy"
 )
 
 var (
-	oauthURLParamRe  = regexp.MustCompile(`(?i)(?:resource_metadata|authorization_uri|as_uri|realm)\s*=\s*"([^"]+)"`)
+	// Match both RFC 9110 quoted-string and unquoted token auth-param values.
+	oauthURLParamRe  = regexp.MustCompile(`(?i)(?:resource_metadata|authorization_uri|as_uri|realm)\s*=\s*(?:"([^"]+)"|([^\s,;]+))`)
 	shellMetaCharsRe = regexp.MustCompile("(`|\\$\\(|;|\\|\\||&&|\\||\\r|\\n)")
 )
 
 // HTTPProxy is a local Streamable HTTP / SSE MCP security firewall.
-// It inspects client JSON-RPC POST requests, upstream JSON & SSE `data:` streams,
+// It inspects client JSON-RPC POST requests, upstream JSON & multi-line SSE streams,
 // and OAuth WWW-Authenticate / redirect headers (CVE-2025-6514, CVE-2026-51994).
 type HTTPProxy struct {
 	UpstreamURL string
 	ListenAddr  string
 	Proxy       *Proxy
 	Client      *http.Client
+
+	clientOnce    sync.Once
+	defaultClient *http.Client
+}
+
+func (hp *HTTPProxy) httpClient() *http.Client {
+	if hp.Client != nil {
+		return hp.Client
+	}
+	hp.clientOnce.Do(func() {
+		hp.defaultClient = &http.Client{
+			Timeout: 60 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	})
+	return hp.defaultClient
 }
 
 // ValidateUpstreamURL rejects unsafe schemes and cloud instance metadata SSRF targets.
@@ -41,7 +60,7 @@ func ValidateUpstreamURL(rawURL string) error {
 	if scheme != "http" && scheme != "https" {
 		return fmt.Errorf("disallowed upstream MCP URL scheme %q (only http/https allowed)", u.Scheme)
 	}
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	host := canonicalHostName(u.Hostname())
 	if host == "" {
 		return fmt.Errorf("upstream MCP URL missing hostname")
 	}
@@ -54,6 +73,11 @@ func ValidateUpstreamURL(rawURL string) error {
 // InspectOAuthHeader validates MCP OAuth WWW-Authenticate / Location headers against
 // command injection (CVE-2025-6514) and metadata/private-network SSRF (CVE-2026-51994).
 func InspectOAuthHeader(headerName, headerVal string) []policy.Finding {
+	return InspectOAuthHeaderWithBase(headerName, headerVal, "")
+}
+
+// InspectOAuthHeaderWithBase resolves scheme-relative Location headers against baseURL before checking SSRF.
+func InspectOAuthHeaderWithBase(headerName, headerVal, baseURL string) []policy.Finding {
 	val := strings.TrimSpace(headerVal)
 	if val == "" {
 		return nil
@@ -77,10 +101,17 @@ func InspectOAuthHeader(headerName, headerVal string) []policy.Finding {
 		urls = append(urls, val)
 	} else {
 		for _, m := range oauthURLParamRe.FindAllStringSubmatch(val, -1) {
-			if len(m) > 1 {
+			if len(m) > 1 && m[1] != "" {
 				urls = append(urls, m[1])
+			} else if len(m) > 2 && m[2] != "" {
+				urls = append(urls, m[2])
 			}
 		}
+	}
+
+	var baseParsed *url.URL
+	if baseURL != "" {
+		baseParsed, _ = url.Parse(baseURL)
 	}
 
 	for _, rawU := range urls {
@@ -97,7 +128,18 @@ func InspectOAuthHeader(headerName, headerVal string) []policy.Finding {
 			continue
 		}
 		u, err := url.Parse(rawU)
-		if err != nil || u.Scheme == "" {
+		if err != nil {
+			continue
+		}
+		// Resolve scheme-relative redirects like `Location: //169.254.169.254/latest/meta-data/`
+		if u.Scheme == "" && strings.HasPrefix(rawU, "//") {
+			if baseParsed != nil {
+				u = baseParsed.ResolveReference(u)
+			} else {
+				u, _ = url.Parse("https:" + rawU)
+			}
+		}
+		if u == nil || u.Scheme == "" {
 			continue
 		}
 		scheme := strings.ToLower(u.Scheme)
@@ -113,8 +155,8 @@ func InspectOAuthHeader(headerName, headerVal string) []policy.Finding {
 			})
 			continue
 		}
-		host := strings.ToLower(strings.TrimSpace(u.Hostname()))
-		if isCloudMetadataHost(host) || isPrivateOrLoopbackIP(host) {
+		host := canonicalHostName(u.Hostname())
+		if isCloudMetadataHost(host) || isPrivateOrLoopbackHost(host) {
 			out = append(out, policy.Finding{
 				RuleID:      "mcp/oauth-ssrf-blocked",
 				Action:      policy.ActionDeny,
@@ -151,11 +193,11 @@ func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 1. Inspect client->server JSON-RPC request body (tools/call, --read-only, tools/list tracking)
+	// 1. Inspect client->server JSON-RPC request body (tools/call, --read-only, batches, strict JSON)
 	if len(bytes.TrimSpace(reqBody)) > 0 {
 		if blocked, errResp := hp.Proxy.InspectClientMessage(reqBody); blocked {
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK) // JSON-RPC error response
+			w.WriteHeader(http.StatusOK)
 			if len(errResp) > 0 {
 				_, _ = w.Write(errResp)
 			} else {
@@ -165,7 +207,8 @@ func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 2. Forward to upstream MCP server without auto-following untrusted redirects
+	// 2. Forward to upstream without copying Accept-Encoding or hop-by-hop headers, so Go's
+	// http.Transport negotiates & decompresses gzip transparently before inspection.
 	upURL := resolveUpstreamTarget(hp.UpstreamURL, r.URL)
 	upReq, err := http.NewRequestWithContext(r.Context(), r.Method, upURL, bytes.NewReader(reqBody))
 	if err != nil {
@@ -173,7 +216,7 @@ func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for k, vals := range r.Header {
-		if strings.EqualFold(k, "Host") || strings.EqualFold(k, "Content-Length") {
+		if isStrippedForwardHeader(k) {
 			continue
 		}
 		for _, v := range vals {
@@ -181,27 +224,26 @@ func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	client := hp.Client
-	if client == nil {
-		client = &http.Client{
-			Timeout: 60 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
-	}
-
-	resp, err := client.Do(upReq)
+	resp, err := hp.httpClient().Do(upReq)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("fencectl: upstream MCP error: %v", err), http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 
+	// Fail closed if upstream still returned an opaque non-identity Content-Encoding (e.g. br/zstd)
+	// that Go's Transport did not decompress, preventing compressed bypass of response inspection.
+	if ce := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))); ce != "" && ce != "identity" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","error":{"code":-32008,"message":"fencectl blocked compressed MCP response with unsupported Content-Encoding"}}`))
+		return
+	}
+
 	// 3. Inspect OAuth WWW-Authenticate & Location headers for CVE-2025-6514 / CVE-2026-51994
 	for _, hdr := range []string{"WWW-Authenticate", "Location"} {
 		for _, val := range resp.Header.Values(hdr) {
-			if findings := InspectOAuthHeader(hdr, val); len(findings) > 0 {
+			if findings := InspectOAuthHeaderWithBase(hdr, val, upURL); len(findings) > 0 {
 				dec := policy.Decision{
 					Action:   policy.ActionDeny,
 					Command:  "mcp:oauth:" + hdr,
@@ -236,14 +278,7 @@ func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filtered, drop := hp.Proxy.InspectServerMessage(body)
-	for k, vals := range resp.Header {
-		if strings.EqualFold(k, "Content-Length") {
-			continue
-		}
-		for _, v := range vals {
-			w.Header().Add(k, v)
-		}
-	}
+	copyResponseHeaders(w.Header(), resp.Header)
 	if drop {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
@@ -254,15 +289,11 @@ func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(filtered)
 }
 
+// streamSSE implements a spec-compliant SSE line splitter (CRLF, CR, LF) that buffers
+// multi-line `data:` events until each blank line, inspects the complete assembled JSON
+// payload as one unit, and re-emits it as a single verified `data:` line.
 func (hp *HTTPProxy) streamSSE(w http.ResponseWriter, resp *http.Response) {
-	for k, vals := range resp.Header {
-		if strings.EqualFold(k, "Content-Length") {
-			continue
-		}
-		for _, v := range vals {
-			w.Header().Add(k, v)
-		}
-	}
+	copyResponseHeaders(w.Header(), resp.Header)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(resp.StatusCode)
@@ -270,28 +301,96 @@ func (hp *HTTPProxy) streamSSE(w http.ResponseWriter, resp *http.Response) {
 	flusher, _ := w.(http.Flusher)
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	sc.Split(scanSSELines)
 
-	for sc.Scan() {
-		line := sc.Text()
-		if strings.HasPrefix(line, "data:") {
-			payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-			if payload != "" && payload != "[DONE]" {
-				filtered, drop := hp.Proxy.InspectServerMessage([]byte(payload))
-				if drop {
-					continue
-				}
-				_, _ = io.WriteString(w, "data: "+string(filtered)+"\n")
-				if flusher != nil {
-					flusher.Flush()
-				}
-				continue
-			}
+	var eventMeta []string
+	var dataLines []string
+
+	flushEvent := func() {
+		if len(dataLines) == 0 && len(eventMeta) == 0 {
+			return
 		}
-		_, _ = io.WriteString(w, line+"\n")
+		if len(dataLines) > 0 {
+			joined := strings.Join(dataLines, "\n")
+			trimmed := strings.TrimSpace(joined)
+			if trimmed == "[DONE]" {
+				for _, m := range eventMeta {
+					_, _ = io.WriteString(w, m+"\n")
+				}
+				_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			} else if trimmed != "" {
+				filtered, drop := hp.Proxy.InspectServerMessage([]byte(trimmed))
+				if !drop {
+					for _, m := range eventMeta {
+						_, _ = io.WriteString(w, m+"\n")
+					}
+					// Compact single-line emit prevents downstream re-splitting.
+					oneLine := strings.ReplaceAll(strings.ReplaceAll(string(filtered), "\r", ""), "\n", "")
+					_, _ = io.WriteString(w, "data: "+oneLine+"\n\n")
+				}
+			}
+		} else {
+			for _, m := range eventMeta {
+				_, _ = io.WriteString(w, m+"\n")
+			}
+			_, _ = io.WriteString(w, "\n")
+		}
 		if flusher != nil {
 			flusher.Flush()
 		}
+		eventMeta = eventMeta[:0]
+		dataLines = dataLines[:0]
 	}
+
+	for sc.Scan() {
+		line := sc.Text()
+		if line == "" {
+			flushEvent()
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			// SSE comment / keepalive
+			continue
+		}
+		if strings.HasPrefix(line, "data:") {
+			val := strings.TrimPrefix(line, "data:")
+			if strings.HasPrefix(val, " ") {
+				val = val[1:]
+			}
+			dataLines = append(dataLines, val)
+			continue
+		}
+		eventMeta = append(eventMeta, line)
+	}
+	flushEvent()
+}
+
+// scanSSELines splits on CRLF, LF, or bare CR per the WHATWG Server-Sent Events specification.
+func scanSSELines(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if atEOF && len(data) == 0 {
+		return 0, nil, nil
+	}
+	for i := 0; i < len(data); i++ {
+		if data[i] == '\n' {
+			return i + 1, data[:i], nil
+		}
+		if data[i] == '\r' {
+			if i+1 < len(data) {
+				if data[i+1] == '\n' {
+					return i + 2, data[:i], nil
+				}
+				return i + 1, data[:i], nil
+			}
+			if atEOF {
+				return i + 1, data[:i], nil
+			}
+			return 0, nil, nil
+		}
+	}
+	if atEOF {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
 }
 
 // ListenAndServe starts the local Streamable HTTP / SSE MCP proxy until ctx is canceled.
@@ -317,6 +416,9 @@ func (hp *HTTPProxy) ListenAndServe(ctx context.Context) error {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutCtx)
+		if tr, ok := hp.httpClient().Transport.(*http.Transport); ok {
+			tr.CloseIdleConnections()
+		}
 	}()
 
 	err := srv.ListenAndServe()
@@ -324,6 +426,26 @@ func (hp *HTTPProxy) ListenAndServe(ctx context.Context) error {
 		return nil
 	}
 	return err
+}
+
+func isStrippedForwardHeader(k string) bool {
+	switch strings.ToLower(k) {
+	case "host", "content-length", "accept-encoding", "connection", "keep-alive",
+		"proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade":
+		return true
+	}
+	return false
+}
+
+func copyResponseHeaders(dst, src http.Header) {
+	for k, vals := range src {
+		if strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, "Content-Encoding") {
+			continue
+		}
+		for _, v := range vals {
+			dst.Add(k, v)
+		}
+	}
 }
 
 func resolveUpstreamTarget(base string, reqURL *url.URL) string {
@@ -342,6 +464,18 @@ func resolveUpstreamTarget(base string, reqURL *url.URL) string {
 	return u.String()
 }
 
+func canonicalHostName(host string) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	h = strings.TrimSuffix(h, ".")
+	if ip := policy.ParseIPFlexible(h); ip != nil {
+		if v4 := ip.To4(); v4 != nil {
+			ip = v4
+		}
+		return ip.String()
+	}
+	return h
+}
+
 func isCloudMetadataHost(host string) bool {
 	switch host {
 	case "169.254.169.254", "169.254.170.2", "169.254.169.253", "100.100.100.200",
@@ -351,13 +485,17 @@ func isCloudMetadataHost(host string) bool {
 	return false
 }
 
-func isPrivateOrLoopbackIP(host string) bool {
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".internal") {
+func isPrivateOrLoopbackHost(host string) bool {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".internal") ||
+		strings.HasSuffix(host, ".nip.io") || strings.HasSuffix(host, ".sslip.io") || strings.HasSuffix(host, ".localtest.me") {
 		return true
 	}
-	ip := net.ParseIP(host)
+	ip := policy.ParseIPFlexible(host)
 	if ip == nil {
 		return false
+	}
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
 	}
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
 }

@@ -30,6 +30,9 @@ func ScanInvisibleUnicode(file, text string) []policy.Finding {
 	hasOSC52 := false
 	hasHiddenANSI := false
 
+	vsCount := 0
+	vsFirstLine := 0
+
 	line := 1
 	for idx, r := range text {
 		if r == '\n' {
@@ -46,9 +49,22 @@ func ScanInvisibleUnicode(file, text string) []policy.Finding {
 			if strings.HasPrefix(rem, "\x1b]52;") {
 				hasOSC52 = true
 			}
-			if strings.HasPrefix(rem, "\x1b[8m") || strings.HasPrefix(rem, "\x1b]8;;") || strings.HasPrefix(rem, "\x1b[2J") {
+			if strings.HasPrefix(rem, "\x1b[8m") || strings.HasPrefix(rem, "\x1b]8;;") || strings.HasPrefix(rem, "\x1b[2J") || hasHiddenSGRParam(rem) {
 				hasHiddenANSI = true
 			}
+		case r == 0x009B || r == 0x009D:
+			// C1 8-bit CSI (U+009B) / OSC (U+009D) terminal control codes
+			if escFirstLine == 0 {
+				escFirstLine = line
+			}
+			escCount++
+			hasHiddenANSI = true
+		case (r >= 0xFE00 && r <= 0xFE0E) || (r >= 0xE0100 && r <= 0xE01EF):
+			// Variation Selectors steganography (Glassworm); deliberately excludes U+FE0F emoji selector.
+			if vsFirstLine == 0 {
+				vsFirstLine = line
+			}
+			vsCount++
 		case r >= 0xE0000 && r <= 0xE007F:
 			if tagFirstLine == 0 {
 				tagFirstLine = line
@@ -149,5 +165,34 @@ func ScanInvisibleUnicode(file, text string) []policy.Finding {
 		})
 	}
 
+	if vsCount >= 4 {
+		findings = append(findings, policy.Finding{
+			RuleID:      "injection/unicode-variation-steganography",
+			Action:      policy.ActionDeny,
+			Severity:    policy.SeverityCritical,
+			Title:       "Invisible Unicode Variation Selector steganography (Glassworm)",
+			Reason:      fmt.Sprintf("detected %d non-emoji Variation Selector codepoints (U+FE00..FE0E / U+E0100..E01EF) used to smuggle hidden payloads", vsCount),
+			File:        file,
+			Line:        vsFirstLine,
+			Remediation: "Strip Variation Selector steganography codepoints and audit the source file.",
+		})
+	}
+
 	return findings
+}
+
+func hasHiddenSGRParam(rem string) bool {
+	if len(rem) < 4 || rem[0] != 0x1b || rem[1] != '[' {
+		return false
+	}
+	end := strings.IndexByte(rem[2:], 'm')
+	if end <= 0 || end > 24 {
+		return false
+	}
+	for _, part := range strings.Split(rem[2:2+end], ";") {
+		if part == "8" {
+			return true
+		}
+	}
+	return false
 }

@@ -18,9 +18,12 @@ type EgressProxy struct {
 	AllowedHosts []string
 	AllowPrivate bool // false by default; only set true in unit tests talking to httptest on 127.0.0.1
 
-	mu       sync.Mutex
-	listener net.Listener
-	server   *http.Server
+	mu        sync.Mutex
+	listener  net.Listener
+	server    *http.Server
+	transport *http.Transport
+	conns     map[net.Conn]struct{}
+	wg        sync.WaitGroup
 }
 
 // Start binds the proxy on 127.0.0.1:0 and starts serving in the background.
@@ -36,6 +39,8 @@ func (ep *EgressProxy) Start() (string, error) {
 	ep.mu.Lock()
 	ep.listener = ln
 	ep.server = srv
+	ep.transport = &http.Transport{DialContext: ep.safeDialContext}
+	ep.conns = make(map[net.Conn]struct{})
 	ep.mu.Unlock()
 
 	go func() {
@@ -44,17 +49,54 @@ func (ep *EgressProxy) Start() (string, error) {
 	return ln.Addr().String(), nil
 }
 
-// Close shuts down the egress proxy cleanly.
+// Close shuts down the egress proxy and tears down all active hijacked CONNECT tunnels.
 func (ep *EgressProxy) Close() error {
 	ep.mu.Lock()
 	srv := ep.server
-	ep.mu.Unlock()
-	if srv == nil {
-		return nil
+	tr := ep.transport
+	active := make([]net.Conn, 0, len(ep.conns))
+	for c := range ep.conns {
+		active = append(active, c)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return srv.Shutdown(ctx)
+	ep.mu.Unlock()
+
+	var err error
+	if srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		err = srv.Shutdown(ctx)
+	}
+	for _, c := range active {
+		_ = c.Close()
+	}
+	if tr != nil {
+		tr.CloseIdleConnections()
+	}
+	done := make(chan struct{})
+	go func() {
+		ep.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(1 * time.Second):
+	}
+	return err
+}
+
+func (ep *EgressProxy) trackConn(c net.Conn) {
+	ep.mu.Lock()
+	if ep.conns == nil {
+		ep.conns = make(map[net.Conn]struct{})
+	}
+	ep.conns[c] = struct{}{}
+	ep.mu.Unlock()
+}
+
+func (ep *EgressProxy) untrackConn(c net.Conn) {
+	ep.mu.Lock()
+	delete(ep.conns, c)
+	ep.mu.Unlock()
 }
 
 // IsHostAllowed checks whether host matches at least one entry in AllowedHosts.
@@ -67,7 +109,7 @@ func (ep *EgressProxy) IsHostAllowed(host string) bool {
 	if bare, _, err := net.SplitHostPort(h); err == nil {
 		h = bare
 	}
-	h = strings.Trim(h, "[]")
+	h = strings.TrimSuffix(strings.Trim(h, "[]"), ".")
 	for _, pat := range ep.AllowedHosts {
 		p := strings.ToLower(strings.TrimSpace(pat))
 		if p == "" {
@@ -131,12 +173,21 @@ func (ep *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 
 	_, _ = clientConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
 
+	ep.trackConn(clientConn)
+	ep.trackConn(targetConn)
+	ep.wg.Add(2)
 	go func() {
+		defer ep.wg.Done()
+		defer ep.untrackConn(targetConn)
+		defer ep.untrackConn(clientConn)
 		defer targetConn.Close()
 		defer clientConn.Close()
 		_, _ = io.Copy(targetConn, clientConn)
 	}()
 	go func() {
+		defer ep.wg.Done()
+		defer ep.untrackConn(clientConn)
+		defer ep.untrackConn(targetConn)
 		defer clientConn.Close()
 		defer targetConn.Close()
 		_, _ = io.Copy(clientConn, targetConn)
@@ -154,10 +205,13 @@ func (ep *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tr := &http.Transport{
-		DialContext: ep.safeDialContext,
+	ep.mu.Lock()
+	tr := ep.transport
+	if tr == nil {
+		tr = &http.Transport{DialContext: ep.safeDialContext}
+		ep.transport = tr
 	}
-	defer tr.CloseIdleConnections()
+	ep.mu.Unlock()
 
 	outReq := r.Clone(r.Context())
 	outReq.RequestURI = ""

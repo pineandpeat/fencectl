@@ -3,6 +3,7 @@ package audit
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -53,7 +54,8 @@ func LoadOrGenerateSigningKey(keyDir string) (ed25519.PublicKey, ed25519.Private
 	privPath := filepath.Join(keyDir, "signing.key")
 	pubPath := filepath.Join(keyDir, "signing.pub")
 
-	if rawPriv, err := os.ReadFile(privPath); err == nil {
+	rawPriv, err := os.ReadFile(privPath)
+	if err == nil {
 		seed, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(string(rawPriv)))
 		if decErr != nil {
 			return nil, nil, fmt.Errorf("decode signing key: %w", decErr)
@@ -68,6 +70,9 @@ func LoadOrGenerateSigningKey(keyDir string) (ed25519.PublicKey, ed25519.Private
 		}
 		return nil, nil, fmt.Errorf("invalid Ed25519 key size: %d", len(seed))
 	}
+	if !os.IsNotExist(err) {
+		return nil, nil, fmt.Errorf("read signing key %q: %w", privPath, err)
+	}
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -76,8 +81,14 @@ func LoadOrGenerateSigningKey(keyDir string) (ed25519.PublicKey, ed25519.Private
 	if err := os.MkdirAll(keyDir, 0o700); err != nil {
 		return nil, nil, fmt.Errorf("create key dir: %w", err)
 	}
-	if err := os.WriteFile(privPath, []byte(base64.StdEncoding.EncodeToString(priv)+"\n"), 0o600); err != nil {
-		return nil, nil, fmt.Errorf("write private signing key: %w", err)
+	f, err := os.OpenFile(privPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create private signing key %q: %w", privPath, err)
+	}
+	_, wErr := f.WriteString(base64.StdEncoding.EncodeToString(priv) + "\n")
+	cErr := f.Close()
+	if wErr != nil || cErr != nil {
+		return nil, nil, fmt.Errorf("write private signing key: %v", wErr)
 	}
 	if err := os.WriteFile(pubPath, []byte(base64.StdEncoding.EncodeToString(pub)+"\n"), 0o644); err != nil {
 		return nil, nil, fmt.Errorf("write public signing key: %w", err)
@@ -139,6 +150,12 @@ func CreateAttestation(ledger *Ledger, priv ed25519.PrivateKey, version string) 
 
 // VerifyAttestation cryptographically validates an offline Ed25519 attestation bundle.
 func VerifyAttestation(att *Attestation) error {
+	return VerifyAttestationWithKey(att, nil)
+}
+
+// VerifyAttestationWithKey validates an offline Ed25519 attestation bundle and, when
+// trustedPub is non-empty, enforces constant-time key pinning against the trusted public key.
+func VerifyAttestationWithKey(att *Attestation, trustedPub ed25519.PublicKey) error {
 	if att == nil {
 		return fmt.Errorf("attestation is nil")
 	}
@@ -151,6 +168,11 @@ func VerifyAttestation(att *Attestation) error {
 	pub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(att.PublicKey))
 	if err != nil || len(pub) != ed25519.PublicKeySize {
 		return fmt.Errorf("invalid Ed25519 public key")
+	}
+	if len(trustedPub) > 0 {
+		if len(trustedPub) != ed25519.PublicKeySize || subtle.ConstantTimeCompare(pub, trustedPub) != 1 {
+			return fmt.Errorf("attestation public key does not match trusted Ed25519 public key")
+		}
 	}
 	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(att.Signature))
 	if err != nil || len(sig) != ed25519.SignatureSize {
@@ -167,4 +189,17 @@ func VerifyAttestation(att *Attestation) error {
 		return fmt.Errorf("attestation reports invalid SHA-256 hash chain")
 	}
 	return nil
+}
+
+// LoadPublicKey reads a base64-encoded Ed25519 public key from path.
+func LoadPublicKey(path string) (ed25519.PublicKey, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read public key %q: %w", path, err)
+	}
+	pub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("invalid Ed25519 public key in %q", path)
+	}
+	return ed25519.PublicKey(pub), nil
 }

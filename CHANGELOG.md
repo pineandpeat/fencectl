@@ -2,12 +2,16 @@
 
 All notable changes to `fencectl` are documented here. See [ROADMAP.md](ROADMAP.md) for upcoming milestones (`v0.6.0` → `v1.0.0`).
 
-## [v0.9.0] - 2026-12-25 — Release Candidate: Ed25519 Attestations, Policy Replay, Threat Model & Pre-1.0 Red-Team Hardening
-- **Ed25519 Signed Audit Attestations (`fencectl attest`)** ([#6](https://github.com/pineandpeat/fencectl/issues/6)): Generates and offline-verifies cryptographic Ed25519 attestations over the SHA-256 hash-chained audit ledger (`--out`, `--verify`, `--key-dir`).
+## [v0.9.0] - 2026-12-25 — Release Candidate: Ed25519 Attestations, Policy Replay, 4-Model Pentest Hardening & Perf Optimization
+- **Ed25519 Signed Audit Attestations (`fencectl attest`)** ([#6](https://github.com/pineandpeat/fencectl/issues/6)): Generates and offline-verifies cryptographic Ed25519 attestations over the SHA-256 hash-chained audit ledger (`--out`, `--verify`, `--pubkey`, `--key-dir`) with constant-time key pinning and `O_EXCL` private key creation.
 - **Policy Replay (`fencectl policy replay`)** ([#6](https://github.com/pineandpeat/fencectl/issues/6)): Replays historical commands from `audit.jsonl` against candidate policies/profiles to preview `newly_blocked` and `newly_allowed` deltas before rollout.
 - **`apiVersion: fencectl/v1` Schema Freeze & Formal Threat Model**: Added `apiVersion: fencectl/v1` config validation and published [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
-- **7 Go Native Fuzz Targets**: Added `FuzzMCPProtocolFirewall` (JSON-RPC + OAuth headers) and expanded `FuzzScannerUnicodeAndInjection` to cover `.git/config` and GitHub Actions YAML.
-- **280-Case Red-Team Benchmark (`fencectl eval`)**: 200 attacks + 80 benign controls (**100.0% TPR / 0.0% FPR**).
+- **Pre-1.0 4-Model Adversarial Audit Hardening (22 P0/P1/P2 Fixes)**:
+  - **MCP Protocol Fail-Closed**: Stripped client `Accept-Encoding` & rejected opaque `Content-Encoding` (blocking gzip bypasses); spec-compliant multi-line/CR SSE frame reassembly; strict JSON-RPC key-collision & batch-array validation; unconditional response injection scanning across `result`, `error`, and `params`; cross-process `Flock` + atomic temp-file lockfile pinning; OAuth scheme-relative `Location`, hex/decimal IP, trailing-dot & unquoted param SSRF checks.
+  - **Stateful Store & Hook Safety**: Added cross-process `Flock`, atomic single-transaction `EvaluateAndRecord`, fail-closed corrupt-store lockdown, `os.CreateTemp` + `Sync` + `Rename`, Claude Code empty-stdout `allow` compliance, and Gemini `run_shell_command`/`replace` taint support.
+  - **Scanner, Diff-Gate & Redactor**: Added JSONC comment/trailing-comma & UTF-8 BOM normalization, multi-line YAML `prompt: |` Clinejection, `.git/config` `[include]`/`textconv`/`process`/`askpass`, Glassworm Variation Selector steganography, C1 CSI/OSC, PGP/encrypted PEM redaction, Anthropic key ordering, and `git diff --no-color --no-ext-diff --no-textconv --text`.
+  - **Performance & Determinism**: O(1) reverse-seek `audit.jsonl` tailing + single-pass `Summarize` + entry size cap; cached `ast.Command.PositionalArgs` & exact AST pipeline redirect mapping; hoisted hot-path maps/slices; persistent HTTP clients/transports + active CONNECT tunnel shutdown; deterministic key/finding sorting for reproducible SHA-256 audit hashes.
+- **7 Go Native Fuzz Targets & 295-Case Red-Team Benchmark (`fencectl eval`)**: 212 attacks + 83 benign controls (**100.0% TPR / 0.0% FPR**).
 
 ## [v0.8.0] - 2026-12-25 — Egress Allowlist Proxy, Trail of Bits Arg-Injection & Repo/CI Supply-Chain Scanner
 - **Domain-Allowlist Egress Proxy (`fencectl sandbox --allow-host <domain>`)** ([#4](https://github.com/pineandpeat/fencectl/issues/4)): Built-in loopback HTTP/HTTPS `CONNECT` proxy with wildcard domain matching (`*.npmjs.org`), anti-SSRF dialer (rejecting DNS rebinding to loopback/RFC1918/cloud metadata IPs), Seatbelt kernel raw-socket blocking, and `--no-localhost`.

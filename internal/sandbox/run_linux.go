@@ -202,33 +202,45 @@ func ApplyLandlockAndExec(workspaceRoot, tempDir string, argv []string) error {
 	}
 	defer syscall.Close(int(rulesetFD))
 
-	addPathRule := func(path string, access uint64) {
+	addPathRule := func(path string, access uint64, required bool) error {
 		f, err := os.Open(path)
 		if err != nil {
-			return
+			if required {
+				return fmt.Errorf("landlock open required path %q: %w", path, err)
+			}
+			return nil
 		}
 		defer f.Close()
 		pb := landlockPathBeneathAttr{
 			AllowedAccess: access,
 			ParentFD:      int32(f.Fd()),
 		}
-		_, _, _ = syscall.Syscall6(
+		if _, _, errno := syscall.Syscall6(
 			sysLandlockAddRule,
 			rulesetFD,
 			landlockRulePathBeneath,
 			uintptr(unsafe.Pointer(&pb)),
 			0, 0, 0,
-		)
+		); errno != 0 {
+			if required {
+				return fmt.Errorf("landlock_add_rule(%q): %w", path, errno)
+			}
+		}
+		return nil
 	}
 
-	// Allow read-only access to standard OS binaries/libraries (deliberately omitting /home and /root!).
+	// Allow read-only access to standard OS binaries/libraries (deliberately omitting /home and /root).
 	for _, ro := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/dev", "/proc"} {
-		addPathRule(ro, landlockAccessFSReadOnly)
+		_ = addPathRule(ro, landlockAccessFSReadOnly, false)
 	}
-	// Allow full read-write strictly inside workspace_root and the dedicated per-run tempDir (never broad /tmp).
-	addPathRule(filepath.Clean(workspaceRoot), landlockAccessFSAllV1)
+	// Require full read-write rules on workspace_root and dedicated per-run tempDir (never broad /tmp).
+	if err := addPathRule(filepath.Clean(workspaceRoot), landlockAccessFSAllV1, true); err != nil {
+		return err
+	}
 	if tempDir != "" {
-		addPathRule(filepath.Clean(tempDir), landlockAccessFSAllV1)
+		if err := addPathRule(filepath.Clean(tempDir), landlockAccessFSAllV1, true); err != nil {
+			return err
+		}
 	}
 
 	if _, _, errno := syscall.Syscall(sysLandlockRestrictSelf, rulesetFD, 0, 0); errno != 0 {

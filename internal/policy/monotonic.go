@@ -77,39 +77,46 @@ func LoadEffectiveConfig(globalPath, repoPath string) (*Config, []DowngradeAttem
 }
 
 // MergeMonotonic combines a trusted global baseline policy with an untrusted repository
-// policy such that the result is always at least as strict as `global`.
+// policy without mutating caller-owned Config structs, guaranteeing the result is always
+// at least as strict as `global`.
 func MergeMonotonic(global, repo *Config) (*Config, []DowngradeAttempt) {
 	if global == nil && repo == nil {
 		return DefaultConfig(), nil
 	}
 	if global == nil {
-		cp := *repo
-		return &cp, nil
+		return cloneConfig(repo), nil
 	}
 	if repo == nil {
-		cp := *global
-		return &cp, nil
+		return cloneConfig(global), nil
 	}
 
-	_ = global.ApplyProfile()
-	_ = repo.ApplyProfile()
+	g := cloneConfig(global)
+	r := cloneConfig(repo)
+	_ = g.ApplyProfile()
+	_ = r.ApplyProfile()
+
+	apiVer := g.APIVersion
+	if apiVer == "" {
+		apiVer = r.APIVersion
+	}
 
 	out := &Config{
-		Version:        maxInt(global.Version, repo.Version),
-		Profile:        stricterProfile(global.Profile, repo.Profile),
-		DefaultAction:  MaxAction(global.DefaultAction, repo.DefaultAction),
-		FailClosed:     global.FailClosed || repo.FailClosed,
-		StrictConfirm:  global.StrictConfirm || repo.StrictConfirm,
-		AuditLogPath:   global.AuditLogPath,
-		LockFilePath:   global.LockFilePath,
-		DisabledPacks:  append([]string(nil), global.DisabledPacks...),
-		DisabledRules:  append([]string(nil), global.DisabledRules...),
-		ProtectedPaths: mergeUniqueStrings(global.ProtectedPaths, repo.ProtectedPaths),
-		CustomRules:    mergeCustomRules(global.CustomRules, repo.CustomRules),
-		WorkspaceRoot:  global.WorkspaceRoot,
+		APIVersion:     apiVer,
+		Version:        maxInt(g.Version, r.Version),
+		Profile:        stricterProfile(g.Profile, r.Profile),
+		DefaultAction:  MaxAction(g.DefaultAction, r.DefaultAction),
+		FailClosed:     g.FailClosed || r.FailClosed,
+		StrictConfirm:  g.StrictConfirm || r.StrictConfirm,
+		AuditLogPath:   g.AuditLogPath,
+		LockFilePath:   g.LockFilePath,
+		DisabledPacks:  append([]string(nil), g.DisabledPacks...),
+		DisabledRules:  append([]string(nil), g.DisabledRules...),
+		ProtectedPaths: mergeUniqueStrings(g.ProtectedPaths, r.ProtectedPaths),
+		CustomRules:    mergeCustomRules(g.CustomRules, r.CustomRules),
+		WorkspaceRoot:  g.WorkspaceRoot,
 	}
 	if out.LockFilePath == "" {
-		out.LockFilePath = repo.LockFilePath
+		out.LockFilePath = r.LockFilePath
 	}
 	if out.LockFilePath == "" {
 		out.LockFilePath = ".fencectl.lock"
@@ -117,40 +124,37 @@ func MergeMonotonic(global, repo *Config) (*Config, []DowngradeAttempt) {
 
 	var attempts []DowngradeAttempt
 
-	// 1. FailClosed cannot be downgraded from true -> false.
-	if global.FailClosed && !repo.FailClosed {
+	if g.FailClosed && !r.FailClosed {
 		attempts = append(attempts, DowngradeAttempt{
 			Field:  "fail_closed",
 			Detail: "repository config tried to set fail_closed=false; preserved global fail_closed=true",
 		})
 	}
 
-	// 2. Profile / StrictConfirm cannot be downgraded.
-	if profileRank(repo.Profile) < profileRank(global.Profile) {
+	if profileRank(r.Profile) < profileRank(g.Profile) {
 		attempts = append(attempts, DowngradeAttempt{
 			Field:  "profile",
-			Detail: fmt.Sprintf("repository config tried to downgrade profile %q -> %q; preserved %q", global.Profile, repo.Profile, out.Profile),
+			Detail: fmt.Sprintf("repository config tried to downgrade profile %q -> %q; preserved %q", g.Profile, r.Profile, out.Profile),
 		})
 	}
-	if global.StrictConfirm && !repo.StrictConfirm {
+	if g.StrictConfirm && !r.StrictConfirm {
 		attempts = append(attempts, DowngradeAttempt{
 			Field:  "strict_confirm",
 			Detail: "repository config tried to disable strict_confirm; preserved global strict_confirm=true",
 		})
 	}
 
-	// 3. Repository config may NEVER disable rules or packs that are active globally.
-	globalDisabledRules := toLowerSet(global.DisabledRules)
-	for _, r := range repo.DisabledRules {
-		if !globalDisabledRules[strings.ToLower(strings.TrimSpace(r))] {
+	globalDisabledRules := toLowerSet(g.DisabledRules)
+	for _, rule := range r.DisabledRules {
+		if !globalDisabledRules[strings.ToLower(strings.TrimSpace(rule))] {
 			attempts = append(attempts, DowngradeAttempt{
 				Field:  "disabled_rules",
-				Detail: fmt.Sprintf("repository config tried to disable rule %q; blocked by monotonic global policy", r),
+				Detail: fmt.Sprintf("repository config tried to disable rule %q; blocked by monotonic global policy", rule),
 			})
 		}
 	}
-	globalDisabledPacks := toLowerSet(global.DisabledPacks)
-	for _, p := range repo.DisabledPacks {
+	globalDisabledPacks := toLowerSet(g.DisabledPacks)
+	for _, p := range r.DisabledPacks {
 		if !globalDisabledPacks[strings.ToLower(strings.TrimSpace(p))] {
 			attempts = append(attempts, DowngradeAttempt{
 				Field:  "disabled_packs",
@@ -159,21 +163,40 @@ func MergeMonotonic(global, repo *Config) (*Config, []DowngradeAttempt) {
 		}
 	}
 
-	// 4. WorkspaceRoot: adopt repo root if global has none, or allow narrowing inside global root.
-	if repo.WorkspaceRoot != "" {
-		if global.WorkspaceRoot == "" {
-			out.WorkspaceRoot = repo.WorkspaceRoot
-		} else if !isOutsideWorkspace(repo.WorkspaceRoot, global.WorkspaceRoot) {
-			out.WorkspaceRoot = repo.WorkspaceRoot
+	if r.WorkspaceRoot != "" {
+		if g.WorkspaceRoot == "" {
+			out.WorkspaceRoot = r.WorkspaceRoot
+		} else if !isOutsideWorkspace(r.WorkspaceRoot, g.WorkspaceRoot) {
+			out.WorkspaceRoot = r.WorkspaceRoot
 		} else {
 			attempts = append(attempts, DowngradeAttempt{
 				Field:  "workspace_root",
-				Detail: fmt.Sprintf("repository workspace_root %q escapes global workspace_root %q; preserved global boundary", repo.WorkspaceRoot, global.WorkspaceRoot),
+				Detail: fmt.Sprintf("repository workspace_root %q escapes global workspace_root %q; preserved global boundary", r.WorkspaceRoot, g.WorkspaceRoot),
 			})
 		}
 	}
 
 	return out, attempts
+}
+
+func cloneConfig(src *Config) *Config {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	cp.DisabledPacks = append([]string(nil), src.DisabledPacks...)
+	cp.DisabledRules = append([]string(nil), src.DisabledRules...)
+	cp.ProtectedPaths = append([]string(nil), src.ProtectedPaths...)
+	if len(src.CustomRules) > 0 {
+		cp.CustomRules = make([]CustomRule, len(src.CustomRules))
+		for i, cr := range src.CustomRules {
+			cr.Commands = append([]string(nil), cr.Commands...)
+			cr.RequireFlags = append([]string(nil), cr.RequireFlags...)
+			cr.PathPrefixes = append([]string(nil), cr.PathPrefixes...)
+			cp.CustomRules[i] = cr
+		}
+	}
+	return &cp
 }
 
 func profileRank(p string) int {

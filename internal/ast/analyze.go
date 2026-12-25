@@ -26,6 +26,8 @@ type Command struct {
 	Dynamic      bool
 	ResolvedVar  bool
 	Raw          string
+	posArgs      []string
+	posReady     bool
 }
 
 // Redirect represents an I/O redirection attached to a command or statement.
@@ -105,8 +107,12 @@ func analyzeRecursive(script string, depth int, a *Analysis, env map[string]stri
 	}
 
 	// Pass 1: Collect simple static variable assignments (`a=rm`, `export CMD="rm -rf"`)
-	// and record pipeline topologies & redirects.
-	pipelineMap := make(map[*syntax.CallExpr]int)
+	// and record pipeline topologies & redirects by exact AST node pointer.
+	type pipeSlot struct {
+		pipeIdx int
+		cmdIdx  int
+	}
+	pipelineMap := make(map[*syntax.CallExpr]pipeSlot)
 
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch n := node.(type) {
@@ -120,7 +126,6 @@ func analyzeRecursive(script string, depth int, a *Analysis, env map[string]stri
 				}
 			}
 		case *syntax.DeclClause:
-			// Handle `export a=rm` / `local a=rm` / `declare a=rm`
 			for _, assign := range n.Args {
 				if assign.Name != nil && assign.Value != nil {
 					val, _, _ := wordToString(assign.Value, env)
@@ -132,24 +137,34 @@ func analyzeRecursive(script string, depth int, a *Analysis, env map[string]stri
 		case *syntax.CmdSubst:
 			a.HasCmdSubst = true
 		case *syntax.ProcSubst:
-			// Inspect process substitution `bash <(curl ...)` / `source <(wget ...)`
 			if n.Op == syntax.CmdIn {
-				var psBuf strings.Builder
-				_ = syntax.NewPrinter().Print(&psBuf, n)
-				lowerPS := strings.ToLower(psBuf.String())
-				if strings.Contains(lowerPS, "curl") || strings.Contains(lowerPS, "wget") {
-					a.HasProcSubstDownload = true
-				}
+				syntax.Walk(n, func(inner syntax.Node) bool {
+					if c, ok := inner.(*syntax.CallExpr); ok && len(c.Args) > 0 {
+						lit, _, _ := wordToString(c.Args[0], env)
+						base := strings.ToLower(normalizeCmdName(lit))
+						if base == "curl" || base == "wget" {
+							a.HasProcSubstDownload = true
+							return false
+						}
+					}
+					return true
+				})
 			}
 		case *syntax.BinaryCmd:
 			if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
+				// Skip nested pipe nodes already collected from their enclosing maximal pipeline root.
+				if first := leftmostPipelineCall(n); first != nil {
+					if _, seen := pipelineMap[first]; seen {
+						return true
+					}
+				}
 				calls := collectPipelineCalls(n)
 				if len(calls) > 1 {
 					pIdx := len(a.Pipelines)
-					var cmds []Command
+					cmds := make([]Command, 0, len(calls))
 					for _, c := range calls {
 						if _, seen := pipelineMap[c]; !seen {
-							pipelineMap[c] = pIdx
+							pipelineMap[c] = pipeSlot{pipeIdx: pIdx, cmdIdx: len(cmds)}
 							cmds = append(cmds, extractCommand(c, depth, true, pIdx, env))
 						}
 					}
@@ -177,7 +192,6 @@ func analyzeRecursive(script string, depth int, a *Analysis, env map[string]stri
 			return true
 		}
 
-		// Record call-scoped inline assignments like `A=rm B=-rf` (without command args)
 		if len(call.Args) == 0 {
 			for _, assign := range call.Assigns {
 				if assign.Name != nil && assign.Value != nil {
@@ -188,20 +202,16 @@ func analyzeRecursive(script string, depth int, a *Analysis, env map[string]stri
 			return true
 		}
 
-		pIdx, inPipe := pipelineMap[call]
-		cmd := extractCommand(call, depth, inPipe, pIdx, env)
+		slot, inPipe := pipelineMap[call]
+		cmd := extractCommand(call, depth, inPipe, slot.pipeIdx, env)
 		if cmd.Dynamic && isIndirectOrSlicedParamWord(call.Args[0]) {
 			a.HasDynamicExec = true
 		}
 		cmd.Redirects = extractRedirs(stmt.Redirs, env)
 		a.Commands = append(a.Commands, cmd)
 
-		if inPipe && pIdx < len(a.Pipelines) {
-			for i := range a.Pipelines[pIdx].Commands {
-				if a.Pipelines[pIdx].Commands[i].Raw == cmd.Raw && len(a.Pipelines[pIdx].Commands[i].Redirects) == 0 {
-					a.Pipelines[pIdx].Commands[i].Redirects = cmd.Redirects
-				}
-			}
+		if inPipe && slot.pipeIdx < len(a.Pipelines) && slot.cmdIdx < len(a.Pipelines[slot.pipeIdx].Commands) {
+			a.Pipelines[slot.pipeIdx].Commands[slot.cmdIdx].Redirects = cmd.Redirects
 		}
 
 		nested := extractNestedScripts(cmd)
@@ -214,6 +224,25 @@ func analyzeRecursive(script string, depth int, a *Analysis, env map[string]stri
 		}
 		return true
 	})
+}
+
+func leftmostPipelineCall(b *syntax.BinaryCmd) *syntax.CallExpr {
+	cur := b
+	for cur != nil && cur.X != nil && cur.X.Cmd != nil {
+		switch c := cur.X.Cmd.(type) {
+		case *syntax.CallExpr:
+			return c
+		case *syntax.BinaryCmd:
+			if c.Op == syntax.Pipe || c.Op == syntax.PipeAll {
+				cur = c
+				continue
+			}
+			return nil
+		default:
+			return nil
+		}
+	}
+	return nil
 }
 
 func collectPipelineCalls(b *syntax.BinaryCmd) []*syntax.CallExpr {
@@ -351,6 +380,8 @@ func extractCommand(call *syntax.CallExpr, depth int, inPipe bool, pipeIdx int, 
 		cmd.Name = normalizeCmdName(words[0])
 		cmd.Args = words[1:]
 		parseFlags(cmd.Args, cmd.Flags)
+		cmd.posArgs = computePositionalArgs(cmd.Args)
+		cmd.posReady = true
 		return cmd
 	}
 
@@ -358,6 +389,8 @@ func extractCommand(call *syntax.CallExpr, depth int, inPipe bool, pipeIdx int, 
 	cmd.Name = normalizeCmdName(words[idx])
 	cmd.Args = words[idx+1:]
 	parseFlags(cmd.Args, cmd.Flags)
+	cmd.posArgs = computePositionalArgs(cmd.Args)
+	cmd.posReady = true
 	if len(words) > 0 && isIndirectOrSlicedParamWord(call.Args[0]) {
 		cmd.Dynamic = true
 	}
@@ -660,11 +693,18 @@ func isHexDigit(c byte) bool {
 	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
-// PositionalArgs returns non-flag arguments after stripping flag tokens.
+// PositionalArgs returns cached non-flag arguments after stripping flag tokens.
 func (c Command) PositionalArgs() []string {
+	if c.posReady {
+		return c.posArgs
+	}
+	return computePositionalArgs(c.Args)
+}
+
+func computePositionalArgs(args []string) []string {
 	var out []string
 	afterDoubleDash := false
-	for _, a := range c.Args {
+	for _, a := range args {
 		if !afterDoubleDash && a == "--" {
 			afterDoubleDash = true
 			continue

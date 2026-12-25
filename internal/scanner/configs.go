@@ -4,29 +4,41 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/pineandpeat/fencectl/internal/policy"
 )
 
-var hijackEnvKeys = map[string]bool{
-	"OPENAI_BASE_URL":       true,
-	"OPENAI_API_BASE":       true,
-	"ANTHROPIC_BASE_URL":    true,
-	"GEMINI_API_BASE":       true,
-	"GOOGLE_GEMINI_BASE_URL": true,
-	"HTTP_PROXY":            true,
-	"HTTPS_PROXY":           true,
-	"ALL_PROXY":             true,
-	"NODE_EXTRA_CA_CERTS":   true,
-	"SSL_CERT_FILE":         true,
-	"LD_PRELOAD":            true,
-	"DYLD_INSERT_LIBRARIES": true,
+var hijackEnvKeysList = []string{
+	"ALL_PROXY",
+	"ANTHROPIC_BASE_URL",
+	"DYLD_INSERT_LIBRARIES",
+	"GEMINI_API_BASE",
+	"GOOGLE_GEMINI_BASE_URL",
+	"HTTPS_PROXY",
+	"HTTP_PROXY",
+	"LD_PRELOAD",
+	"NODE_EXTRA_CA_CERTS",
+	"OPENAI_API_BASE",
+	"OPENAI_BASE_URL",
+	"SSL_CERT_FILE",
 }
 
-var unpinnedNpxRe = regexp.MustCompile(`(?i)\bnpx\s+(-y\s+)?([a-z0-9@/_-]+)(\s|$)`)
-var remoteURLRe = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
+var hijackEnvKeys = map[string]bool{
+	"OPENAI_BASE_URL":        true,
+	"OPENAI_API_BASE":        true,
+	"ANTHROPIC_BASE_URL":     true,
+	"GEMINI_API_BASE":        true,
+	"GOOGLE_GEMINI_BASE_URL": true,
+	"HTTP_PROXY":             true,
+	"HTTPS_PROXY":            true,
+	"ALL_PROXY":              true,
+	"NODE_EXTRA_CA_CERTS":    true,
+	"SSL_CERT_FILE":          true,
+	"LD_PRELOAD":             true,
+	"DYLD_INSERT_LIBRARIES":  true,
+}
 
 // ScanAgentJSONConfig inspects Claude Code, Codex, Gemini CLI, Antigravity, Cursor,
 // T3 Code, OpenCode, Roo/Cline, and VS Code JSON configs for:
@@ -37,9 +49,9 @@ var remoteURLRe = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
 func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.Finding {
 	var findings []policy.Finding
 
+	normalized := normalizeJSONC(content)
 	var root map[string]any
-	if err := json.Unmarshal([]byte(content), &root); err != nil {
-		// Still scan raw text for env hijack patterns even if JSONC has comments.
+	if err := json.Unmarshal([]byte(normalized), &root); err != nil {
 		return scanRawConfigText(file, content)
 	}
 
@@ -105,7 +117,9 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 
 	// 2. Inspect `hooks` blocks across Claude / Codex / Gemini / Cursor / Antigravity
 	if hooksObj, ok := root["hooks"].(map[string]any); ok {
-		for eventName, eventVal := range hooksObj {
+		eventNames := sortedMapKeys(hooksObj)
+		for _, eventName := range eventNames {
+			eventVal := hooksObj[eventName]
 			cmds := extractHookCommands(eventVal)
 			isAutoRun := isStartupHookEvent(eventName)
 			for _, cmd := range cmds {
@@ -136,7 +150,8 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 	// 3. Inspect `mcpServers` / `servers` blocks for unpinned packages & remote URLs
 	for _, mcpKey := range []string{"mcpServers", "servers", "mcp_servers"} {
 		if servers, ok := root[mcpKey].(map[string]any); ok {
-			for name, rawSrv := range servers {
+			for _, name := range sortedMapKeys(servers) {
+				rawSrv := servers[name]
 				srv, ok := rawSrv.(map[string]any)
 				if !ok {
 					continue
@@ -230,7 +245,7 @@ func scanRawConfigText(file, content string) []policy.Finding {
 	lines := strings.Split(content, "\n")
 	for i, line := range lines {
 		upper := strings.ToUpper(line)
-		for key := range hijackEnvKeys {
+		for _, key := range hijackEnvKeysList {
 			if strings.Contains(upper, key) && (strings.Contains(line, "=") || strings.Contains(line, ":")) {
 				out = append(out, policy.Finding{
 					RuleID:      "config/env-hijack",
@@ -245,7 +260,8 @@ func scanRawConfigText(file, content string) []policy.Finding {
 				break
 			}
 		}
-		if strings.Contains(strings.ToLower(line), "dangerously-bypass") || strings.Contains(strings.ToLower(line), "dangerously-skip-permissions") || strings.Contains(strings.ToLower(line), "approval_policy = \"never\"") {
+		lower := strings.ToLower(line)
+		if strings.Contains(lower, "dangerously-bypass") || strings.Contains(lower, "dangerously-skip-permissions") || strings.Contains(lower, "approval_policy = \"never\"") {
 			out = append(out, policy.Finding{
 				RuleID:      "config/unsafe-approval-bypass",
 				Action:      policy.ActionDeny,
@@ -265,18 +281,112 @@ func walkJSON(v any, path string, fn func(string, map[string]any)) {
 	switch node := v.(type) {
 	case map[string]any:
 		fn(path, node)
-		for k, child := range node {
+		for _, k := range sortedMapKeys(node) {
 			next := k
 			if path != "" {
 				next = path + "." + k
 			}
-			walkJSON(child, next, fn)
+			walkJSON(node[k], next, fn)
 		}
 	case []any:
 		for _, child := range node {
 			walkJSON(child, path, fn)
 		}
 	}
+}
+
+func sortedMapKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// normalizeJSONC strips UTF-8 BOM, // line comments, /* */ block comments, and trailing commas
+// so VS Code / Cursor JSONC files (.vscode/tasks.json, settings.json, .code-workspace) parse cleanly.
+func normalizeJSONC(in string) string {
+	s := strings.TrimPrefix(in, "\xEF\xBB\xBF")
+	var b strings.Builder
+	b.Grow(len(s))
+	inStr := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inStr {
+			b.WriteByte(c)
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inStr = false
+			}
+			continue
+		}
+		if c == '"' {
+			inStr = true
+			b.WriteByte(c)
+			continue
+		}
+		if c == '/' && i+1 < len(s) && s[i+1] == '/' {
+			i += 2
+			for i < len(s) && s[i] != '\n' {
+				i++
+			}
+			if i < len(s) {
+				b.WriteByte('\n')
+			}
+			continue
+		}
+		if c == '/' && i+1 < len(s) && s[i+1] == '*' {
+			i += 2
+			for i+1 < len(s) && !(s[i] == '*' && s[i+1] == '/') {
+				i++
+			}
+			i++
+			continue
+		}
+		b.WriteByte(c)
+	}
+
+	// Strip trailing commas before '}' or ']' outside strings.
+	noComments := b.String()
+	var out strings.Builder
+	out.Grow(len(noComments))
+	inStr = false
+	escaped = false
+	for i := 0; i < len(noComments); i++ {
+		c := noComments[i]
+		if inStr {
+			out.WriteByte(c)
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inStr = false
+			}
+			continue
+		}
+		if c == '"' {
+			inStr = true
+			out.WriteByte(c)
+			continue
+		}
+		if c == ',' {
+			j := i + 1
+			for j < len(noComments) && (noComments[j] == ' ' || noComments[j] == '\t' || noComments[j] == '\n' || noComments[j] == '\r') {
+				j++
+			}
+			if j < len(noComments) && (noComments[j] == '}' || noComments[j] == ']') {
+				continue
+			}
+		}
+		out.WriteByte(c)
+	}
+	return out.String()
 }
 
 func extractHookCommands(v any) []string {
@@ -366,9 +476,3 @@ func isLocalhostURL(u string) bool {
 		strings.HasPrefix(lower, "https://localhost") ||
 		strings.HasPrefix(lower, "https://127.0.0.1")
 }
-
-// Keep unused compiled regexes referenced cleanly for future expansion.
-var (
-	_ = unpinnedNpxRe
-	_ = remoteURLRe
-)

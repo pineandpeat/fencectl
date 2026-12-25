@@ -24,20 +24,20 @@ type diffRule struct {
 var addedLineRules = []diffRule{
 	// 1. Secret / API key leaks
 	{
-		id:          "diff/secret-openai-key",
-		title:       "Hardcoded OpenAI API key in diff",
-		severity:    policy.SeverityCritical,
-		action:      policy.ActionDeny,
-		regex:       regexp.MustCompile(`\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}\b`),
-		remediation: "Remove the API key from code, rotate it immediately, and load it from environment variables.",
-	},
-	{
 		id:          "diff/secret-anthropic-key",
 		title:       "Hardcoded Anthropic API key in diff",
 		severity:    policy.SeverityCritical,
 		action:      policy.ActionDeny,
 		regex:       regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{20,}\b`),
 		remediation: "Remove the Anthropic key from code and rotate it immediately.",
+	},
+	{
+		id:          "diff/secret-openai-key",
+		title:       "Hardcoded OpenAI API key in diff",
+		severity:    policy.SeverityCritical,
+		action:      policy.ActionDeny,
+		regex:       regexp.MustCompile(`\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}\b`),
+		remediation: "Remove the API key from code, rotate it immediately, and load it from environment variables.",
 	},
 	{
 		id:          "diff/secret-github-token",
@@ -60,7 +60,7 @@ var addedLineRules = []diffRule{
 		title:       "Private cryptographic key material in diff",
 		severity:    policy.SeverityCritical,
 		action:      policy.ActionDeny,
-		regex:       regexp.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----`),
+		regex:       regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`),
 		remediation: "Never commit private keys to Git repositories.",
 	},
 
@@ -187,13 +187,14 @@ func InspectUnifiedDiff(diffText string) *Report {
 	return rep
 }
 
-// RunGitDiff executes `git diff` (staged or against a base ref) and inspects the resulting patch.
+// RunGitDiff executes `git diff` (staged or against a base ref) with color/ext-diff disabled
+// and inspects the resulting patch.
 func RunGitDiff(dir string, staged bool, baseRef string) (*Report, error) {
-	args := []string{"diff", "--unified=0"}
+	args := []string{"diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--text"}
 	if staged {
 		args = append(args, "--cached")
 	} else if baseRef != "" {
-		args = append(args, baseRef+"...HEAD")
+		args = append(args, "--end-of-options", baseRef+"...HEAD")
 	}
 	cmd := exec.Command("git", args...)
 	if dir != "" {

@@ -10,7 +10,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
+
+	"github.com/pineandpeat/fencectl/internal/secretbroker"
 )
 
 // Options configures OS-level kernel confinement for an executed command and all child processes.
@@ -22,6 +25,7 @@ type Options struct {
 	NoLocalhost         bool
 	AllowHosts          []string
 	EgressProxyAddr     string
+	SecretBroker        *secretbroker.Session
 	AllowReadExtra      []string
 	AllowWriteExtra     []string
 	DenyReadPaths       []string
@@ -172,8 +176,15 @@ func PrepareCommand(ctx context.Context, opts Options, argv []string) (*Prepared
 		cleanups = nil
 	}
 
-	if len(norm.AllowHosts) > 0 {
-		ep := &EgressProxy{AllowedHosts: norm.AllowHosts}
+	if norm.SecretBroker != nil && norm.SecretBroker.Count() > 0 {
+		norm.AllowHosts = mergeHostsUnique(norm.AllowHosts, norm.SecretBroker.AllowedHosts())
+	}
+
+	if len(norm.AllowHosts) > 0 || (norm.SecretBroker != nil && norm.SecretBroker.Count() > 0) {
+		ep := &EgressProxy{
+			AllowedHosts: norm.AllowHosts,
+			SecretBroker: norm.SecretBroker,
+		}
 		addr, pErr := ep.Start()
 		if pErr != nil {
 			return nil, pErr
@@ -263,21 +274,30 @@ func expandAndClean(p, home string) string {
 
 // buildSandboxEnv scopes TMPDIR to the isolated per-run temp directory, strips
 // high-risk socket/loader hijack variables (SSH_AUTH_SOCK, DOCKER_HOST, LD_PRELOAD,
-// DYLD_INSERT_LIBRARIES, BASH_ENV, PROMPT_COMMAND), and when noNet is enabled strips
-// proxy variables so sandboxed processes cannot bounce traffic through localhost proxies.
-func buildSandboxEnv(base []string, tempDir string, noNet bool, proxyAddr string) []string {
-	out := make([]string, 0, len(base)+8)
-	scrubProxy := noNet || proxyAddr != ""
+// DYLD_INSERT_LIBRARIES, BASH_ENV, PROMPT_COMMAND), replaces any brokered secret env vars
+// with opaque placeholders, and configures proxy variables.
+func buildSandboxEnv(base []string, opts Options, tempDir string) []string {
+	overrides := opts.SecretBroker.EnvOverrides()
+	overrideUpper := make(map[string]bool, len(overrides))
+	for k := range overrides {
+		overrideUpper[strings.ToUpper(k)] = true
+	}
+
+	out := make([]string, 0, len(base)+len(overrides)+10)
+	scrubProxy := opts.NoNet || opts.EgressProxyAddr != ""
 	for _, kv := range base {
 		k, _, ok := strings.Cut(kv, "=")
 		if !ok {
 			continue
 		}
 		uk := strings.ToUpper(k)
+		if overrideUpper[uk] {
+			continue
+		}
 		if uk == "TMPDIR" || uk == "TEMP" || uk == "TMP" ||
 			uk == "SSH_AUTH_SOCK" || uk == "DOCKER_HOST" || uk == "CONTAINER_HOST" ||
 			uk == "LD_PRELOAD" || uk == "DYLD_INSERT_LIBRARIES" ||
-			uk == "BASH_ENV" || uk == "PROMPT_COMMAND" {
+			uk == "BASH_ENV" || uk == "PROMPT_COMMAND" || uk == "FENCECTL_BROKER_URL" {
 			continue
 		}
 		if scrubProxy && (uk == "HTTP_PROXY" || uk == "HTTPS_PROXY" || uk == "ALL_PROXY" || uk == "NO_PROXY" || uk == "FTP_PROXY") {
@@ -288,8 +308,8 @@ func buildSandboxEnv(base []string, tempDir string, noNet bool, proxyAddr string
 	if tempDir != "" {
 		out = append(out, "TMPDIR="+tempDir, "TEMP="+tempDir, "TMP="+tempDir)
 	}
-	if proxyAddr != "" {
-		proxyURL := "http://" + proxyAddr
+	if opts.EgressProxyAddr != "" {
+		proxyURL := "http://" + opts.EgressProxyAddr
 		out = append(out,
 			"HTTP_PROXY="+proxyURL,
 			"HTTPS_PROXY="+proxyURL,
@@ -298,6 +318,35 @@ func buildSandboxEnv(base []string, tempDir string, noNet bool, proxyAddr string
 			"https_proxy="+proxyURL,
 			"all_proxy="+proxyURL,
 		)
+		if opts.SecretBroker != nil && opts.SecretBroker.Count() > 0 {
+			out = append(out, "FENCECTL_BROKER_URL="+proxyURL)
+		}
+	}
+	if len(overrides) > 0 {
+		keys := make([]string, 0, len(overrides))
+		for k := range overrides {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			out = append(out, k+"="+overrides[k])
+		}
+	}
+	return out
+}
+
+func mergeHostsUnique(a, b []string) []string {
+	seen := make(map[string]bool, len(a)+len(b))
+	var out []string
+	for _, list := range [][]string{a, b} {
+		for _, h := range list {
+			lh := strings.ToLower(strings.TrimSpace(h))
+			if lh == "" || seen[lh] {
+				continue
+			}
+			seen[lh] = true
+			out = append(out, lh)
+		}
 	}
 	return out
 }

@@ -6,17 +6,24 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pineandpeat/fencectl/internal/secretbroker"
 )
 
 // EgressProxy is a lightweight loopback HTTP/HTTPS CONNECT proxy that enforces a strict
 // domain allowlist with anti-SSRF IP validation (blocking DNS rebinding to loopback,
 // RFC1918 private ranges, and cloud instance metadata IPs).
+// When SecretBroker is set, it swaps ephemeral opaque placeholders for real credentials
+// strictly on bound domains and scrubs any echoed secrets from responses.
 type EgressProxy struct {
 	AllowedHosts []string
 	AllowPrivate bool // false by default; only set true in unit tests talking to httptest on 127.0.0.1
+	SecretBroker *secretbroker.Session
 
 	mu        sync.Mutex
 	listener  net.Listener
@@ -208,14 +215,56 @@ func (ep *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ep *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
-	host := r.URL.Hostname()
+	outReq := r.Clone(r.Context())
+	outReq.RequestURI = ""
+
+	// Zero-CA TLS-upgrading broker route:
+	// http://127.0.0.1:<port>/https/<host>/<path> -> https://<host>/<path>
+	// (and /http/<host>/<path> -> http://<host>/<path> when needed)
+	if outReq.URL.Host == "" && (strings.HasPrefix(outReq.URL.Path, "/https/") || strings.HasPrefix(outReq.URL.Path, "/http/")) {
+		scheme := "https"
+		rest := strings.TrimPrefix(outReq.URL.Path, "/https/")
+		if strings.HasPrefix(outReq.URL.Path, "/http/") {
+			scheme = "http"
+			rest = strings.TrimPrefix(outReq.URL.Path, "/http/")
+		}
+		targetHost, targetPath, hasSlash := strings.Cut(rest, "/")
+		if targetHost == "" {
+			http.Error(w, "fencectl egress proxy: missing target host in broker path", http.StatusBadRequest)
+			return
+		}
+		if hasSlash {
+			targetPath = "/" + targetPath
+		} else {
+			targetPath = "/"
+		}
+		outReq.URL = &url.URL{
+			Scheme:   scheme,
+			Host:     targetHost,
+			Path:     targetPath,
+			RawQuery: r.URL.RawQuery,
+		}
+		outReq.Host = targetHost
+	}
+
+	host := outReq.URL.Hostname()
 	if host == "" {
-		host = r.Host
+		host = outReq.Host
 	}
 	if !ep.IsHostAllowed(host) {
 		w.Header().Set("X-Fencectl-Blocked", "egress-host-denied")
 		http.Error(w, fmt.Sprintf("fencectl egress proxy: host %q is not in --allow-host allowlist", host), http.StatusForbidden)
 		return
+	}
+
+	if ep.SecretBroker != nil && ep.SecretBroker.Count() > 0 {
+		if _, err := ep.SecretBroker.InjectRequest(outReq, host); err != nil {
+			w.Header().Set("X-Fencectl-Blocked", "secret-broker-host-mismatch")
+			http.Error(w, "fencectl: "+err.Error(), http.StatusForbidden)
+			return
+		}
+		// Strip Accept-Encoding when scrubbing responses so upstream cannot hide echoed secrets in gzip.
+		outReq.Header.Del("Accept-Encoding")
 	}
 
 	ep.mu.Lock()
@@ -226,8 +275,6 @@ func (ep *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ep.mu.Unlock()
 
-	outReq := r.Clone(r.Context())
-	outReq.RequestURI = ""
 	resp, err := tr.RoundTrip(outReq)
 	if err != nil {
 		w.Header().Set("X-Fencectl-Blocked", "egress-dial-blocked")
@@ -235,6 +282,28 @@ func (ep *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
+
+	if ep.SecretBroker != nil && ep.SecretBroker.Count() > 0 {
+		const maxBrokerRespBytes = 16 * 1024 * 1024
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBrokerRespBytes))
+		if readErr != nil {
+			http.Error(w, "fencectl egress proxy: read upstream response failed", http.StatusBadGateway)
+			return
+		}
+		scrubbed := ep.SecretBroker.ScrubBytes(body)
+		for k, vals := range resp.Header {
+			if strings.EqualFold(k, "Content-Length") {
+				continue
+			}
+			for _, v := range vals {
+				w.Header().Add(k, ep.SecretBroker.ScrubString(v))
+			}
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(scrubbed)))
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(scrubbed)
+		return
+	}
 
 	for k, vals := range resp.Header {
 		for _, v := range vals {

@@ -2,6 +2,16 @@
 
 All notable changes to `fencectl` are documented here. See [ROADMAP.md](ROADMAP.md) for the `v1.x` evolution roadmap.
 
+## [v1.2.0] - 2026-12-25 — Zero-Secret Broker (`fencectl secret` + `--secret-broker`)
+- **Local AES-256-GCM Encrypted Secret Vault (`fencectl secret set|list|rm`)** ([#9](https://github.com/pineandpeat/fencectl/issues/9)):
+  - Pure-Go AES-256-GCM encrypted store (`~/.fencectl/secrets.vault` + `O_EXCL` `0600` `~/.fencectl/vault.key`) synchronized via shared `internal/fsutil` (`Flock` + atomic writes).
+  - Every credential is bound to an explicit destination host allowlist (`--host api.github.com`); overly broad wildcards (`*`) and tampered ciphertexts fail closed. `fencectl secret list` never prints plaintext values.
+- **Zero-Secret Broker Proxy (`fencectl sandbox --secret-broker` & `fencectl exec --sandbox --secret-broker`)** ([#9](https://github.com/pineandpeat/fencectl/issues/9)):
+  - Replaces real credential environment variables in sandboxed children with ephemeral per-session opaque placeholders (`fencectl_secret_<hex>`) and exposes `FENCECTL_BROKER_URL` (supporting zero-CA TLS-upgrading gateway `/https/<host>/<path>` as well as standard HTTP proxy flows).
+  - Dynamically swaps placeholders for real credentials strictly inside the parent `EgressProxy` ONLY when outbound requests target the secret's bound `AllowedHosts`. Any attempt to exfiltrate a placeholder to an unbound domain is hard-blocked (`403 X-Fencectl-Blocked: secret-broker-host-mismatch`).
+  - Strips `Accept-Encoding` and scrubs echoed real credentials from upstream response bodies and headers (`[REDACTED:broker:<name>]`) so raw keys never enter sandboxed process memory or LLM context.
+- **330-Case Red-Team Benchmark (`fencectl eval`)**: 238 attacks + 92 benign controls (**100.0% TPR / 0.0% FPR**).
+
 ## [v1.1.0] - 2026-12-25 — Sandboxed MCP Proxy, 2026 CVE Hardening & Zero-Friction Onboarding
 - **Architecture Refactor (Zero-Spaghetti Foundation)**:
   - Consolidated duplicated cross-process `Flock` and crash-durable atomic writes (`CreateTemp` + `Chmod` + `Sync` + `Rename`) across `audit`, `state`, and `mcpguard` into a single shared `internal/fsutil` package.

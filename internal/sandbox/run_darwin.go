@@ -39,7 +39,7 @@ func preparePlatform(ctx context.Context, opts Options, argv []string) (*Prepare
 	args = append(args, argv...)
 
 	cmd := exec.CommandContext(ctx, sandboxExec, args...)
-	cmd.Env = buildSandboxEnv(os.Environ(), opts.TempDir, opts.NoNet, opts.EgressProxyAddr)
+	cmd.Env = buildSandboxEnv(os.Environ(), opts, opts.TempDir)
 	return &PreparedCommand{
 		Cmd:     cmd,
 		Backend: "macos-seatbelt",

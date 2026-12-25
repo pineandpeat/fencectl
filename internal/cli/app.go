@@ -12,7 +12,7 @@ import (
 )
 
 // Version is overridden at build time via -ldflags.
-var Version = "1.1.0"
+var Version = "1.2.0"
 
 type multiStringFlag []string
 
@@ -82,6 +82,8 @@ func Run(args []string) int {
 		return runExec(args[1:])
 	case "sandbox":
 		return runSandbox(args[1:])
+	case "secret":
+		return runSecret(args[1:])
 	case "__landlock-exec":
 		return runLandlockChild(args[1:])
 	case "hook":
@@ -206,7 +208,8 @@ Usage:
   fencectl scan [dir] [--json] [--sarif]                        Audit repo configs, hooks, rules, skills & MCP across 12 AI ecosystems
   fencectl check [--profile p] [--shadow] [--workspace d] <cmd> AST-evaluate a command (constant propagation, PowerShell, jail, supply-chain)
   fencectl exec [--sandbox] [--no-net] [--redact] -- <cmd...>   Guard & execute a command (with optional OS kernel sandbox & secret redaction)
-  fencectl sandbox [--workspace d] [--no-net] [--allow-host h]  Run inside OS kernel sandbox with optional domain-allowlist egress proxy
+  fencectl sandbox [--workspace d] [--no-net] [--allow-host h]  Run inside OS kernel sandbox with optional egress proxy & --secret-broker
+  fencectl secret <set|list|rm> [--env VAR --host domain]       Manage AES-256-GCM encrypted domain-bound secrets for Zero-Secret Broker
   fencectl hook <agent> [--profile p] [--shadow] [--workspace]  Native hook handler (claude|codex|gemini|antigravity|cursor|pi|opencode|generic)
   fencectl mcp-proxy [--sandbox] [--no-net] [--upstream url]    MCP firewall + OS sandbox (stdio + HTTP/SSE): injection, sampling & rug-pulls
   fencectl diff-gate [--staged|--base ref|--stdin]              Block secrets, test tampering (.skip/@ts-ignore), and TLS regressions

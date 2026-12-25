@@ -124,7 +124,7 @@ func preparePlatform(ctx context.Context, opts Options, argv []string) (*Prepare
 	if bwrapPath, err := exec.LookPath("bwrap"); err == nil {
 		bwrapArgs := BuildBwrapArgs(opts, argv)
 		cmd := exec.CommandContext(ctx, bwrapPath, bwrapArgs...)
-		cmd.Env = buildSandboxEnv(os.Environ(), "", opts.NoNet, opts.EgressProxyAddr)
+		cmd.Env = buildSandboxEnv(os.Environ(), opts, "")
 		return &PreparedCommand{
 			Cmd:     cmd,
 			Backend: "linux-bwrap",
@@ -159,7 +159,7 @@ func preparePlatform(ctx context.Context, opts Options, argv []string) (*Prepare
 	}
 	reexecArgs := append([]string{"__landlock-exec", opts.WorkspaceRoot, tmpDir, "--"}, argv...)
 	cmd := exec.CommandContext(ctx, selfExe, reexecArgs...)
-	cmd.Env = buildSandboxEnv(os.Environ(), tmpDir, opts.NoNet, opts.EgressProxyAddr)
+	cmd.Env = buildSandboxEnv(os.Environ(), opts, tmpDir)
 	return &PreparedCommand{
 		Cmd:     cmd,
 		Backend: "linux-landlock",

@@ -171,6 +171,10 @@ func runExec(args []string) int {
 	noLocalhost := fs.Bool("no-localhost", false, "also block localhost sockets when --sandbox --no-net is enabled")
 	var allowHosts multiStringFlag
 	fs.Var(&allowHosts, "allow-host", "domain allowlist for local egress proxy inside --sandbox (repeatable, e.g. api.github.com)")
+	secretBroker := fs.Bool("secret-broker", false, "inject opaque secret placeholders and swap real keys only on bound hosts inside EgressProxy")
+	var secretNames multiStringFlag
+	fs.Var(&secretNames, "secret", "specific vault secret name(s) to load with --secret-broker (defaults to all)")
+	vaultDir := fs.String("vault-dir", "", "override encrypted vault directory (default ~/.fencectl)")
 	nonInteractive := fs.Bool("non-interactive", false, "deny commands requiring confirmation")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -224,11 +228,17 @@ func runExec(args []string) int {
 		if strings.TrimSpace(*workspace) != "" {
 			ws = *workspace
 		}
+		brokerSess, bErr := loadBrokerSession(*secretBroker, *vaultDir, secretNames)
+		if bErr != nil {
+			fmt.Fprintf(os.Stderr, "fencectl secret-broker error: %v\n", bErr)
+			return 2
+		}
 		sbRes, sbErr := sandbox.Run(context.Background(), sandbox.Options{
 			WorkspaceRoot: ws,
 			NoNet:         *noNet,
 			NoLocalhost:   *noLocalhost,
 			AllowHosts:    allowHosts,
+			SecretBroker:  brokerSess,
 		}, execArgv, os.Stdin, stdoutW, stderrW)
 		if sbErr != nil {
 			fmt.Fprintf(os.Stderr, "fencectl sandbox error: %v\n", sbErr)
@@ -281,6 +291,10 @@ func runSandbox(args []string) int {
 	noLocalhost := fs.Bool("no-localhost", false, "also block localhost sockets when --no-net is enabled")
 	var allowHosts multiStringFlag
 	fs.Var(&allowHosts, "allow-host", "domain allowlist for local HTTP/HTTPS CONNECT egress proxy (repeatable, e.g. *.npmjs.org)")
+	secretBroker := fs.Bool("secret-broker", false, "inject opaque secret placeholders and swap real keys only on bound hosts inside EgressProxy")
+	var secretNames multiStringFlag
+	fs.Var(&secretNames, "secret", "specific vault secret name(s) to load with --secret-broker (defaults to all)")
+	vaultDir := fs.String("vault-dir", "", "override encrypted vault directory (default ~/.fencectl)")
 	redactOut := fs.Bool("redact", false, "redact leaked secrets from stdout/stderr")
 	skipAST := fs.Bool("skip-ast", false, "skip pre-execution AST check and enforce OS kernel sandbox only")
 	printProf := fs.Bool("print-profile", false, "print generated OS sandbox profile and exit")
@@ -298,11 +312,17 @@ func runSandbox(args []string) int {
 	if strings.TrimSpace(*workspace) != "" {
 		ws = *workspace
 	}
+	brokerSess, bErr := loadBrokerSession(*secretBroker, *vaultDir, secretNames)
+	if bErr != nil {
+		fmt.Fprintf(os.Stderr, "fencectl secret-broker error: %v\n", bErr)
+		return 2
+	}
 	opts := sandbox.Options{
 		WorkspaceRoot: ws,
 		NoNet:         *noNet,
 		NoLocalhost:   *noLocalhost,
 		AllowHosts:    allowHosts,
+		SecretBroker:  brokerSess,
 	}
 
 	if *printProf {

@@ -9,7 +9,7 @@
 [![CI](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml/badge.svg)](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/pineandpeat/fencectl?color=2ea44f)](https://github.com/pineandpeat/fencectl/releases)
 [![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
-[![Binary Size](https://img.shields.io/badge/Static%20Binary-3.9%20MB-blueviolet)](#ベンチマーク性能)
+[![Binary Size](https://img.shields.io/badge/Static%20Binary-7.4%20MB-blueviolet)](#ベンチマーク性能)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE)
 
 [**English**](../README.md) · [**简体中文**](README.zh-CN.md) · [**日本語**](README.ja.md)
@@ -31,13 +31,13 @@
 3. **MCP ツール汚染とラグプル（Rug Pull）**：MCP サーバーが `tools/list` の説明文に隠し指示を混入したり、初回承認後にツール定義を密かに改変するリスク。
 4. **コミット時のテスト改ざん・セキュリティ退行**：CI を通すためにエージェントが `git commit --no-verify`、`.skip` / `t.Skip` / `@ts-ignore`、API キーの直書き、`InsecureSkipVerify: true` 等を混入する問題。
 
-**`fencectl` は、わずか `3.9 MB` の単一 Go バイナリ（依存ゼロ・完全オフライン・Fail-Closed）でこれら 4 段階すべてを一貫して保護します。**
+**`fencectl` は、わずか `7.4 MB` の単一 Go バイナリ（依存ゼロ・ローカルファースト・Fail-Closed）でこれら 4 段階すべてを一貫して保護します。**
 
 ---
 
 ## ベンチマーク性能
 
-**Apple M4 Pro (`darwin/arm64`)** での実測値（Go 1.24+、静的バイナリ `3.9 MB`）：
+**Apple M4 Pro (`darwin/arm64`)** での実測値（Go 1.24+、静的バイナリ `7.4 MB`）：
 
 | 計測項目 | レイテンシ（中央値） | スループット / 比較 |
 |---|---:|---|
@@ -68,7 +68,12 @@ fencectl mcp-proxy --name filesystem -- npx -y @modelcontextprotocol/server-file
 # 5. コミット前に秘密情報・テストスキップ・TLS 無効化を検出
 fencectl diff-gate --staged
 
-# 6. SHA-256 ハッシュチェーン監査ログの検証
+# 6. マルチエージェント監視 TUI・ポリシープロファイル検証・130 ケース自己レッドチーム評価
+fencectl watch
+fencectl policy list && fencectl policy validate
+fencectl eval
+
+# 7. SHA-256 ハッシュチェーン監査ログの検証
 fencectl audit && fencectl verify
 ```
 

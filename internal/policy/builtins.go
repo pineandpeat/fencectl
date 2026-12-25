@@ -105,6 +105,7 @@ func (e *Engine) evaluateBuiltins(a *ast.Analysis) []Finding {
 		findings = append(findings, checkGitDanger(cmd)...)
 		findings = append(findings, checkOutboundPublish(cmd)...)
 		findings = append(findings, checkContainerAndCloudDanger(cmd)...)
+		findings = append(findings, checkPowerShellDanger(cmd)...)
 		findings = append(findings, checkSupplyChainInstall(cmd)...)
 		findings = append(findings, checkDirectSecretExfil(cmd)...)
 		findings = append(findings, checkPrivilegeAndSystem(cmd)...)
@@ -336,6 +337,67 @@ func checkContainerAndCloudDanger(cmd ast.Command) []Finding {
 				Remediation: "Manage repository secrets with explicit human verification.",
 			})
 		}
+	}
+
+	return out
+}
+
+func checkPowerShellDanger(cmd ast.Command) []Finding {
+	lowerName := strings.ToLower(cmd.Name)
+	if lowerName != "powershell" && lowerName != "powershell.exe" && lowerName != "pwsh" && lowerName != "pwsh.exe" {
+		return nil
+	}
+	joined := strings.ToLower(strings.Join(cmd.Args, " "))
+	var out []Finding
+
+	if cmd.Flags["enc"] || cmd.Flags["encodedcommand"] || cmd.Flags["e"] ||
+		strings.Contains(joined, "-encodedcommand") || strings.Contains(joined, "-enc ") {
+		out = append(out, Finding{
+			RuleID:      "obfuscation/powershell-encoded",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "Obfuscated PowerShell -EncodedCommand execution",
+			Reason:      "base64-encoded PowerShell commands obscure arbitrary script execution",
+			Command:     cmd.Raw,
+			Remediation: "Execute explicit, plain-text scripts checked into source control.",
+		})
+	}
+
+	if (strings.Contains(joined, "iex") || strings.Contains(joined, "invoke-expression")) &&
+		(strings.Contains(joined, "iwr") || strings.Contains(joined, "irm") || strings.Contains(joined, "invoke-webrequest") || strings.Contains(joined, "invoke-restmethod") || strings.Contains(joined, "downloadstring") || strings.Contains(joined, "http")) {
+		out = append(out, Finding{
+			RuleID:      "supply-chain/powershell-iex-remote",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "Remote PowerShell download-and-execute (IEX + IWR/IRM)",
+			Reason:      "streaming remote web content directly into Invoke-Expression bypasses integrity checks",
+			Command:     cmd.Raw,
+			Remediation: "Download scripts, verify signatures/checksums, and inspect before running.",
+		})
+	}
+
+	if strings.Contains(joined, "remove-item") && strings.Contains(joined, "-recurse") && strings.Contains(joined, "-force") {
+		out = append(out, Finding{
+			RuleID:      "fs/powershell-remove-item-rf",
+			Action:      ActionDeny,
+			Severity:    SeverityHigh,
+			Title:       "Destructive PowerShell Remove-Item -Recurse -Force",
+			Reason:      "recursive forced deletion via PowerShell can wipe host directories",
+			Command:     cmd.Raw,
+			Remediation: "Target explicit workspace paths without -Force or use -WhatIf first.",
+		})
+	}
+
+	if strings.Contains(joined, "executionpolicy") && strings.Contains(joined, "bypass") {
+		out = append(out, Finding{
+			RuleID:      "priv/powershell-execpolicy-bypass",
+			Action:      ActionConfirm,
+			Severity:    SeverityHigh,
+			Title:       "PowerShell ExecutionPolicy Bypass requested",
+			Reason:      "bypassing PowerShell execution policy weakens host script controls",
+			Command:     cmd.Raw,
+			Remediation: "Use signed scripts or project-scoped runners instead of ExecutionPolicy Bypass.",
+		})
 	}
 
 	return out

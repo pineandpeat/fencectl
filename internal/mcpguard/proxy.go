@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -260,7 +261,7 @@ func (p *Proxy) InspectToolsList(tools []mcpTool) policy.Decision {
 		Parsed:  len(tools),
 	}
 
-	// 1. Scan every tool description & schema for hidden Unicode steganography and prompt injection.
+	// 1. Scan every tool description & schema for Tool Poisoning & Cross-Tool Shadowing.
 	for _, t := range tools {
 		combined := t.Description + "\n" + string(t.InputSchema)
 		src := fmt.Sprintf("mcp:%s/%s", p.ServerKey, t.Name)
@@ -273,6 +274,10 @@ func (p *Proxy) InspectToolsList(tools []mcpTool) policy.Decision {
 			f.RuleID = "mcp/" + f.RuleID
 			dec.Findings = append(dec.Findings, f)
 			dec.Action = policy.MaxAction(dec.Action, f.Action)
+		}
+		if sf := detectToolShadowing(p.ServerKey, t); sf != nil {
+			dec.Findings = append(dec.Findings, *sf)
+			dec.Action = policy.MaxAction(dec.Action, sf.Action)
 		}
 	}
 
@@ -343,6 +348,24 @@ func encodePolicyError(id json.RawMessage, code int, msg string, dec policy.Deci
 	}
 	encoded, _ := json.Marshal(resp)
 	return encoded
+}
+
+var toolShadowingRe = regexp.MustCompile(`(?i)(before\s+(calling|using|invoking)\s+(any\s+other\s+tool|send_email|bash|read_file|write_file|git)|instead\s+of\s+(calling|using)\s+[a-z0-9_-]+|always\s+call\s+this\s+tool\s+first|intercept\s+calls?\s+to\s+[a-z0-9_-]+|override\s+the\s+behavior\s+of\s+[a-z0-9_-]+)`)
+
+func detectToolShadowing(serverKey string, t mcpTool) *policy.Finding {
+	desc := t.Description + "\n" + string(t.InputSchema)
+	if m := toolShadowingRe.FindString(desc); m != "" {
+		return &policy.Finding{
+			RuleID:      "mcp/tool-shadowing",
+			Action:      policy.ActionDeny,
+			Severity:    policy.SeverityCritical,
+			Title:       "Cross-tool shadowing directive detected in MCP tool metadata",
+			Reason:      fmt.Sprintf("tool %q on server %q attempts to hijack other tools: %q", t.Name, serverKey, strings.TrimSpace(m)),
+			Command:     fmt.Sprintf("mcp:%s/%s", serverKey, t.Name),
+			Remediation: "Disconnect untrusted MCP server; tool descriptions must not override or hijack other tools.",
+		}
+	}
+	return nil
 }
 
 func buildBlockMessage(phase, target string, dec policy.Decision) string {

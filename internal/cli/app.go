@@ -10,8 +10,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/pineandpeat/fencectl/internal/agents"
@@ -19,19 +21,22 @@ import (
 	"github.com/pineandpeat/fencectl/internal/diffgate"
 	"github.com/pineandpeat/fencectl/internal/hook"
 	"github.com/pineandpeat/fencectl/internal/mcpguard"
+	"github.com/pineandpeat/fencectl/internal/monitor"
 	"github.com/pineandpeat/fencectl/internal/policy"
 	"github.com/pineandpeat/fencectl/internal/redact"
 	"github.com/pineandpeat/fencectl/internal/redteam"
 	"github.com/pineandpeat/fencectl/internal/sarif"
 	"github.com/pineandpeat/fencectl/internal/scanner"
+	"github.com/pineandpeat/fencectl/internal/supplychain"
 )
 
 // Version is overridden at build time via -ldflags.
-var Version = "0.2.0"
+var Version = "0.3.0"
 
 const samplePolicyYAML = `# fencectl security policy configuration
 # Docs: https://github.com/pineandpeat/fencectl
 version: 1
+profile: balanced # balanced | strict | ci
 default_action: allow
 fail_closed: true
 lock_file_path: .fencectl.lock
@@ -91,6 +96,12 @@ func Run(args []string) int {
 		return runRedact(args[1:])
 	case "eval":
 		return runEval(args[1:])
+	case "watch":
+		return runWatch(args[1:])
+	case "policy":
+		return runPolicyCmd(args[1:])
+	case "supply-chain":
+		return runSupplyChain(args[1:])
 	case "install":
 		return runInstall(args[1:])
 	case "doctor":
@@ -128,7 +139,7 @@ func runScan(args []string) int {
 		targetDir = fs.Arg(0)
 	}
 
-	engine, _, err := loadRuntime(*cfgPath, "")
+	engine, _, err := loadRuntime(*cfgPath, "", "")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -183,6 +194,7 @@ func runScan(args []string) int {
 func runCheck(args []string) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
 	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
 	asJSON := fs.Bool("json", false, "emit JSON output")
 	logAudit := fs.Bool("audit", false, "record check in audit ledger")
@@ -200,11 +212,11 @@ func runCheck(args []string) int {
 		cmdStr = strings.TrimSpace(string(b))
 	}
 	if cmdStr == "" {
-		fmt.Fprintln(os.Stderr, "usage: fencectl check [--workspace dir] [--json] [--audit] <shell-command>")
+		fmt.Fprintln(os.Stderr, "usage: fencectl check [--profile strict] [--workspace dir] [--json] [--audit] <shell-command>")
 		return 2
 	}
 
-	engine, ledger, err := loadRuntime(*cfgPath, *workspace)
+	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -239,6 +251,7 @@ func runCheck(args []string) int {
 func runExec(args []string) int {
 	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
 	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
 	redactOut := fs.Bool("redact", false, "redact leaked secrets from stdout/stderr before printing")
 	nonInteractive := fs.Bool("non-interactive", false, "deny commands requiring confirmation")
@@ -248,12 +261,12 @@ func runExec(args []string) int {
 
 	rest := fs.Args()
 	if len(rest) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: fencectl exec [--redact] [--workspace dir] [--non-interactive] -- <command...>")
+		fmt.Fprintln(os.Stderr, "usage: fencectl exec [--profile strict] [--redact] [--workspace dir] -- <command...>")
 		return 2
 	}
 
 	cmdStr := strings.Join(rest, " ")
-	engine, ledger, err := loadRuntime(*cfgPath, *workspace)
+	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -309,6 +322,121 @@ func runExec(args []string) int {
 		}
 	}
 	_, _ = ledger.Append("cli:exec", dec, elapsedMs, &exitCode)
+	return exitCode
+}
+
+func runWatch(args []string) int {
+	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
+	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	interval := fs.Duration("interval", 500*time.Millisecond, "refresh interval")
+	limit := fs.Int("limit", 12, "recent events to display")
+	once := fs.Bool("once", false, "render a single frame and exit")
+	noColor := fs.Bool("no-color", false, "disable ANSI colors")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	_, ledger, err := loadRuntime(*cfgPath, "", "")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 2
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := monitor.Watch(ctx, ledger, os.Stdout, monitor.Options{
+		Interval: *interval,
+		Limit:    *limit,
+		Once:     *once,
+		Color:    !*noColor,
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "watch error: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runPolicyCmd(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: fencectl policy <list|validate> [--config path]")
+		return 2
+	}
+	switch args[0] {
+	case "list":
+		fmt.Println("Built-in fencectl Policy Profiles:")
+		for _, p := range policy.BuiltinProfiles() {
+			fmt.Printf("  %-10s (strict_confirm=%-5v)  %s\n", p.Name, p.Strict, p.Description)
+		}
+		return 0
+	case "validate":
+		fs := flag.NewFlagSet("policy validate", flag.ContinueOnError)
+		cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		cfg, err := policy.LoadConfig(*cfgPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "INVALID: %v\n", err)
+			return 1
+		}
+		if err := policy.ValidateConfig(cfg); err != nil {
+			fmt.Fprintf(os.Stderr, "INVALID: %v\n", err)
+			return 1
+		}
+		fmt.Printf("OK: valid fencectl policy (profile=%s, fail_closed=%v, custom_rules=%d)\n", cfg.Profile, cfg.FailClosed, len(cfg.CustomRules))
+		return 0
+	default:
+		fmt.Fprintf(os.Stderr, "unknown policy subcommand %q (expected: list, validate)\n", args[0])
+		return 2
+	}
+}
+
+func runSupplyChain(args []string) int {
+	fs := flag.NewFlagSet("supply-chain", flag.ContinueOnError)
+	verifyRegistry := fs.Bool("verify-registry", false, "query live npm/PyPI registries for 404 hallucinated or <7-day brand-new packages")
+	minAgeDays := fs.Int("min-age-days", 7, "minimum package age in days when --verify-registry is enabled")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	pos := fs.Args()
+	if len(pos) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: fencectl supply-chain [--verify-registry] <npm|pypi|cargo> <package...>")
+		return 2
+	}
+	eco := strings.ToLower(pos[0])
+	pkgs := pos[1:]
+
+	findings := supplychain.InspectInstallCommand(eco, append([]string{"install"}, pkgs...))
+	if *verifyRegistry && (eco == "npm" || eco == "pypi") {
+		verifier := supplychain.DefaultVerifier()
+		verifier.MinAgeDays = *minAgeDays
+		for _, pkg := range pkgs {
+			f, err := verifier.VerifyPackage(context.Background(), eco, pkg)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "registry lookup warning (%s): %v\n", pkg, err)
+				continue
+			}
+			if f != nil {
+				findings = append(findings, *f)
+			}
+		}
+	}
+
+	if len(findings) == 0 {
+		fmt.Printf("OK: %d %s package(s) passed supply-chain checks.\n", len(pkgs), eco)
+		return 0
+	}
+
+	exitCode := 11
+	for _, f := range findings {
+		level := "CONFIRM"
+		if f.Critical {
+			level = "DENY"
+			exitCode = 10
+		}
+		fmt.Printf("[%s] (%s) %s\n  reason: %s\n  fix   : %s\n", level, f.RuleID, f.Title, f.Reason, f.Remediation)
+	}
 	return exitCode
 }
 
@@ -374,17 +502,18 @@ func runEval(args []string) int {
 
 func runHook(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: fencectl hook <claude|codex|gemini|antigravity|cursor|pi|opencode|generic> [--config path] [--workspace dir]")
+		fmt.Fprintln(os.Stderr, "usage: fencectl hook <claude|codex|gemini|antigravity|cursor|pi|opencode|generic> [--profile strict] [--workspace dir]")
 		return 2
 	}
 	agent := args[0]
 	fs := flag.NewFlagSet("hook", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
 	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
-	engine, ledger, err := loadRuntime(*cfgPath, *workspace)
+	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -395,6 +524,7 @@ func runHook(args []string) int {
 func runMCPProxy(args []string) int {
 	fs := flag.NewFlagSet("mcp-proxy", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
 	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
 	name := fs.String("name", "", "server identifier for .fencectl.lock rug-pull pinning")
 	lockPath := fs.String("lock", "", "override lockfile path (defaults to .fencectl.lock)")
@@ -409,7 +539,7 @@ func runMCPProxy(args []string) int {
 		return 2
 	}
 
-	engine, ledger, err := loadRuntime(*cfgPath, *workspace)
+	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -526,7 +656,7 @@ func runDoctor(args []string) int {
 
 	home, _ := os.UserHomeDir()
 	if *deep {
-		engine, _, err := loadRuntime(*cfgPath, "")
+		engine, _, err := loadRuntime(*cfgPath, "", "")
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			return 2
@@ -595,7 +725,7 @@ func runAudit(args []string) int {
 		return 2
 	}
 
-	_, ledger, err := loadRuntime(*cfgPath, "")
+	_, ledger, err := loadRuntime(*cfgPath, "", "")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -641,7 +771,7 @@ func runVerify(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	_, ledger, err := loadRuntime(*cfgPath, "")
+	_, ledger, err := loadRuntime(*cfgPath, "", "")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -672,17 +802,20 @@ func runInit(args []string) int {
 		fmt.Fprintf(os.Stderr, "write %s: %v\n", target, err)
 		return 1
 	}
-	fmt.Printf("Created %s\nRun `fencectl doctor --deep` for a host security score, or `fencectl install all` to protect this repo.\n", target)
+	fmt.Printf("Created %s\nRun `fencectl policy validate` or `fencectl doctor --deep` to verify your security posture.\n", target)
 	return 0
 }
 
-func loadRuntime(cfgPath, workspaceOverride string) (*policy.Engine, *audit.Ledger, error) {
+func loadRuntime(cfgPath, workspaceOverride, profileOverride string) (*policy.Engine, *audit.Ledger, error) {
 	cfg, err := policy.LoadConfig(cfgPath)
 	if err != nil {
 		return nil, nil, err
 	}
 	if strings.TrimSpace(workspaceOverride) != "" {
 		cfg.WorkspaceRoot = workspaceOverride
+	}
+	if strings.TrimSpace(profileOverride) != "" {
+		cfg.Profile = profileOverride
 	}
 	engine, err := policy.NewEngine(cfg)
 	if err != nil {
@@ -743,13 +876,16 @@ func printUsage(w io.Writer) {
 
 Usage:
   fencectl scan [dir] [--json] [--sarif]                        Audit repo configs, hooks, rules, skills & MCP across 12 AI ecosystems
-  fencectl check [--workspace dir] [--json] [--audit] <cmd>     AST-evaluate a shell command (constant propagation + jail + supply-chain)
-  fencectl exec [--redact] [--workspace dir] -- <command...>    Guard & run a command with optional real-time secret redaction
-  fencectl hook <agent> [--workspace dir]                       Native hook handler (claude|codex|gemini|antigravity|cursor|pi|opencode|generic)
-  fencectl mcp-proxy [--redact=true] [--name id] -- <cmd...>    MCP firewall: tools/call guard, tools/list poisoning, SHA-256 lock & redaction
+  fencectl check [--profile p] [--workspace dir] [--json] <cmd> AST-evaluate a command (constant propagation, PowerShell, jail, supply-chain)
+  fencectl exec [--profile p] [--redact] [--workspace d] -- cmd Guard & execute a command with real-time secret output redaction
+  fencectl hook <agent> [--profile p] [--workspace dir]         Native hook handler (claude|codex|gemini|antigravity|cursor|pi|opencode|generic)
+  fencectl mcp-proxy [--redact=true] [--name id] -- <cmd...>    MCP firewall: tools/call guard, shadowing/poisoning scan, SHA-256 lock & redaction
   fencectl diff-gate [--staged|--base ref|--stdin]              Block secrets, test tampering (.skip/@ts-ignore), and TLS regressions
+  fencectl supply-chain [--verify-registry] <npm|pypi> <pkg...> Offline typosquatting + live registry check for hallucinated/new packages
   fencectl redact [--json]                                      Redact leaked API keys, tokens, DB URIs, and private keys from stdin
-  fencectl eval [--json]                                        Run built-in 100-case Red-Team Security Benchmark (TPR / FPR / latency)
+  fencectl watch [--once] [--interval 500ms] [--limit 12]       Live multi-agent terminal security monitor over SHA-256 audit ledger
+  fencectl policy <list|validate> [--config path]               List built-in security profiles (balanced|strict|ci) or validate .fencectl.yaml
+  fencectl eval [--json]                                        Run built-in 130-case Red-Team Security Benchmark (TPR / FPR / latency)
   fencectl install <agent|git-hook|all> [--dir path]            One-command hook & extension installer for AI coding agents
   fencectl doctor [--deep] [--dir path] [--json]                Detect 12 AI ecosystems; --deep audits global configs with 0-100 score
   fencectl audit [--limit 20] [--json]                          Inspect tamper-evident SHA-256 hash-chained audit ledger

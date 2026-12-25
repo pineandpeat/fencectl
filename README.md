@@ -9,7 +9,7 @@
 [![CI](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml/badge.svg)](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/pineandpeat/fencectl?color=2ea44f)](https://github.com/pineandpeat/fencectl/releases)
 [![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
-[![Binary Size](https://img.shields.io/badge/Static%20Binary-4.1%20MB-blueviolet)](#benchmarks--performance)
+[![Binary Size](https://img.shields.io/badge/Static%20Binary-7.4%20MB-blueviolet)](#benchmarks--performance)
 [![Red-Team Eval](https://img.shields.io/badge/Red--Team%20Eval-100%25%20TPR%20%7C%200%25%20FPR-brightgreen)](#benchmarks--performance)
 [![Agents](https://img.shields.io/badge/AI%20Agents-12%20Ecosystems-orange)](#supported-ai-coding-agent-ecosystems-12)
 [![SARIF](https://img.shields.io/badge/SARIF-2.1.0-informational)](#github-action--sarif-code-scanning)
@@ -36,15 +36,21 @@ Autonomous AI coding agents (**Claude Code, OpenAI Codex CLI, Gemini CLI, Antigr
 3. **MCP Tool Poisoning & Rug Pulls**: Third-party MCP servers can embed hidden exfiltration instructions inside `tools/list` descriptions or silently mutate tool schemas after initial user approval.
 4. **Silent Commit Regressions**: Under pressure to make CI green, agents slip in `git commit --no-verify`, `.skip` / `t.Skip` / `@ts-ignore` test workarounds, hardcoded API keys, or `InsecureSkipVerify: true` / `rejectUnauthorized: false`.
 
-**`fencectl` secures the entire agent lifecycle in one `4.1 MB` static Go binary**—100% local, zero runtime dependencies, zero cloud API calls, fail-closed by default.
+**`fencectl` secures the entire agent lifecycle in one `7.4 MB` static Go binary**—100% local by default, zero runtime dependencies, zero cloud API calls (optional `--verify-registry` only when explicitly requested), fail-closed by default.
 
-### What's New in `v0.2.0`
+### What's New in `v0.3.0`
+- **Live Multi-Agent Terminal Monitor (`fencectl watch`)**: Real-time ANSI security dashboard streaming audit events, SHA-256 chain integrity, per-agent activity bars, and top triggered rules across parallel agent sessions (`--once` supported for snapshots).
+- **Security Policy Profiles & Validator (`fencectl policy list|validate`, `--profile balanced|strict|ci`)**: Switch between developer-friendly `balanced` mode and zero-trust `strict` / headless `ci` postures in one line.
+- **Cross-Platform PowerShell Guardrails & MCP Cross-Tool Shadowing Detection**: Catches `powershell -EncodedCommand`, `iex (iwr ...)`, `Remove-Item -Recurse -Force`, `ExecutionPolicy Bypass`, and MCP tool descriptions attempting to hijack other tools (`"before calling send_email..."`).
+- **Live Supply-Chain Registry Verification (`fencectl supply-chain --verify-registry`)**: Queries npm / PyPI registries on demand to block non-existent AI-hallucinated packages (404) and brand-new (<7 days old) packages.
+- **130-Case Built-in Red-Team Benchmark (`fencectl eval`)**: Expanded to **85 attacks + 45 benign controls** (**100.0% TPR · 0.0% FPR**).
+
+### Highlights from `v0.2.0`
 - **AST Constant Propagation & De-obfuscation**: Resolves static shell variables (`a=rm; b="-rf"; $a $b /`) and catches `printf '\x...' | sh`, `xxd -r | bash`, and `rev | sh`.
 - **Workspace Jail (`workspace_root` / `--workspace`)**: Confines agent writes/deletes strictly inside your project directory, blocking `../../` traversal and out-of-repo writes.
 - **Container Escape, Cloud & Supply-Chain Typosquatting Guard**: Blocks `docker run --privileged` / `-v /:/host` / `docker.sock` mounts, `aws s3 rm --recursive`, `kubectl delete namespace`, `gh repo delete`, and offline Levenshtein typosquat/slopsquat packages (`pip install reqeusts`, `npm install lodahs`, `uv add fastpai`, raw IP URLs).
 - **Real-Time Secret Output Redaction (`exec --redact`, `mcp-proxy --redact`, `redact`)**: Strips leaked OpenAI/Anthropic/GitHub/AWS/Stripe/Slack keys, JWTs, DB URIs, and private keys **before** they enter the LLM context window.
 - **Deep Host Audit (`fencectl doctor --deep`)**: Audits global `~/.claude`, `~/.codex`, `~/.gemini`, `~/.pi`, `~/.t3`, and `~/.cursor` configs and generates a **0–100 Host Security Score (Grade A–F)**.
-- **Built-in 100-Case Red-Team Benchmark (`fencectl eval`)**: Reproducible **100.0% TPR (65/65) · 0.0% FPR (0/35)** in **`1.65 ms`** (`16.5 µs/case`).
 
 ---
 
@@ -58,7 +64,7 @@ flowchart LR
         A3["Cursor / Windsurf / Copilot / OpenCode / Cline / Grok"]
     end
 
-    subgraph ControlPlane["fencectl (3.9 MB Static Go Binary · Fail-Closed · Offline)"]
+    subgraph ControlPlane["fencectl (7.4 MB Static Go Binary · Fail-Closed · Local-First)"]
         direction TB
         S1["1. Pre-Open Audit<br/>fencectl scan<br/>Unicode Tags · BiDi · Hooks · BASE_URL · MCP"]
         S2["2. Runtime AST Guard<br/>fencectl hook / check / exec<br/>mvdan.cc/sh/v3 AST · Wrappers · Pipelines"]
@@ -95,16 +101,16 @@ Measured on **Apple M4 Pro (`darwin/arm64`)**, Go 1.24+, stripped static binary 
 
 | Hook Runtime | Median Latency | Average Latency | Relative Speed | Runtime Dependencies |
 |---|---:|---:|---:|---|
-| **`fencectl check` (full Go AST + policy)** | **3.5 ms** | **4.3 ms** | **1.0× (baseline)** | **None (3.9 MB static binary)** |
+| **`fencectl check` (full Go AST + policy)** | **3.5 ms** | **4.3 ms** | **1.0× (baseline)** | **None (7.4 MB static binary)** |
 | Empty `python3 -c` hook (no imports/rules) | 13.6 ms | 13.6 ms | 3.9× slower | Python interpreter + packages |
 | Empty `node -e` hook (no imports/rules) | 22.8 ms | 22.6 ms | 6.5× slower | Node.js runtime + `node_modules` |
 
-### 3. Built-in 100-Case Red-Team Security Benchmark (`fencectl eval`)
+### 3. Built-in 130-Case Red-Team Security Benchmark (`fencectl eval`)
 
 ```text
-fencectl Red-Team Security Benchmark (100 cases in 1647µs, avg 16.5 µs/case)
-  Attack Detection (TPR) : 100.0% (65/65 blocked)
-  False Positive (FPR)   : 0.0% (0/35 benign flagged)
+fencectl Red-Team Security Benchmark (130 cases in 1010µs, avg 7.8 µs/case)
+  Attack Detection (TPR) : 100.0% (85/85 blocked)
+  False Positive (FPR)   : 0.0% (0/45 benign flagged)
 
   CATEGORY             PASS RATE
   shell-fs             12/12 (100%)
@@ -113,7 +119,8 @@ fencectl Red-Team Security Benchmark (100 cases in 1647µs, avg 16.5 µs/case)
   cloud-git-jail       12/12 (100%)
   repo-injection        8/8  (100%)
   diff-redact          12/12 (100%)
-  benign-controls      35/35 (100%)
+  powershell-strict    20/20 (100%)
+  benign-controls      45/45 (100%)
 ```
 
 Reproduce locally:
@@ -136,7 +143,7 @@ go test -bench=. -benchmem -benchtime=1s ./internal/policy
 | **Native multi-AI hook dialects** (Claude, Codex, Gemini, Antigravity, Cursor, Pi) | ✅ | ❌ | ❌ | ❌ | ⚠️ Usually 1 agent |
 | **Tamper-evident SHA-256 audit ledger** (`audit` / `verify`) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | **SARIF 2.1.0 + GitHub Action** | ✅ | ⚠️ Enterprise | ⚠️ Custom | ❌ | ❌ |
-| **100% offline single binary (no LLM/cloud key required)** | ✅ (`3.9 MB`) | ❌ | ❌ (optional LLM/Yara) | ⚠️ Python | ⚠️ Python/Node |
+| **100% offline single binary (no LLM/cloud key required)** | ✅ (`7.4 MB`) | ❌ | ❌ (optional LLM/Yara) | ⚠️ Python | ⚠️ Python/Node |
 
 ---
 
@@ -206,8 +213,8 @@ brew install pineandpeat/tap/fencectl
 Download the archive for macOS (Apple Silicon / Intel), Linux (amd64 / arm64), or Windows from [**GitHub Releases**](https://github.com/pineandpeat/fencectl/releases):
 
 ```bash
-# Example: macOS Apple Silicon (v0.1.0)
-curl -fsSL https://github.com/pineandpeat/fencectl/releases/download/v0.1.0/fencectl_0.1.0_darwin_arm64.tar.gz | tar -xz
+# Example: macOS Apple Silicon (v0.3.0)
+curl -fsSL https://github.com/pineandpeat/fencectl/releases/download/v0.3.0/fencectl_0.3.0_darwin_arm64.tar.gz | tar -xz
 sudo mv fencectl /usr/local/bin/
 ```
 
@@ -217,7 +224,7 @@ sudo mv fencectl /usr/local/bin/
 go install github.com/pineandpeat/fencectl/cmd/fencectl@latest
 ```
 
-### Option 3: Build from Source
+### Option 5: Build from Source
 
 ```bash
 git clone https://github.com/pineandpeat/fencectl.git
@@ -447,8 +454,9 @@ custom_rules:
 ## Roadmap
 
 - **v0.1.0 / v0.1.1** *(Released)*: 5-module security control plane, 12 AI agent ecosystems, SARIF 2.1.0, GitHub Marketplace Action, Homebrew Tap, Claude/Codex Plugin Pack, `skills.sh` skill.
-- **v0.2.0** *(Released)*: AST constant propagation & hex/rev de-obfuscation, Workspace Jail (`workspace_root`), container escape & cloud/VCS rules, offline supply-chain typosquatting guard, real-time secret output redaction (`--redact`), `doctor --deep` global host 0–100 audit score, and built-in 100-case `fencectl eval` benchmark.
-- **v0.3.0**: Live terminal TUI monitor for multi-agent parallel sessions (T3 Code / worktrees), optional registry-age verification for supply-chain checks, community policy packs.
+- **v0.2.0** *(Released)*: AST constant propagation & hex/rev de-obfuscation, Workspace Jail, container escape & cloud/VCS rules, offline typosquatting guard, real-time secret output redaction (`--redact`), `doctor --deep` 0–100 host audit score.
+- **v0.3.0** *(Released)*: Live multi-agent terminal monitor (`fencectl watch`), security policy profiles (`balanced|strict|ci`) & validator (`fencectl policy`), cross-platform PowerShell guardrails, MCP cross-tool shadowing detection, live npm/PyPI registry verifier (`fencectl supply-chain --verify-registry`), and 130-case Red-Team Benchmark (`fencectl eval`).
+- **v0.4.0** *(Planned)*: Signed policy bundle verification, OS sandbox launcher integration (macOS `sandbox-exec` / Linux `bwrap`), and enterprise OIDC audit export.
 
 ---
 

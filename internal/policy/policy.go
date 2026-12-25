@@ -68,8 +68,10 @@ type CustomRule struct {
 // Config represents a `.fencectl.yaml` configuration file.
 type Config struct {
 	Version        int          `yaml:"version"`
+	Profile        string       `yaml:"profile,omitempty"`
 	DefaultAction  Action       `yaml:"default_action"`
 	FailClosed     bool         `yaml:"fail_closed"`
+	StrictConfirm  bool         `yaml:"strict_confirm,omitempty"`
 	WorkspaceRoot  string       `yaml:"workspace_root,omitempty"`
 	DisabledPacks  []string     `yaml:"disabled_packs,omitempty"`
 	DisabledRules  []string     `yaml:"disabled_rules,omitempty"`
@@ -149,6 +151,9 @@ func NewEngine(cfg *Config) (*Engine, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
+	if err := cfg.ApplyProfile(); err != nil {
+		return nil, err
+	}
 	e := &Engine{
 		cfg:           cfg,
 		disabledPacks: make(map[string]bool),
@@ -214,6 +219,9 @@ func (e *Engine) EvaluateCommand(command string) Decision {
 		if e.isRuleDisabled(f.RuleID) {
 			continue
 		}
+		if e.cfg.StrictConfirm && f.Action == ActionConfirm {
+			f.Action = ActionDeny
+		}
 		dec.Findings = append(dec.Findings, f)
 		dec.Action = MaxAction(dec.Action, f.Action)
 	}
@@ -221,6 +229,9 @@ func (e *Engine) EvaluateCommand(command string) Decision {
 	for _, f := range e.evaluateCustomRules(analysis) {
 		if e.isRuleDisabled(f.RuleID) {
 			continue
+		}
+		if e.cfg.StrictConfirm && f.Action == ActionConfirm {
+			f.Action = ActionDeny
 		}
 		dec.Findings = append(dec.Findings, f)
 		dec.Action = MaxAction(dec.Action, f.Action)

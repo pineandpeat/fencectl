@@ -9,7 +9,7 @@
 [![CI](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml/badge.svg)](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/pineandpeat/fencectl?color=2ea44f)](https://github.com/pineandpeat/fencectl/releases)
 [![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
-[![Binary Size](https://img.shields.io/badge/静态单二进制-4.1%20MB-blueviolet)](#性能基准测评)
+[![Binary Size](https://img.shields.io/badge/静态单二进制-7.4%20MB-blueviolet)](#性能基准测评)
 [![Red-Team Eval](https://img.shields.io/badge/红队基准-100%25%20拦截%20%7C%200%25%20误杀-brightgreen)](#性能基准测评)
 [![Agents](https://img.shields.io/badge/AI%20生态兼容-12%20大主流工具-orange)](#全-ai-生态兼容矩阵12-大生态)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE)
@@ -33,7 +33,7 @@
 3. **MCP 工具投毒与 Rug Pull（拉地毯攻击）**：第三方 MCP Server 可在 `tools/list` 描述中埋藏窃密指令，或在初次通过审查后于后续会话悄悄篡改工具定义。
 4. **提交阶段的隐蔽退化与作弊**：为了让测试通过，Agent 经常偷偷塞入 `git commit --no-verify`、`.skip` / `t.Skip` / `@ts-ignore` 跳过测试、硬编码 API 密钥，或写入 `InsecureSkipVerify: true` / `rejectUnauthorized: false` 关掉 TLS 证书校验。
 
-**`fencectl` 用一个仅 `3.9 MB` 的纯 Go 静态单二进制，把上述 4 个阶段全部收口成统一防线**——100% 本地离线、零运行时依赖、零云端上报、默认 Fail-Closed（解析失败即拒绝）。
+**`fencectl` 用一个仅 `7.4 MB` 的纯 Go 静态单二进制，把上述 4 个阶段全部收口成统一防线**——100% 本地优先、零运行时依赖、零云端上报（仅在显式加 `--verify-registry` 时查询 npm/PyPI）、默认 Fail-Closed（解析失败即拒绝）。
 
 ---
 
@@ -47,7 +47,7 @@ flowchart LR
         A3["Cursor / Windsurf / Copilot / OpenCode / Cline / Grok"]
     end
 
-    subgraph ControlPlane["fencectl（3.9 MB 静态 Go 单二进制 · 本地离线 · Fail-Closed）"]
+    subgraph ControlPlane["fencectl（7.4 MB 静态 Go 单二进制 · 本地优先 · Fail-Closed）"]
         direction TB
         S1["1. 开箱前仓库体检<br/>fencectl scan<br/>隐形 Unicode · BiDi · 恶意 Hook · BASE_URL 劫持 · MCP"]
         S2["2. 运行时 AST 护栏<br/>fencectl hook / check / exec<br/>mvdan.cc/sh/v3 真实 AST · 包装器解包 · 跨管道数据流"]
@@ -71,7 +71,7 @@ flowchart LR
 
 Pre-Tool Hook 会在 Agent **每一次**工具调用前被拉起执行，冷启动延迟与稳定性至关重要。
 
-以下为 **Apple M4 Pro（`darwin/arm64`）** 实测数据（Go 1.24+，编译参数 `CGO_ENABLED=0 go build -ldflags "-s -w"`，产物大小 **3.9 MB**）：
+以下为 **Apple M4 Pro（`darwin/arm64`）** 实测数据（Go 1.24+，编译参数 `CGO_ENABLED=0 go build -ldflags "-s -w"`，产物大小 **7.4 MB**）：
 
 ### 1. 进程内 AST 策略引擎吞吐（`go test -bench=. -benchmem ./internal/policy`）
 
@@ -84,7 +84,7 @@ Pre-Tool Hook 会在 Agent **每一次**工具调用前被拉起执行，冷启�
 
 | Hook 实现方案 | 中位数延迟 | 平均延迟 | 相对速度 | 运行时依赖 |
 |---|---:|---:|---:|---|
-| **`fencectl check`（完整 Go AST + 策略引擎）** | **3.5 ms** | **4.3 ms** | **1.0×（基准）** | **无（3.9 MB 静态单文件）** |
+| **`fencectl check`（完整 Go AST + 策略引擎）** | **3.5 ms** | **4.3 ms** | **1.0×（基准）** | **无（7.4 MB 静态单文件）** |
 | 空 `python3 -c` 脚本（未加载任何规则库） | 13.6 ms | 13.6 ms | 慢 3.9× | Python 解释器 + 依赖环境 |
 | 空 `node -e` 脚本（未加载任何 npm 包） | 22.8 ms | 22.6 ms | 慢 6.5× | Node.js + `node_modules` |
 
@@ -101,7 +101,7 @@ Pre-Tool Hook 会在 Agent **每一次**工具调用前被拉起执行，冷启�
 | **原生多 AI Hook 协议适配**（Claude / Codex / Gemini / Antigravity / Cursor / Pi） | ✅ | ❌ | ❌ | ❌ | ⚠️ 通常只支持 1 家 |
 | **SHA-256 防篡改审计账本**（`audit` / `verify`） | ✅ | ❌ | ❌ | ❌ | ❌ |
 | **标准 SARIF 2.1.0 + GitHub Action** | ✅ | ⚠️ 企业版 | ⚠️ 需自建 | ❌ | ❌ |
-| **100% 本地离线单二进制（无需云 API/LLM）** | ✅ (`3.9 MB`) | ❌ | ❌ | ⚠️ 依赖 Python | ⚠️ 依赖 Python/Node |
+| **100% 本地离线单二进制（无需云 API/LLM）** | ✅ (`7.4 MB`) | ❌ | ❌ | ⚠️ 依赖 Python | ⚠️ 依赖 Python/Node |
 
 ---
 
@@ -176,7 +176,8 @@ fencectl verify
 ## 路线图与参与贡献
 
 * **v0.1.0 / v0.1.1**（已发布）：5 大安全核心模块、12 大 AI 生态覆盖、SARIF 2.1.0、GitHub Marketplace Action、Homebrew Tap、Claude/Codex 插件与 `skills.sh` 技能包。
-* **v0.2.0**（已发布）：AST 常量传播反混淆（`a=rm; $a -rf /`）、Workspace 目录越界锁、容器逃逸与云资源防误删、离线包幻觉/仿冒检测（Slopsquatting）、`exec/mcp-proxy` 输出密钥实时脱敏（`--redact`）、`doctor --deep` 全局宿主机 0–100 分体检、以及内置 100 条用例的 `fencectl eval` 红队基准（100% 检出 / 0% 误杀，总耗时 `1.65ms`）。
-* **v0.3.0**：多 Agent 并行会话实时终端 TUI 安全监控面板、社区策略包体系。
+* **v0.2.0**（已发布）：AST 常量传播反混淆、Workspace 目录越界锁、容器逃逸与云资源防误删、离线包幻觉/仿冒检测、`exec/mcp-proxy` 输出密钥实时脱敏、`doctor --deep` 0–100 分宿主机体检。
+* **v0.3.0**（已发布）：多 Agent 实时终端安全监控面板（`fencectl watch`）、策略档位与校验器（`balanced/strict/ci` + `fencectl policy`）、PowerShell 跨平台护栏、MCP 跨工具劫持（Tool Shadowing）检测、在线 npm/PyPI 幻觉包/新包校验（`supply-chain --verify-registry`）、以及 **130 条用例**红队评测基准（100% 检出 / 0% 误杀）。
+* **v0.4.0**（规划中）：签名策略包验证、OS 沙盒启动器集成（macOS `sandbox-exec` / Linux `bwrap`）。
 
 欢迎提交对抗绕过 Case、新 AI 工具适配器和规则 PR！详见 [CONTRIBUTING.md](../CONTRIBUTING.md) 与 [SECURITY.md](../SECURITY.md)。

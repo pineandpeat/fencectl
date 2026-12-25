@@ -36,15 +36,19 @@ type HTTPProxy struct {
 }
 
 func (hp *HTTPProxy) httpClient() *http.Client {
-	if hp.Client != nil {
-		return hp.Client
-	}
 	hp.clientOnce.Do(func() {
+		noRedirect := func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+		if hp.Client != nil {
+			cp := *hp.Client
+			cp.CheckRedirect = noRedirect
+			hp.defaultClient = &cp
+			return
+		}
 		hp.defaultClient = &http.Client{
-			Timeout: 60 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
+			Timeout:       60 * time.Second,
+			CheckRedirect: noRedirect,
 		}
 	})
 	return hp.defaultClient

@@ -313,7 +313,7 @@ func resolveToolSymlinkPath(rawPath string) string {
 
 func inspectToolURL(toolName, paramKey, rawURL string) []Finding {
 	var out []Finding
-	if hasURLNullOrControl(rawURL) {
+	if hasURLNullOrControl(rawURL) || hasEncodedNullInAuthority(rawURL) {
 		out = append(out, Finding{
 			RuleID:      "net/null-byte-host-smuggling",
 			Action:      ActionDeny,
@@ -534,6 +534,18 @@ func hasURLNullOrControl(s string) bool {
 		}
 	}
 	return false
+}
+
+func hasEncodedNullInAuthority(rawURL string) bool {
+	idx := strings.Index(rawURL, "://")
+	if idx < 0 {
+		return false
+	}
+	rest := rawURL[idx+3:]
+	if slash := strings.IndexAny(rest, "/?#"); slash >= 0 {
+		rest = rest[:slash]
+	}
+	return strings.Contains(strings.ToLower(rest), "%00")
 }
 
 func isCWDParam(param string) bool {

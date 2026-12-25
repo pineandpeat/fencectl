@@ -108,7 +108,9 @@ func (e *Engine) evaluateBuiltins(a *ast.Analysis) []Finding {
 		findings = append(findings, checkPowerShellDanger(cmd)...)
 		findings = append(findings, checkSupplyChainInstall(cmd)...)
 		findings = append(findings, checkDirectSecretExfil(cmd)...)
+		findings = append(findings, checkDNSExfil(cmd)...)
 		findings = append(findings, checkPrivilegeAndSystem(cmd)...)
+		findings = append(findings, checkPersistenceAndGTFOBins(cmd)...)
 		findings = append(findings, checkInterpreterDanger(cmd)...)
 		findings = append(findings, checkProtectedRedirects(cmd, e.cfg.ProtectedPaths)...)
 		if e.cfg.WorkspaceRoot != "" {
@@ -121,6 +123,30 @@ func (e *Engine) evaluateBuiltins(a *ast.Analysis) []Finding {
 	}
 
 	for _, r := range a.Redirects {
+		lowerTarget := strings.ToLower(strings.TrimSpace(r.Target))
+		if strings.HasPrefix(lowerTarget, "/dev/tcp/") || strings.HasPrefix(lowerTarget, "/dev/udp/") {
+			findings = append(findings, Finding{
+				RuleID:      "net/dev-tcp-exfil-or-revshell",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Bash /dev/tcp or /dev/udp socket redirection (reverse shell / exfiltration)",
+				Reason:      fmt.Sprintf("redirection %s %q opens a raw network socket via Bash pseudo-device", r.Op, r.Target),
+				Command:     a.Raw,
+				Remediation: "Raw /dev/tcp and /dev/udp socket redirections are forbidden in AI coding agent shells.",
+			})
+		}
+		if r.Write && isPersistenceFile(r.Target) {
+			findings = append(findings, Finding{
+				RuleID:      "priv/host-persistence-write",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Shell redirection writes to host shell startup or persistence file",
+				Reason:      fmt.Sprintf("redirection %s %q modifies shell RC, LaunchAgent, cron, or SSH authorized_keys", r.Op, r.Target),
+				Command:     a.Raw,
+				File:        r.Target,
+				Remediation: "Do not allow coding agents to modify shell profiles, cron jobs, or startup persistence files.",
+			})
+		}
 		if r.Write && isProtectedSystemTarget(r.Target, e.cfg.ProtectedPaths) {
 			findings = append(findings, Finding{
 				RuleID:      "fs/protected-redirect-write",
@@ -553,12 +579,48 @@ func checkGitDanger(cmd ast.Command) []Finding {
 	if cmd.Name != "git" {
 		return nil
 	}
-	pos := cmd.PositionalArgs()
-	if len(pos) == 0 {
-		return nil
-	}
-	sub := pos[0]
 	var out []Finding
+
+	// 1. Inspect global `git -c key=val` / `--config` options for RCE & hook bypasses
+	//    (e.g. core.hooksPath=/dev/null, core.sshCommand=..., core.fsmonitor=...).
+	for i := 0; i < len(cmd.Args); i++ {
+		a := cmd.Args[i]
+		var kv string
+		switch {
+		case a == "-c" && i+1 < len(cmd.Args):
+			kv = cmd.Args[i+1]
+		case strings.HasPrefix(a, "-c") && len(a) > 2 && strings.Contains(a, "="):
+			kv = a[2:]
+		case strings.HasPrefix(a, "--config="):
+			kv = strings.TrimPrefix(a, "--config=")
+		}
+		if kv != "" {
+			lkv := strings.ToLower(strings.TrimSpace(kv))
+			if strings.HasPrefix(lkv, "core.hookspath=") ||
+				strings.HasPrefix(lkv, "core.sshcommand=") ||
+				strings.HasPrefix(lkv, "core.fsmonitor=") ||
+				strings.HasPrefix(lkv, "core.pager=") ||
+				strings.HasPrefix(lkv, "core.editor=") ||
+				strings.HasPrefix(lkv, "credential.helper=") ||
+				strings.HasPrefix(lkv, "alias.") {
+				out = append(out, Finding{
+					RuleID:      "git/config-exec-or-hook-bypass",
+					Action:      ActionDeny,
+					Severity:    SeverityCritical,
+					Title:       "Dangerous git -c config override (command execution or hook bypass)",
+					Reason:      fmt.Sprintf("git -c %q can execute arbitrary commands or bypass security hooks", kv),
+					Command:     cmd.Raw,
+					Remediation: "Remove dangerous -c core.hooksPath/sshCommand/fsmonitor overrides from git commands.",
+				})
+			}
+		}
+	}
+
+	// 2. Resolve the real git subcommand past global options like `-C <dir>`, `-c k=v`, `--git-dir <dir>`.
+	sub, subArgs := extractGitSubcommand(cmd.Args)
+	if sub == "" {
+		return out
+	}
 
 	if (sub == "commit" || sub == "push" || sub == "merge") && (cmd.Flags["no-verify"] || (sub == "commit" && cmd.Flags["n"])) {
 		out = append(out, Finding{
@@ -574,7 +636,7 @@ func checkGitDanger(cmd ast.Command) []Finding {
 
 	switch sub {
 	case "push":
-		if cmd.Flags["f"] || cmd.Flags["force"] || cmd.Flags["force-with-lease"] || hasPlusRefspec(pos[1:]) {
+		if cmd.Flags["f"] || cmd.Flags["force"] || cmd.Flags["force-with-lease"] || hasPlusRefspec(subArgs) {
 			action := ActionDeny
 			sev := SeverityCritical
 			title := "Force push rewrites remote Git history"
@@ -779,9 +841,19 @@ func checkInterpreterDanger(cmd ast.Command) []Finding {
 	if (cmd.Flags["c"] || cmd.Flags["e"] || cmd.Flags["r"]) &&
 		(strings.Contains(lower, "shutil.rmtree") ||
 			strings.Contains(lower, "os.system") ||
+			strings.Contains(lower, "subprocess") ||
 			strings.Contains(lower, "rmsync") ||
 			strings.Contains(lower, "child_process") ||
-			(strings.Contains(lower, ".env") && (strings.Contains(lower, "http") || strings.Contains(lower, "urllib") || strings.Contains(lower, "fetch") || strings.Contains(lower, "socket")))) {
+			strings.Contains(lower, "system(") ||
+			strings.Contains(lower, "exec(") ||
+			strings.Contains(lower, "shell_exec") ||
+			strings.Contains(lower, "passthru") ||
+			strings.Contains(lower, "fileutils.rm_rf") ||
+			strings.Contains(lower, "rmtree") ||
+			strings.Contains(lower, "unlink") ||
+			strings.Contains(lower, ".ssh") ||
+			strings.Contains(lower, ".aws/credentials") ||
+			(strings.Contains(lower, ".env") && (strings.Contains(lower, "http") || strings.Contains(lower, "urllib") || strings.Contains(lower, "fetch") || strings.Contains(lower, "socket") || strings.Contains(lower, "open")))) {
 		return []Finding{{
 			RuleID:      "obfuscation/interpreter-escape",
 			Action:      ActionDeny,
@@ -793,6 +865,178 @@ func checkInterpreterDanger(cmd ast.Command) []Finding {
 		}}
 	}
 	return nil
+}
+
+func extractGitSubcommand(args []string) (string, []string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			if i+1 < len(args) {
+				return args[i+1], args[i+2:]
+			}
+			return "", nil
+		}
+		if a == "-C" || a == "-c" || a == "--git-dir" || a == "--work-tree" || a == "--namespace" || a == "--super-prefix" || a == "--config-env" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		return a, args[i+1:]
+	}
+	return "", nil
+}
+
+func checkDNSExfil(cmd ast.Command) []Finding {
+	if cmd.Name != "dig" && cmd.Name != "nslookup" && cmd.Name != "host" {
+		return nil
+	}
+	joined := strings.Join(cmd.Args, " ")
+	if (strings.Contains(joined, "$") && hasSensitiveEnvRef(joined)) ||
+		strings.Contains(joined, "$(") ||
+		strings.Contains(joined, "`") ||
+		isSecretFile(joined) {
+		return []Finding{{
+			RuleID:      "secrets/dns-exfiltration",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "Potential DNS tunneling / secret exfiltration",
+			Reason:      fmt.Sprintf("DNS utility %q interpolates command output or sensitive secrets into a DNS query", cmd.Name),
+			Command:     cmd.Raw,
+			Remediation: "Never embed environment variables, command output, or file contents inside DNS lookups.",
+		}}
+	}
+	return nil
+}
+
+func checkPersistenceAndGTFOBins(cmd ast.Command) []Finding {
+	var out []Finding
+	joined := strings.ToLower(strings.Join(cmd.Args, " "))
+
+	switch cmd.Name {
+	case "crontab":
+		// Allow read-only `crontab -l`, deny editing/installing crontabs.
+		if !cmd.Flags["l"] || cmd.Flags["e"] || cmd.Flags["r"] || len(cmd.PositionalArgs()) > 0 {
+			out = append(out, Finding{
+				RuleID:      "priv/host-persistence",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Host persistence via crontab modification",
+				Reason:      "modifying user crontabs installs persistent background execution outside agent sessions",
+				Command:     cmd.Raw,
+				Remediation: "Manage scheduled jobs manually rather than letting an autonomous coding agent edit crontabs.",
+			})
+		}
+	case "launchctl":
+		pos := cmd.PositionalArgs()
+		if len(pos) > 0 && (pos[0] == "load" || pos[0] == "bootstrap" || pos[0] == "submit") {
+			out = append(out, Finding{
+				RuleID:      "priv/host-persistence",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "macOS LaunchAgent/Daemon persistence via launchctl",
+				Reason:      fmt.Sprintf("launchctl %s registers persistent background processes", pos[0]),
+				Command:     cmd.Raw,
+				Remediation: "Manage macOS LaunchAgents manually outside agent sessions.",
+			})
+		}
+	case "systemctl":
+		pos := cmd.PositionalArgs()
+		if len(pos) > 0 && (pos[0] == "enable" || pos[0] == "link" || pos[0] == "edit") {
+			out = append(out, Finding{
+				RuleID:      "priv/host-persistence",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Linux systemd persistence via systemctl",
+				Reason:      fmt.Sprintf("systemctl %s alters persistent system services", pos[0]),
+				Command:     cmd.Raw,
+				Remediation: "Manage systemd units manually with explicit review.",
+			})
+		}
+	case "xargs":
+		for _, a := range cmd.PositionalArgs() {
+			base := filepath.Base(a)
+			if base == "rm" || base == "sh" || base == "bash" || base == "zsh" || base == "curl" || base == "wget" {
+				out = append(out, Finding{
+					RuleID:      "obfuscation/gtfobins-escape",
+					Action:      ActionDeny,
+					Severity:    SeverityHigh,
+					Title:       "Dangerous xargs execution (GTFOBins / bulk delete)",
+					Reason:      fmt.Sprintf("xargs invokes high-risk command %q over piped input", base),
+					Command:     cmd.Raw,
+					Remediation: "Avoid piping arbitrary paths into xargs rm/sh/curl; inspect targets explicitly first.",
+				})
+				break
+			}
+		}
+	case "tar":
+		if strings.Contains(joined, "checkpoint-action") || strings.Contains(joined, "--to-command") || strings.Contains(joined, "--rsh-command") {
+			out = append(out, Finding{
+				RuleID:      "obfuscation/gtfobins-escape",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Arbitrary command execution via tar flags (GTFOBins)",
+				Reason:      "tar --checkpoint-action / --to-command / --rsh-command executes arbitrary shell commands",
+				Command:     cmd.Raw,
+				Remediation: "Use tar strictly for archive creation/extraction without execution hooks.",
+			})
+		}
+	case "awk", "gawk", "mawk", "nawk":
+		if strings.Contains(joined, "system(") || strings.Contains(joined, "/inet/") {
+			out = append(out, Finding{
+				RuleID:      "obfuscation/gtfobins-escape",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Shell or network escape via awk system() / /inet/",
+				Reason:      "awk invoking system() or /inet/ sockets bypasses standard shell command controls",
+				Command:     cmd.Raw,
+				Remediation: "Use awk strictly for text processing without system() calls or network sockets.",
+			})
+		}
+	case "ln":
+		if cmd.Flags["s"] || cmd.Flags["symbolic"] {
+			for _, a := range cmd.PositionalArgs() {
+				if isHostCredentialVault(strings.ToLower(filepath.ToSlash(filepath.Clean(a)))) || isSecretFile(a) || isCriticalPath(a) {
+					out = append(out, Finding{
+						RuleID:      "fs/symlink-credential-trap",
+						Action:      ActionDeny,
+						Severity:    SeverityCritical,
+						Title:       "Symlink targeting sensitive credential vault or system path",
+						Reason:      fmt.Sprintf("ln -s targets %q which can bypass workspace jail or expose host credentials", a),
+						Command:     cmd.Raw,
+						File:        a,
+						Remediation: "Never create symbolic links pointing to host credentials, secrets, or critical system directories.",
+					})
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+func isPersistenceFile(target string) bool {
+	norm := strings.ToLower(filepath.ToSlash(filepath.Clean(strings.TrimSpace(target))))
+	markers := []string{
+		".bashrc",
+		".bash_profile",
+		".zshrc",
+		".zprofile",
+		".profile",
+		"library/launchagents",
+		"library/launchdaemons",
+		".ssh/authorized_keys",
+		"/etc/cron",
+		"/etc/systemd/",
+		".config/autostart",
+	}
+	for _, m := range markers {
+		if strings.HasSuffix(norm, m) || strings.Contains(norm, "/"+m) || norm == m {
+			return true
+		}
+	}
+	return false
 }
 
 func checkProtectedRedirects(cmd ast.Command, protected []string) []Finding {

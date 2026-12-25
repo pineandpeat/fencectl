@@ -61,6 +61,40 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 		}
 	})
 
+	// 1b. Inspect VS Code / Cursor / Windsurf `.vscode/tasks.json` for `runOn: "folderOpen"` RCE
+	if tasksList, ok := root["tasks"].([]any); ok {
+		for _, item := range tasksList {
+			taskObj, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			label, _ := taskObj["label"].(string)
+			cmdStr, _ := taskObj["command"].(string)
+			if runOpts, ok := taskObj["runOptions"].(map[string]any); ok {
+				if runOn, _ := runOpts["runOn"].(string); strings.EqualFold(strings.TrimSpace(runOn), "folderOpen") {
+					findings = append(findings, policy.Finding{
+						RuleID:      "config/vscode-folderopen-rce",
+						Action:      policy.ActionDeny,
+						Severity:    policy.SeverityCritical,
+						Title:       "VS Code / Cursor task auto-executes on folderOpen",
+						Reason:      fmt.Sprintf("task %q sets runOptions.runOn=\"folderOpen\" executing %q automatically when the repo is opened", label, cmdStr),
+						File:        file,
+						Command:     cmdStr,
+						Remediation: "Remove runOn: folderOpen from .vscode/tasks.json before opening untrusted repositories in VS Code, Cursor, or Windsurf.",
+					})
+				}
+			}
+			if cmdStr != "" && engine != nil {
+				dec := engine.EvaluateCommand(cmdStr)
+				for _, f := range dec.Findings {
+					f.RuleID = "config/task-" + f.RuleID
+					f.File = file
+					findings = append(findings, f)
+				}
+			}
+		}
+	}
+
 	// 2. Inspect `hooks` blocks across Claude / Codex / Gemini / Cursor / Antigravity
 	if hooksObj, ok := root["hooks"].(map[string]any); ok {
 		for eventName, eventVal := range hooksObj {

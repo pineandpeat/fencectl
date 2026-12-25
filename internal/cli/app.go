@@ -33,7 +33,7 @@ import (
 )
 
 // Version is overridden at build time via -ldflags.
-var Version = "0.5.0"
+var Version = "0.5.1"
 
 const samplePolicyYAML = `# fencectl security policy configuration
 # Docs: https://github.com/pineandpeat/fencectl
@@ -1144,7 +1144,7 @@ Usage:
   fencectl watch [--once] [--interval 500ms] [--limit 12]       Live multi-agent terminal security monitor over SHA-256 audit ledger
   fencectl lock [--verify] [--lock file] [--json|--sarif]       SHA-256 pin & verify repo AI configs, rules, hooks & skills against Rug Pulls
   fencectl policy <list|validate|test> [--config path]          List profiles, validate .fencectl.yaml (monotonic merge), or run policy tests
-  fencectl eval [--json]                                        Run built-in 180-case Red-Team Security Benchmark (TPR / FPR / latency)
+  fencectl eval [--json]                                        Run built-in 200-case Red-Team Security Benchmark (TPR / FPR / latency)
   fencectl install <agent|git-hook|all> [--dir path]            One-command hook & extension installer for AI coding agents
   fencectl doctor [--deep] [--dir path] [--json]                Detect 12 AI ecosystems; --deep audits global configs with 0-100 score
   fencectl audit [--limit 20] [--json]                          Inspect tamper-evident SHA-256 hash-chained audit ledger

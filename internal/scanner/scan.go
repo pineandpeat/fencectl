@@ -212,7 +212,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 	if lower == ".github/copilot-instructions.md" || (strings.HasPrefix(lower, ".github/instructions/") && strings.HasSuffix(base, ".md")) {
 		return targetInstruction, "github-copilot"
 	}
-	if lower == ".vscode/mcp.json" {
+	if lower == ".vscode/mcp.json" || lower == ".vscode/tasks.json" {
 		return targetJSONConfig, "vscode/copilot"
 	}
 

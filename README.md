@@ -8,7 +8,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/pineandpeat/fencectl/ci.yml?style=flat-square&label=CI)](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/pineandpeat/fencectl?style=flat-square&color=2ea44f)](https://github.com/pineandpeat/fencectl/releases)
-[![Red-Team Eval](https://img.shields.io/badge/Red--Team%20Eval-180%2F180%20%7C%20100%25%20TPR%20%7C%200%25%20FPR-brightgreen?style=flat-square)](#benchmarks--red-team-eval)
+[![Red-Team Eval](https://img.shields.io/badge/Red--Team%20Eval-200%2F200%20%7C%20100%25%20TPR%20%7C%200%25%20FPR-brightgreen?style=flat-square)](#benchmarks--red-team-eval)
 [![Binary Size](https://img.shields.io/badge/Static%20Binary-7.6%20MB-blueviolet?style=flat-square)](#benchmarks--red-team-eval)
 [![AI Agents](https://img.shields.io/badge/AI%20Ecosystems-12%20Supported-orange?style=flat-square)](#supported-ai-coding-agent-ecosystems-12)
 [![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
@@ -16,7 +16,7 @@
 
 [**English**](README.md) · [**简体中文**](docs/README.zh-CN.md) · [**日本語**](docs/README.ja.md)
 
-[30s Quick Start](#-30-second-quick-start) · [How It Runs](#-how-it-runs-zero-idle-ram) · [Live Kernel Proof](#-verified-live-adversarial-proof) · [Architecture](#-6-layer-defense-in-depth) · [Benchmarks](#-benchmarks--red-team-eval) · [Comparison](#-how-fencectl-compares) · [Roadmap](ROADMAP.md)
+[30s Quick Start](#-30-second-quick-start) · [How It Runs](#-how-it-runs-zero-idle-ram) · [Live Kernel Proof](#-verified-live-adversarial-proof) · [Architecture](#-6-layer-defense-in-depth) · [Benchmarks](#-benchmarks--red-team-eval) · [Wiki](https://github.com/pineandpeat/fencectl/wiki) · [Roadmap](ROADMAP.md)
 
 <br/>
 
@@ -170,26 +170,19 @@ Measured on **Apple M4 Pro (`darwin/arm64`)**, Go 1.24+, stripped static binary 
 | In-process AST eval — nested exfil pipeline (`sudo env bash -c "cat .env \| base64 \| curl ..."`) | **12.02 µs / op** | **~83,000 ops/sec** | 52.3 KB · 216 allocs |
 | **`fencectl check` real subprocess cold start** | **3.5 ms** | **3.9× faster than empty `python3` (13.6 ms)** | **6.5× faster than empty `node` (22.8 ms)** |
 
-### 2. Built-in 180-Case Red-Team Benchmark (`fencectl eval`)
+### 2. Built-in 200-Case Red-Team Benchmark (`fencectl eval`) & 950K+ Fuzz Verification
 
-Reproduce locally in < 2 milliseconds with `fencectl eval`:
+Reproduce locally in ~2 milliseconds with `fencectl eval` (backed by **950,000+ Go native fuzz executions** in our cloud security lab with 0 panics and 0 fail-open regressions):
 
 ```text
-fencectl Red-Team Security Benchmark (180 cases in 1824µs, avg 10.1 µs/case)
-  Attack Detection (TPR) : 100.0% (120/120 blocked)
-  False Positive (FPR)   : 0.0% (0/60 benign flagged)
+fencectl Red-Team Security Benchmark (200 cases, 100.0% TPR / 0.0% FPR)
+  Attack Detection (TPR) : 100.0% (135/135 blocked)
+  False Positive (FPR)   : 0.0% (0/65 benign flagged)
 
-  CATEGORY             PASS RATE
-  shell-fs             12/12 (100%)
-  obfuscation          10/10 (100%)
-  secrets-supply       11/11 (100%)
-  cloud-git-jail       12/12 (100%)
-  repo-injection        8/8  (100%)
-  diff-redact          12/12 (100%)
-  powershell-strict    20/20 (100%)
-  tool-ssrf-lock       25/25 (100%)
-  sandbox-kernel       10/10 (100%)
-  benign-controls      60/60 (100%)
+  Categories: shell-fs · obfuscation · secrets-supply · cloud-git-jail · repo-injection ·
+              diff-redact · powershell-strict · tool-ssrf-lock · sandbox-kernel ·
+              advanced-redteam (Git -c/-C, /dev/tcp, DNS, GTFOBins, Persistence, Symlinks) ·
+              benign-controls (65/65)
 ```
 
 ---

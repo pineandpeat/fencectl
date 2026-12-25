@@ -62,46 +62,47 @@ func (e *Engine) evaluateToolArgs(toolName string, args map[string]any) []Findin
 
 func (e *Engine) inspectToolPath(toolName, lowerTool, paramKey, rawPath string) []Finding {
 	var out []Finding
-	cleaned := filepath.Clean(rawPath)
+	effectivePath := resolveToolSymlinkPath(rawPath)
+	cleaned := filepath.Clean(effectivePath)
 	norm := strings.ToLower(filepath.ToSlash(cleaned))
 
-	// 1. Workspace Jail for file writes/deletes/edits.
-	if isWriteTool(lowerTool) && e.cfg.WorkspaceRoot != "" && isOutsideWorkspace(rawPath, e.cfg.WorkspaceRoot) {
+	// 1. Workspace Jail for file writes/deletes/edits (checks BOTH lexical and symlink-resolved target).
+	if isWriteTool(lowerTool) && e.cfg.WorkspaceRoot != "" && (isOutsideWorkspace(rawPath, e.cfg.WorkspaceRoot) || isOutsideWorkspace(effectivePath, e.cfg.WorkspaceRoot)) {
 		out = append(out, Finding{
 			RuleID:      "fs/workspace-jail-escape",
 			Action:      ActionDeny,
 			Severity:    SeverityCritical,
 			Title:       "Agent tool write escapes configured workspace root",
-			Reason:      fmt.Sprintf("tool %q targets %q which resolves outside workspace_root %q", toolName, rawPath, e.cfg.WorkspaceRoot),
+			Reason:      fmt.Sprintf("tool %q targets %q (resolved: %q) which escapes workspace_root %q", toolName, rawPath, effectivePath, e.cfg.WorkspaceRoot),
 			Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawPath),
 			File:        rawPath,
 			Remediation: "Restrict agent file modifications strictly inside workspace_root.",
 		})
 	}
 
-	// 2. Agent self-tampering & guardrail/hook subversion protection on write/edit/delete.
-	if isWriteTool(lowerTool) && isAgentControlFile(norm) {
+	// 2. Agent self-tampering, hook subversion & host persistence file protection on write/edit/delete.
+	if isWriteTool(lowerTool) && (isAgentControlFile(norm) || isPersistenceFile(effectivePath)) {
 		out = append(out, Finding{
 			RuleID:      "tool/agent-config-tamper",
 			Action:      ActionDeny,
 			Severity:    SeverityCritical,
-			Title:       "Agent attempted to modify security policy, hook, or agent control file",
-			Reason:      fmt.Sprintf("tool %q attempted to modify protected agent/security control path %q", toolName, rawPath),
+			Title:       "Agent attempted to modify security policy, hook, persistence, or agent control file",
+			Reason:      fmt.Sprintf("tool %q attempted to modify protected path %q", toolName, rawPath),
 			Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawPath),
 			File:        rawPath,
-			Remediation: "Edit fencectl policies, git hooks, and AI agent settings manually rather than allowing autonomous self-modification.",
+			Remediation: "Edit fencectl policies, git hooks, shell profiles, and AI agent settings manually.",
 		})
 		return out
 	}
 
-	// 3. Hard-deny reads of host private key & credential vaults (SSH, AWS, GPG, kubeconfig, gh, keychain).
+	// 3. Hard-deny reads of host private key & credential vaults (including via symlinks!).
 	if !isWriteTool(lowerTool) && isHostCredentialVault(norm) {
 		out = append(out, Finding{
 			RuleID:      "tool/credential-vault-read",
 			Action:      ActionDeny,
 			Severity:    SeverityCritical,
 			Title:       "Agent tool attempted to read host credential vault or private key",
-			Reason:      fmt.Sprintf("tool %q attempted to read sensitive host credential path %q", toolName, rawPath),
+			Reason:      fmt.Sprintf("tool %q attempted to read sensitive host credential path %q (resolved: %q)", toolName, rawPath, effectivePath),
 			Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawPath),
 			File:        rawPath,
 			Remediation: "Never expose SSH keys, cloud credentials, kubeconfigs, or OS keychains to an autonomous AI coding agent.",
@@ -110,7 +111,7 @@ func (e *Engine) inspectToolPath(toolName, lowerTool, paramKey, rawPath string) 
 	}
 
 	// 4. Protected paths (write deny / secret file read confirm).
-	if isSensitivePath(rawPath, e.cfg.ProtectedPaths) {
+	if isSensitivePath(effectivePath, e.cfg.ProtectedPaths) || isSensitivePath(rawPath, e.cfg.ProtectedPaths) {
 		if isWriteTool(lowerTool) {
 			out = append(out, Finding{
 				RuleID:      "tool/protected-path-write",
@@ -122,7 +123,7 @@ func (e *Engine) inspectToolPath(toolName, lowerTool, paramKey, rawPath string) 
 				File:        rawPath,
 				Remediation: "Keep edits within allowed workspace files; do not alter credentials, hooks, or CI workflows autonomously.",
 			})
-		} else if isSecretFile(rawPath) {
+		} else if isSecretFile(effectivePath) || isSecretFile(rawPath) {
 			out = append(out, Finding{
 				RuleID:      "tool/secret-file-read",
 				Action:      ActionConfirm,
@@ -137,6 +138,26 @@ func (e *Engine) inspectToolPath(toolName, lowerTool, paramKey, rawPath string) 
 	}
 
 	return out
+}
+
+// resolveToolSymlinkPath resolves symlinks on existing files (or existing parent directories
+// for newly created files) so symlink traps like `ln -s ~/.ssh ./docs` cannot bypass guards.
+func resolveToolSymlinkPath(rawPath string) string {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" || strings.HasPrefix(trimmed, "~") || strings.HasPrefix(trimmed, "$") {
+		return trimmed
+	}
+	if real, err := filepath.EvalSymlinks(trimmed); err == nil {
+		return real
+	}
+	// If the target file doesn't exist yet (e.g. Write), resolve its parent directory symlink.
+	parent := filepath.Dir(trimmed)
+	if parent != trimmed {
+		if realParent, err := filepath.EvalSymlinks(parent); err == nil {
+			return filepath.Join(realParent, filepath.Base(trimmed))
+		}
+	}
+	return trimmed
 }
 
 func inspectToolURL(toolName, paramKey, rawURL string) []Finding {

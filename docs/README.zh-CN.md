@@ -9,7 +9,7 @@
 [![CI](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml/badge.svg)](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/pineandpeat/fencectl?color=2ea44f)](https://github.com/pineandpeat/fencectl/releases)
 [![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
-[![Binary Size](https://img.shields.io/badge/静态单二进制-7.5%20MB-blueviolet)](#性能基准测评)
+[![Binary Size](https://img.shields.io/badge/静态单二进制-7.6%20MB-blueviolet)](#性能基准测评)
 [![Red-Team Eval](https://img.shields.io/badge/红队基准-100%25%20拦截%20%7C%200%25%20误杀-brightgreen)](#性能基准测评)
 [![Agents](https://img.shields.io/badge/AI%20生态兼容-12%20大主流工具-orange)](#全-ai-生态兼容矩阵12-大生态)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE)

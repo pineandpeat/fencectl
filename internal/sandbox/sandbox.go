@@ -1,0 +1,193 @@
+package sandbox
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// Options configures OS-level kernel confinement for an executed command and all child processes.
+type Options struct {
+	WorkspaceRoot       string
+	HomeDir             string
+	TempDir             string
+	NoNet               bool
+	AllowReadExtra      []string
+	AllowWriteExtra     []string
+	DenyReadPaths       []string
+	ProtectedWritePaths []string
+}
+
+// Result captures the execution outcome of a sandboxed command.
+type Result struct {
+	Backend  string `json:"backend"`
+	ExitCode int    `json:"exit_code"`
+}
+
+// DefaultDenyReadSubpaths lists host credential vaults and sensitive directories blocked
+// at the OS kernel level by default (preventing "reads-everything" sandbox bypasses).
+var DefaultDenyReadSubpaths = []string{
+	".ssh",
+	".aws",
+	".gnupg",
+	".kube",
+	".netrc",
+	".npmrc",
+	".pypirc",
+	".config/gh",
+	".config/gcloud",
+	".azure",
+	".docker/config.json",
+	".fencectl",
+	"Library/Keychains",
+	"Library/Application Support/Google/Chrome",
+	"Library/Application Support/Firefox",
+}
+
+// DefaultProtectedWorkspaceSubpaths lists security control files inside the workspace that
+// sandboxed child processes may read (if needed) but NEVER overwrite.
+var DefaultProtectedWorkspaceSubpaths = []string{
+	".git/hooks",
+	".fencectl.yaml",
+	".fencectl.lock",
+	".fencectl.config.lock",
+	".claude/settings.json",
+	".claude/hooks.json",
+	".codex/hooks.json",
+	".codex/config.toml",
+	".gemini/settings.json",
+	".agents/hooks.json",
+	".cursor/hooks.json",
+	".pi/extensions",
+}
+
+// Normalize resolves absolute real paths (evaluating macOS symlinks like /var -> /private/var)
+// and populates hardened default deny-read and protected-write sets.
+func Normalize(opts Options) (Options, error) {
+	out := opts
+	if strings.TrimSpace(out.WorkspaceRoot) == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return out, fmt.Errorf("resolve cwd: %w", err)
+		}
+		out.WorkspaceRoot = wd
+	}
+	absWS, err := resolveRealPath(out.WorkspaceRoot)
+	if err != nil {
+		return out, fmt.Errorf("resolve workspace_root %q: %w", out.WorkspaceRoot, err)
+	}
+	out.WorkspaceRoot = absWS
+
+	if strings.TrimSpace(out.HomeDir) == "" {
+		home, _ := os.UserHomeDir()
+		out.HomeDir = home
+	}
+	if out.HomeDir != "" {
+		if realHome, err := resolveRealPath(out.HomeDir); err == nil {
+			out.HomeDir = realHome
+		}
+	}
+
+	if len(out.DenyReadPaths) == 0 && out.HomeDir != "" {
+		for _, rel := range DefaultDenyReadSubpaths {
+			out.DenyReadPaths = append(out.DenyReadPaths, filepath.Join(out.HomeDir, rel))
+		}
+	} else {
+		var resolved []string
+		for _, p := range out.DenyReadPaths {
+			resolved = append(resolved, expandAndClean(p, out.HomeDir))
+		}
+		out.DenyReadPaths = resolved
+	}
+
+	if len(out.ProtectedWritePaths) == 0 {
+		for _, rel := range DefaultProtectedWorkspaceSubpaths {
+			out.ProtectedWritePaths = append(out.ProtectedWritePaths, filepath.Join(out.WorkspaceRoot, rel))
+		}
+	}
+
+	return out, nil
+}
+
+// BackendName reports which OS kernel sandbox backend is active on the current host.
+func BackendName() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "macos-seatbelt"
+	case "linux":
+		return detectLinuxBackend()
+	default:
+		return "unsupported-" + runtime.GOOS
+	}
+}
+
+// Run executes `argv` inside the native OS kernel sandbox, streaming stdin/stdout/stderr.
+func Run(ctx context.Context, opts Options, argv []string, stdin io.Reader, stdout, stderr io.Writer) (Result, error) {
+	if len(argv) == 0 {
+		return Result{ExitCode: 2}, fmt.Errorf("sandbox: missing command")
+	}
+	norm, err := Normalize(opts)
+	if err != nil {
+		return Result{ExitCode: 2}, err
+	}
+	return runPlatform(ctx, norm, argv, stdin, stdout, stderr)
+}
+
+// RunCaptured executes `argv` inside the sandbox and returns captured stdout/stderr bytes.
+func RunCaptured(ctx context.Context, opts Options, argv []string) (Result, string, string, error) {
+	var outBuf, errBuf bytes.Buffer
+	res, err := Run(ctx, opts, argv, nil, &outBuf, &errBuf)
+	return res, outBuf.String(), errBuf.String(), err
+}
+
+func resolveRealPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real, nil
+	}
+	return abs, nil
+}
+
+func expandAndClean(p, home string) string {
+	trimmed := strings.TrimSpace(p)
+	if strings.HasPrefix(trimmed, "~/") && home != "" {
+		trimmed = filepath.Join(home, trimmed[2:])
+	}
+	if abs, err := resolveRealPath(trimmed); err == nil {
+		return abs
+	}
+	return filepath.Clean(trimmed)
+}
+
+// buildSandboxEnv scopes TMPDIR to the isolated per-run temp directory and, when noNet is
+// enabled, strips proxy variables (HTTP_PROXY/HTTPS_PROXY/ALL_PROXY) so sandboxed processes
+// cannot bounce outbound traffic through a localhost proxy.
+func buildSandboxEnv(base []string, tempDir string, noNet bool) []string {
+	out := make([]string, 0, len(base)+3)
+	for _, kv := range base {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		uk := strings.ToUpper(k)
+		if uk == "TMPDIR" || uk == "TEMP" || uk == "TMP" {
+			continue
+		}
+		if noNet && (uk == "HTTP_PROXY" || uk == "HTTPS_PROXY" || uk == "ALL_PROXY" || uk == "NO_PROXY" || uk == "FTP_PROXY") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	if tempDir != "" {
+		out = append(out, "TMPDIR="+tempDir, "TEMP="+tempDir, "TMP="+tempDir)
+	}
+	return out
+}

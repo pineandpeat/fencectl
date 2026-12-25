@@ -26,13 +26,14 @@ import (
 	"github.com/pineandpeat/fencectl/internal/policy"
 	"github.com/pineandpeat/fencectl/internal/redact"
 	"github.com/pineandpeat/fencectl/internal/redteam"
+	"github.com/pineandpeat/fencectl/internal/sandbox"
 	"github.com/pineandpeat/fencectl/internal/sarif"
 	"github.com/pineandpeat/fencectl/internal/scanner"
 	"github.com/pineandpeat/fencectl/internal/supplychain"
 )
 
 // Version is overridden at build time via -ldflags.
-var Version = "0.4.0"
+var Version = "0.5.0"
 
 const samplePolicyYAML = `# fencectl security policy configuration
 # Docs: https://github.com/pineandpeat/fencectl
@@ -87,6 +88,10 @@ func Run(args []string) int {
 		return runCheck(args[1:])
 	case "exec":
 		return runExec(args[1:])
+	case "sandbox":
+		return runSandbox(args[1:])
+	case "__landlock-exec":
+		return runLandlockChild(args[1:])
 	case "hook":
 		return runHook(args[1:])
 	case "mcp-proxy":
@@ -257,6 +262,8 @@ func runExec(args []string) int {
 	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
 	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
 	redactOut := fs.Bool("redact", false, "redact leaked secrets from stdout/stderr before printing")
+	useSandbox := fs.Bool("sandbox", false, "run inside OS kernel sandbox (macOS Seatbelt / Linux bwrap+Landlock)")
+	noNet := fs.Bool("no-net", false, "block outbound network connections when --sandbox is enabled")
 	nonInteractive := fs.Bool("non-interactive", false, "deny commands requiring confirmation")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -264,7 +271,7 @@ func runExec(args []string) int {
 
 	rest := fs.Args()
 	if len(rest) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: fencectl exec [--profile strict] [--redact] [--workspace dir] -- <command...>")
+		fmt.Fprintln(os.Stderr, "usage: fencectl exec [--sandbox] [--no-net] [--profile strict] [--redact] [--workspace dir] -- <command...>")
 		return 2
 	}
 
@@ -292,18 +299,50 @@ func runExec(args []string) int {
 	}
 
 	start := time.Now()
-	c := exec.Command("sh", "-c", cmdStr)
-	c.Stdin = os.Stdin
 	var outBuf, errBuf bytes.Buffer
+	var stdoutW io.Writer = os.Stdout
+	var stderrW io.Writer = os.Stderr
 	if *redactOut {
-		c.Stdout = &outBuf
-		c.Stderr = &errBuf
-	} else {
-		c.Stdout = os.Stdout
-		c.Stderr = os.Stderr
+		stdoutW = &outBuf
+		stderrW = &errBuf
 	}
 
-	runErr := c.Run()
+	exitCode := 0
+	execArgv := rest
+	if len(rest) == 1 && strings.ContainsAny(rest[0], " \t|&;<>()$`\"'") {
+		execArgv = []string{"sh", "-c", rest[0]}
+	}
+	if *useSandbox {
+		ws := engine.Config().WorkspaceRoot
+		if strings.TrimSpace(*workspace) != "" {
+			ws = *workspace
+		}
+		sbRes, sbErr := sandbox.Run(context.Background(), sandbox.Options{
+			WorkspaceRoot: ws,
+			NoNet:         *noNet,
+		}, execArgv, os.Stdin, stdoutW, stderrW)
+		if sbErr != nil {
+			fmt.Fprintf(os.Stderr, "fencectl sandbox error: %v\n", sbErr)
+			exitCode = sbRes.ExitCode
+			if exitCode == 0 {
+				exitCode = 2
+			}
+		} else {
+			exitCode = sbRes.ExitCode
+		}
+	} else {
+		c := exec.Command(execArgv[0], execArgv[1:]...)
+		c.Stdin = os.Stdin
+		c.Stdout = stdoutW
+		c.Stderr = stderrW
+		if runErr := c.Run(); runErr != nil {
+			if ee, ok := runErr.(*exec.ExitError); ok {
+				exitCode = ee.ExitCode()
+			} else {
+				exitCode = 1
+			}
+		}
+	}
 	elapsedMs := time.Since(start).Milliseconds()
 
 	if *redactOut {
@@ -316,16 +355,112 @@ func runExec(args []string) int {
 		}
 	}
 
-	exitCode := 0
-	if runErr != nil {
-		if ee, ok := runErr.(*exec.ExitError); ok {
-			exitCode = ee.ExitCode()
-		} else {
-			exitCode = 1
+	source := "cli:exec"
+	if *useSandbox {
+		source = "cli:exec:sandbox"
+	}
+	_, _ = ledger.Append(source, dec, elapsedMs, &exitCode)
+	return exitCode
+}
+
+func runSandbox(args []string) int {
+	fs := flag.NewFlagSet("sandbox", flag.ContinueOnError)
+	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
+	workspace := fs.String("workspace", "", "workspace root allowed for writes (defaults to cwd)")
+	noNet := fs.Bool("no-net", false, "block outbound network sockets (allow loopback/unix only)")
+	redactOut := fs.Bool("redact", false, "redact leaked secrets from stdout/stderr")
+	skipAST := fs.Bool("skip-ast", false, "skip pre-execution AST check and enforce OS kernel sandbox only")
+	printProf := fs.Bool("print-profile", false, "print generated OS sandbox profile and exit")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 2
+	}
+
+	ws := engine.Config().WorkspaceRoot
+	if strings.TrimSpace(*workspace) != "" {
+		ws = *workspace
+	}
+	opts := sandbox.Options{
+		WorkspaceRoot: ws,
+		NoNet:         *noNet,
+	}
+
+	if *printProf {
+		norm, err := sandbox.Normalize(opts)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sandbox profile error: %v\n", err)
+			return 2
+		}
+		fmt.Printf("# Backend: %s\n", sandbox.BackendName())
+		fmt.Print(sandbox.BuildSeatbeltProfile(norm))
+		return 0
+	}
+
+	argv := fs.Args()
+	if len(argv) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: fencectl sandbox [--workspace dir] [--no-net] [--redact] [--print-profile] -- <cmd...>")
+		return 2
+	}
+
+	cmdStr := strings.Join(argv, " ")
+	var dec policy.Decision
+	if *skipAST {
+		dec = policy.Decision{Action: policy.ActionAllow, Command: cmdStr}
+	} else {
+		dec = engine.EvaluateCommand(cmdStr)
+		if dec.Action == policy.ActionDeny {
+			_, _ = ledger.Append("cli:sandbox", dec, 0, nil)
+			printDecision(os.Stderr, dec, 0)
+			return 10
 		}
 	}
-	_, _ = ledger.Append("cli:exec", dec, elapsedMs, &exitCode)
+
+	start := time.Now()
+	var outBuf, errBuf bytes.Buffer
+	var stdoutW io.Writer = os.Stdout
+	var stderrW io.Writer = os.Stderr
+	if *redactOut {
+		stdoutW = &outBuf
+		stderrW = &errBuf
+	}
+
+	res, sbErr := sandbox.Run(context.Background(), opts, argv, os.Stdin, stdoutW, stderrW)
+	elapsedMs := time.Since(start).Milliseconds()
+
+	if *redactOut {
+		outRes := redact.Text(outBuf.String())
+		errRes := redact.Text(errBuf.String())
+		_, _ = io.WriteString(os.Stdout, outRes.Text)
+		_, _ = io.WriteString(os.Stderr, errRes.Text)
+		if outRes.Total+errRes.Total > 0 {
+			fmt.Fprintf(os.Stderr, "fencectl: redacted %d secret(s) from sandboxed output\n", outRes.Total+errRes.Total)
+		}
+	}
+
+	if sbErr != nil {
+		fmt.Fprintf(os.Stderr, "fencectl sandbox error (%s): %v\n", res.Backend, sbErr)
+	}
+	exitCode := res.ExitCode
+	_, _ = ledger.Append("cli:sandbox:"+res.Backend, dec, elapsedMs, &exitCode)
 	return exitCode
+}
+
+func runLandlockChild(args []string) int {
+	if len(args) < 3 || args[1] != "--" {
+		fmt.Fprintln(os.Stderr, "internal error: invalid __landlock-exec args")
+		return 2
+	}
+	if err := sandbox.ApplyLandlockAndExec(args[0], args[2:]); err != nil {
+		fmt.Fprintf(os.Stderr, "fencectl landlock error: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 func runWatch(args []string) int {
@@ -999,7 +1134,8 @@ func printUsage(w io.Writer) {
 Usage:
   fencectl scan [dir] [--json] [--sarif]                        Audit repo configs, hooks, rules, skills & MCP across 12 AI ecosystems
   fencectl check [--profile p] [--workspace dir] [--json] <cmd> AST-evaluate a command (constant propagation, PowerShell, jail, supply-chain)
-  fencectl exec [--profile p] [--redact] [--workspace d] -- cmd Guard & execute a command with real-time secret output redaction
+  fencectl exec [--sandbox] [--no-net] [--redact] -- <cmd...>   Guard & execute a command (with optional OS kernel sandbox & secret redaction)
+  fencectl sandbox [--workspace d] [--no-net] [--redact] -- cmd Run command inside OS kernel sandbox (macOS Seatbelt / Linux bwrap+Landlock)
   fencectl hook <agent> [--profile p] [--workspace dir]         Native hook handler (claude|codex|gemini|antigravity|cursor|pi|opencode|generic)
   fencectl mcp-proxy [--redact=true] [--name id] -- <cmd...>    MCP firewall: tools/call guard, shadowing/poisoning scan, SHA-256 lock & redaction
   fencectl diff-gate [--staged|--base ref|--stdin]              Block secrets, test tampering (.skip/@ts-ignore), and TLS regressions
@@ -1008,7 +1144,7 @@ Usage:
   fencectl watch [--once] [--interval 500ms] [--limit 12]       Live multi-agent terminal security monitor over SHA-256 audit ledger
   fencectl lock [--verify] [--lock file] [--json|--sarif]       SHA-256 pin & verify repo AI configs, rules, hooks & skills against Rug Pulls
   fencectl policy <list|validate|test> [--config path]          List profiles, validate .fencectl.yaml (monotonic merge), or run policy tests
-  fencectl eval [--json]                                        Run built-in 165-case Red-Team Security Benchmark (TPR / FPR / latency)
+  fencectl eval [--json]                                        Run built-in 180-case Red-Team Security Benchmark (TPR / FPR / latency)
   fencectl install <agent|git-hook|all> [--dir path]            One-command hook & extension installer for AI coding agents
   fencectl doctor [--deep] [--dir path] [--json]                Detect 12 AI ecosystems; --deep audits global configs with 0-100 score
   fencectl audit [--limit 20] [--json]                          Inspect tamper-evident SHA-256 hash-chained audit ledger

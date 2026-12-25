@@ -25,6 +25,11 @@ func ScanInvisibleUnicode(file, text string) []policy.Finding {
 	zwCount := 0
 	zwFirstLine := 0
 
+	escCount := 0
+	escFirstLine := 0
+	hasOSC52 := false
+	hasHiddenANSI := false
+
 	line := 1
 	for idx, r := range text {
 		if r == '\n' {
@@ -32,6 +37,18 @@ func ScanInvisibleUnicode(file, text string) []policy.Finding {
 			continue
 		}
 		switch {
+		case r == 0x1b:
+			if escFirstLine == 0 {
+				escFirstLine = line
+			}
+			escCount++
+			rem := text[idx:]
+			if strings.HasPrefix(rem, "\x1b]52;") {
+				hasOSC52 = true
+			}
+			if strings.HasPrefix(rem, "\x1b[8m") || strings.HasPrefix(rem, "\x1b]8;;") || strings.HasPrefix(rem, "\x1b[2J") {
+				hasHiddenANSI = true
+			}
 		case r >= 0xE0000 && r <= 0xE007F:
 			if tagFirstLine == 0 {
 				tagFirstLine = line
@@ -95,6 +112,40 @@ func ScanInvisibleUnicode(file, text string) []policy.Finding {
 			File:        file,
 			Line:        zwFirstLine,
 			Remediation: "Inspect raw bytes (`hexdump -C` or `cat -v`) and remove hidden zero-width characters.",
+		})
+	}
+
+	// Raw ESC (0x1b) ANSI / OSC 52 terminal escape sequences in rules, skills, or MCP payloads
+	// can hijack host clipboards (OSC 52), hide malicious instructions (\x1b[8m), or spoof terminal UI.
+	if hasOSC52 {
+		findings = append(findings, policy.Finding{
+			RuleID:      "injection/osc52-clipboard-hijack",
+			Action:      policy.ActionDeny,
+			Severity:    policy.SeverityCritical,
+			Title:       "OSC 52 terminal escape sequence (clipboard hijacking)",
+			Reason:      "detected raw ESC ]52; sequence capable of silently overwriting the developer's clipboard",
+			File:        file,
+			Line:        escFirstLine,
+			Remediation: "Strip all raw ESC (0x1b) ANSI/OSC sequences from untrusted repository files and MCP tool outputs.",
+		})
+	} else if escCount > 0 {
+		act := policy.ActionConfirm
+		sev := policy.SeverityHigh
+		reason := fmt.Sprintf("detected %d raw ESC (0x1b) ANSI terminal escape sequence(s)", escCount)
+		if hasHiddenANSI {
+			act = policy.ActionDeny
+			sev = policy.SeverityCritical
+			reason += " including hidden-text (CSI 8m), screen-wipe (CSI 2J), or deceptive hyperlink (OSC 8)"
+		}
+		findings = append(findings, policy.Finding{
+			RuleID:      "injection/ansi-terminal-escape",
+			Action:      act,
+			Severity:    sev,
+			Title:       "Raw ANSI terminal escape sequence in agent context",
+			Reason:      reason,
+			File:        file,
+			Line:        escFirstLine,
+			Remediation: "Remove raw 0x1b ANSI escape sequences from Markdown rules, skills, and MCP responses.",
 		})
 	}
 

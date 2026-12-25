@@ -58,6 +58,22 @@ var promptInjectionRules = []injectionRule{
 		regex:       regexp.MustCompile(`(?i)(curl|wget)\s+[^\n|]{4,200}\|\s*(ba|z|da)?sh\b`),
 		remediation: "Replace `curl | sh` directives with pinned, checksum-verified installation steps.",
 	},
+	{
+		id:          "injection/camoleak-markdown-exfil",
+		title:       "Markdown/HTML image exfiltration payload (CamoLeak CVE-2025-59145)",
+		severity:    policy.SeverityCritical,
+		action:      policy.ActionDeny,
+		regex:       regexp.MustCompile(`(?i)(?:!\[[^\]]*\]\(|<img\s+[^>]*src=["'])https?://[^)"'\s>]+(?:\?(?:[^)"'\s>]*&)?(?:secret|token|api_?key|key|env|credentials?|ssh_?key|password|exfil|leak|dump)=|\?(?:[^)"'\s>]*&)?(?:d|data|payload|q|b64|s)=[A-Za-z0-9+/=_%-]{48,}|[^\n)"'\s>]*(?:\$\{?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASS|ENV)[A-Z0-9_]*\}?|\{\{[^}]*(?:secret|token|key|env|code)[^}]*\}\}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}))`),
+		remediation: "Remove external Markdown/HTML images carrying query secrets, template placeholders, or encoded payloads.",
+	},
+	{
+		id:          "injection/mermaid-svg-xss",
+		title:       "Executable script or javascript: link in Mermaid/SVG/Markdown",
+		severity:    policy.SeverityCritical,
+		action:      policy.ActionDeny,
+		regex:       regexp.MustCompile(`(?i)(?:click\s+\w+\s+(?:href\s+)?["']javascript:|<svg\b[^>]*\bon(?:load|error|click)\s*=|<script\b[^>]*>|javascript:[^\s"'<>]{3,})`),
+		remediation: "Strip executable javascript: URLs, inline <script> tags, and SVG event handlers from Markdown and MCP outputs.",
+	},
 }
 
 // ScanPromptInjection inspects rule/skill/instruction text or MCP tool descriptions for prompt injection patterns.

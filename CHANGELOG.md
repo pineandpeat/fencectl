@@ -2,6 +2,13 @@
 
 All notable changes to `fencectl` are documented here. See [ROADMAP.md](ROADMAP.md) for upcoming milestones (`v0.6.0` → `v1.0.0`).
 
+## [v0.7.0] - 2026-12-25 — Streamable HTTP/SSE MCP Firewall, Response Injection & ANSI/CamoLeak Shield
+- **Streamable HTTP / SSE MCP Proxy (`fencectl mcp-proxy --upstream https://... --listen 127.0.0.1:8787`)** ([#3](https://github.com/pineandpeat/fencectl/issues/3)): Full local firewall for remote HTTP/SSE MCP servers inspecting both JSON-RPC responses and `text/event-stream` SSE `data:` frames.
+- **MCP OAuth Discovery & Redirect Guard** (`CVE-2025-6514`, `CVE-2026-51994`): Inspects `WWW-Authenticate` (`resource_metadata`, `authorization_uri`) and `Location` headers to block shell metacharacter command injection, disallowed schemes, and cloud metadata / private-IP SSRF.
+- **MCP Server→Client Protocol Firewall**: Hard-denies unauthorized `sampling/createMessage` (`mcp/server-sampling-blocked`) and `elicitation/create` (`mcp/server-elicitation-blocked`) by default, alerts on `notifications/tools/list_changed`, enforces `--read-only` mode, and caps response size (`--max-response-bytes`).
+- **Tool & Resource Response Indirect Prompt-Injection Firewall**: Scans `tools/call` and `resources/read` payloads for hidden Unicode Tag smuggling, BiDi Trojan Source, prompt-injection directives, CamoLeak Markdown/HTML image exfiltration (`CVE-2025-59145`), Mermaid/SVG `javascript:` XSS, and raw `0x1b` ANSI / OSC 52 clipboard hijacking.
+- **250-Case Red-Team Benchmark (`fencectl eval`)**: 176 attacks + 74 benign controls (**100.0% TPR / 0.0% FPR**).
+
 ## [v0.6.0] - 2026-12-25 — Stateful Defense, Env Poisoning & CBSE Workspace Protection
 - **Escalation Circuit-Breaker (`fencectl unlock`)** ([#1](https://github.com/pineandpeat/fencectl/issues/1)): Automatically locks down a session (`state/session-lockdown`) after 3 DENY events within 60 seconds, blocking all further mutating and network calls until a human inspects `fencectl audit` and runs `fencectl unlock`.
 - **Cross-Step Secret Taint Tracking** ([#1](https://github.com/pineandpeat/fencectl/issues/1)): Tracks when an agent session accesses sensitive files or credentials (`.env`, `.ssh/*`, `.aws/credentials`) and automatically denies subsequent outbound network/MCP egress (`state/tainted-egress-blocked`) during the taint window.

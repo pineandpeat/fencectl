@@ -34,7 +34,7 @@ import (
 )
 
 // Version is overridden at build time via -ldflags.
-var Version = "0.6.0"
+var Version = "0.7.0"
 
 const samplePolicyYAML = `# fencectl security policy configuration
 # Docs: https://github.com/pineandpeat/fencectl
@@ -825,14 +825,20 @@ func runMCPProxy(args []string) int {
 	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
 	name := fs.String("name", "", "server identifier for .fencectl.lock rug-pull pinning")
 	lockPath := fs.String("lock", "", "override lockfile path (defaults to .fencectl.lock)")
-	strictConfirm := fs.Bool("strict-confirm", true, "block tools/call requiring confirmation in headless stdio mode")
+	upstreamURL := fs.String("upstream", "", "remote Streamable HTTP/SSE MCP server URL (switches to HTTP proxy mode)")
+	listenAddr := fs.String("listen", "127.0.0.1:8787", "local listen address for HTTP/SSE MCP proxy mode")
+	strictConfirm := fs.Bool("strict-confirm", true, "block tools/call requiring confirmation in headless mode")
 	redactOut := fs.Bool("redact", true, "redact leaked secrets from upstream MCP server responses")
+	readOnly := fs.Bool("read-only", false, "deny mutating MCP tools/call operations (write/edit/delete/exec/push)")
+	allowSampling := fs.Bool("allow-sampling", false, "allow MCP server->client sampling/createMessage requests")
+	allowElicitation := fs.Bool("allow-elicitation", false, "allow MCP server->client elicitation/create requests")
+	maxRespBytes := fs.Int("max-response-bytes", 1024*1024, "maximum MCP response size in bytes")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	upstream := fs.Args()
-	if len(upstream) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: fencectl mcp-proxy [--name server-id] [--redact=true] [--lock .fencectl.lock] -- <upstream-mcp-cmd...>")
+	if strings.TrimSpace(*upstreamURL) == "" && len(upstream) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: fencectl mcp-proxy [--read-only] [--upstream https://... --listen 127.0.0.1:8787] [--name id] -- <upstream-mcp-cmd...>")
 		return 2
 	}
 
@@ -848,13 +854,34 @@ func runMCPProxy(args []string) int {
 	}
 
 	p := &mcpguard.Proxy{
-		ServerKey:     *name,
-		Engine:        engine,
-		Ledger:        ledger,
-		LockPath:      lp,
-		StrictConfirm: *strictConfirm,
-		RedactOutput:  *redactOut,
+		ServerKey:        *name,
+		Engine:           engine,
+		Ledger:           ledger,
+		LockPath:         lp,
+		StrictConfirm:    *strictConfirm,
+		RedactOutput:     *redactOut,
+		ReadOnly:         *readOnly,
+		AllowSampling:    *allowSampling,
+		AllowElicitation: *allowElicitation,
+		MaxResponseBytes: *maxRespBytes,
 	}
+
+	if strings.TrimSpace(*upstreamURL) != "" {
+		hp := &mcpguard.HTTPProxy{
+			UpstreamURL: strings.TrimSpace(*upstreamURL),
+			ListenAddr:  *listenAddr,
+			Proxy:       p,
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		fmt.Fprintf(os.Stderr, "fencectl mcp-proxy (HTTP/SSE) listening on http://%s -> %s (read_only=%v)\n", hp.ListenAddr, hp.UpstreamURL, *readOnly)
+		if err := hp.ListenAndServe(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "fencectl mcp-proxy http error: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
 	if err := p.Run(context.Background(), os.Stdin, os.Stdout, os.Stderr, upstream); err != nil {
 		fmt.Fprintf(os.Stderr, "fencectl mcp-proxy error: %v\n", err)
 		return 1
@@ -1180,7 +1207,7 @@ Usage:
   fencectl exec [--sandbox] [--no-net] [--redact] -- <cmd...>   Guard & execute a command (with optional OS kernel sandbox & secret redaction)
   fencectl sandbox [--workspace d] [--no-net] [--redact] -- cmd Run command inside OS kernel sandbox (macOS Seatbelt / Linux bwrap+Landlock)
   fencectl hook <agent> [--profile p] [--workspace dir]         Native hook handler (claude|codex|gemini|antigravity|cursor|pi|opencode|generic)
-  fencectl mcp-proxy [--redact=true] [--name id] -- <cmd...>    MCP firewall: tools/call guard, shadowing/poisoning scan, SHA-256 lock & redaction
+  fencectl mcp-proxy [--upstream url] [--read-only] -- <cmd...> MCP firewall (stdio + HTTP/SSE): tool/response injection, sampling & rug-pulls
   fencectl diff-gate [--staged|--base ref|--stdin]              Block secrets, test tampering (.skip/@ts-ignore), and TLS regressions
   fencectl supply-chain [--verify-registry] <npm|pypi> <pkg...> Offline typosquatting + live registry check for hallucinated/new packages
   fencectl redact [--json]                                      Redact leaked API keys, tokens, DB URIs, and private keys from stdin
@@ -1188,7 +1215,7 @@ Usage:
   fencectl unlock [--session id|--all]                          Clear escalation circuit-breaker lockdown & cross-step secret taint
   fencectl lock [--verify] [--lock file] [--json|--sarif]       SHA-256 pin & verify repo AI configs, rules, hooks & skills against Rug Pulls
   fencectl policy <list|validate|test> [--config path]          List profiles, validate .fencectl.yaml (monotonic merge), or run policy tests
-  fencectl eval [--json]                                        Run built-in 230-case Red-Team Security Benchmark (TPR / FPR / latency)
+  fencectl eval [--json]                                        Run built-in 250-case Red-Team Security Benchmark (TPR / FPR / latency)
   fencectl install <agent|git-hook|all> [--dir path]            One-command hook & extension installer for AI coding agents
   fencectl doctor [--deep] [--dir path] [--json]                Detect 12 AI ecosystems; --deep audits global configs with 0-100 score
   fencectl audit [--limit 20] [--json]                          Inspect tamper-evident SHA-256 hash-chained audit ledger

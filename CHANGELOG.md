@@ -2,6 +2,14 @@
 
 All notable changes to `fencectl` are documented here. See [ROADMAP.md](ROADMAP.md) for upcoming milestones (`v0.6.0` → `v1.0.0`).
 
+## [v0.5.2] - 2026-12-25 — Real-World 2025–2026 CVE Hardening & Windows Parity
+- **ANSI-C `$'\x..'` Decoding & Process Substitution AST Defense** (`CVE-2025-58764`, `CVE-2026-24887`): Decodes Bash ANSI-C `$'\x72\x6d'` escapes and blocks `bash <(curl ...)` / `source <(wget ...)`.
+- **DuneSlide `cwd` / `working_directory` Workspace Jail** (`CVE-2026-50548`, `CVE-2026-50549`): Blocks hostile `cwd`/`working_directory` escapes and rebases relative paths safely.
+- **CurXecute, MCPoison, IDEsaster & Cursor Git Escape Protection** (`CVE-2025-54135`, `CVE-2025-54136`, `CVE-2025-53773`, `CVE-2026-26268`): Protects `.mcp.json`, `.cursor/mcp.json`, `.vscode/settings.json`, `.vscode/tasks.json`, `*.code-workspace`, `.git/config`, `.gitmodules`, `.gitattributes` across both hooks and OS sandbox; extends `scan` to `.claude/agents/*.md`, `.claude/commands/*.md`, `.vscode/settings.json`, `*.code-workspace`.
+- **Sandbox Unix-Socket & Env Containment** (`CVE-2026-59723`): Blocks `/var/run/docker.sock` and `$SSH_AUTH_SOCK` in Seatbelt profiles and strips `SSH_AUTH_SOCK`/`DOCKER_HOST`/`LD_PRELOAD`/`DYLD_INSERT_LIBRARIES`/`BASH_ENV`/`PROMPT_COMMAND` from sandboxed child env.
+- **DNS-Rebinding SSRF & Windows Cross-Platform Parity**: Blocks `*.nip.io`, `*.sslip.io`, `*.localtest.me` SSRF + fixes Windows backslash/POSIX path handling (`windows-latest` 215/215 green).
+- **215-Case Red-Team Benchmark (`fencectl eval`)**: 147 attacks + 68 benign controls (**100.0% TPR / 0.0% FPR**).
+
 ## [v0.5.1] - 2026-12-25 — Cloud Torture Lab & Red-Team Security Hardening
 ### Security Fixes & Hardening (12 Real-World Bypass & Concurrency Fixes)
 - **Git `-C` / `-c` Bypasses & Config RCE**: Resolved real Git subcommands past global flags (`git -C . push --force`, `git -c user.name=x commit --no-verify`) and hard-denied `git -c core.hooksPath=...`, `core.sshCommand=...`, `core.fsmonitor=...`, `core.pager=...`, `credential.helper=...`.

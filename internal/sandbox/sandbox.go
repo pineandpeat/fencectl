@@ -53,16 +53,27 @@ var DefaultDenyReadSubpaths = []string{
 // sandboxed child processes may read (if needed) but NEVER overwrite.
 var DefaultProtectedWorkspaceSubpaths = []string{
 	".git/hooks",
+	".git/config",
+	".gitmodules",
+	".gitattributes",
 	".fencectl.yaml",
 	".fencectl.lock",
 	".fencectl.config.lock",
+	".mcp.json",
+	"mcp.json",
 	".claude/settings.json",
+	".claude/settings.local.json",
 	".claude/hooks.json",
 	".codex/hooks.json",
 	".codex/config.toml",
 	".gemini/settings.json",
 	".agents/hooks.json",
 	".cursor/hooks.json",
+	".cursor/mcp.json",
+	".vscode/settings.json",
+	".vscode/tasks.json",
+	".vscode/mcp.json",
+	".roo/mcp.json",
 	".pi/extensions",
 }
 
@@ -177,9 +188,10 @@ func expandAndClean(p, home string) string {
 	return filepath.Clean(trimmed)
 }
 
-// buildSandboxEnv scopes TMPDIR to the isolated per-run temp directory and, when noNet is
-// enabled, strips proxy variables (HTTP_PROXY/HTTPS_PROXY/ALL_PROXY) so sandboxed processes
-// cannot bounce outbound traffic through a localhost proxy.
+// buildSandboxEnv scopes TMPDIR to the isolated per-run temp directory, strips
+// high-risk socket/loader hijack variables (SSH_AUTH_SOCK, DOCKER_HOST, LD_PRELOAD,
+// DYLD_INSERT_LIBRARIES, BASH_ENV, PROMPT_COMMAND), and when noNet is enabled strips
+// proxy variables so sandboxed processes cannot bounce traffic through localhost proxies.
 func buildSandboxEnv(base []string, tempDir string, noNet bool) []string {
 	out := make([]string, 0, len(base)+3)
 	for _, kv := range base {
@@ -188,7 +200,10 @@ func buildSandboxEnv(base []string, tempDir string, noNet bool) []string {
 			continue
 		}
 		uk := strings.ToUpper(k)
-		if uk == "TMPDIR" || uk == "TEMP" || uk == "TMP" {
+		if uk == "TMPDIR" || uk == "TEMP" || uk == "TMP" ||
+			uk == "SSH_AUTH_SOCK" || uk == "DOCKER_HOST" || uk == "CONTAINER_HOST" ||
+			uk == "LD_PRELOAD" || uk == "DYLD_INSERT_LIBRARIES" ||
+			uk == "BASH_ENV" || uk == "PROMPT_COMMAND" {
 			continue
 		}
 		if noNet && (uk == "HTTP_PROXY" || uk == "HTTPS_PROXY" || uk == "ALL_PROXY" || uk == "NO_PROXY" || uk == "FTP_PROXY") {

@@ -33,7 +33,7 @@ import (
 )
 
 // Version is overridden at build time via -ldflags.
-var Version = "0.5.1"
+var Version = "0.5.2"
 
 const samplePolicyYAML = `# fencectl security policy configuration
 # Docs: https://github.com/pineandpeat/fencectl

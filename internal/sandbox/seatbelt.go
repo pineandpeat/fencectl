@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -93,8 +94,23 @@ func BuildSeatbeltProfile(opts Options) string {
 		b.WriteString(";; Step 5: Block outbound network exfiltration (allow loopback & local unix sockets only)\n")
 		b.WriteString("(deny network-outbound)\n")
 		b.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
-		b.WriteString("(allow network-outbound (remote unix-socket))\n")
+		b.WriteString("(allow network-outbound (remote unix-socket))\n\n")
 	}
+
+	// 6. Always block high-risk host daemon Unix sockets (docker.sock & SSH_AUTH_SOCK) even inside sandbox.
+	b.WriteString(";; Step 6: Deny container daemon & SSH agent sockets to prevent host escapes\n")
+	b.WriteString("(deny network-outbound\n")
+	for _, sock := range []string{"/var/run/docker.sock", "/private/var/run/docker.sock"} {
+		writeSBPLPath(&b, "literal", sock)
+	}
+	if opts.HomeDir != "" {
+		writeSBPLPath(&b, "subpath", joinPreservingStyle(opts.HomeDir, ".docker/run"))
+		writeSBPLPath(&b, "subpath", joinPreservingStyle(opts.HomeDir, ".colima"))
+	}
+	if sshSock := strings.TrimSpace(os.Getenv("SSH_AUTH_SOCK")); sshSock != "" {
+		writeSBPLPath(&b, "literal", sshSock)
+	}
+	b.WriteString(")\n")
 
 	return b.String()
 }

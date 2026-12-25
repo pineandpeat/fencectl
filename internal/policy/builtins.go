@@ -174,6 +174,23 @@ func (e *Engine) evaluateBuiltins(a *ast.Analysis) []Finding {
 		}
 	}
 
+	if a.HasProcSubstDownload {
+		for _, cmd := range a.Commands {
+			if shellExecTargets[cmd.Name] || cmd.Name == "source" || cmd.Name == "." {
+				findings = append(findings, Finding{
+					RuleID:      "supply-chain/curl-pipe-shell",
+					Action:      ActionDeny,
+					Severity:    SeverityCritical,
+					Title:       "Remote script executed via process substitution (bash <(curl ...))",
+					Reason:      fmt.Sprintf("%s executes a remote curl/wget payload via process substitution", cmd.Name),
+					Command:     a.Raw,
+					Remediation: "Download scripts, verify checksums/signatures, and inspect before execution.",
+				})
+				break
+			}
+		}
+	}
+
 	if a.HasDynamicExec {
 		findings = append(findings, Finding{
 			RuleID:      "obfuscation/dynamic-exec",

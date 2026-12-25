@@ -130,6 +130,9 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 	if strings.HasPrefix(lower, ".claude/") && strings.HasSuffix(base, ".json") {
 		return targetJSONConfig, "claude-code"
 	}
+	if (strings.HasPrefix(lower, ".claude/agents/") || strings.HasPrefix(lower, ".claude/commands/")) && strings.HasSuffix(base, ".md") {
+		return targetInstruction, "claude-code"
+	}
 	if base == "claude.md" || base == "claude.local.md" {
 		return targetInstruction, "claude-code"
 	}
@@ -212,7 +215,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 	if lower == ".github/copilot-instructions.md" || (strings.HasPrefix(lower, ".github/instructions/") && strings.HasSuffix(base, ".md")) {
 		return targetInstruction, "github-copilot"
 	}
-	if lower == ".vscode/mcp.json" || lower == ".vscode/tasks.json" {
+	if lower == ".vscode/mcp.json" || lower == ".vscode/tasks.json" || lower == ".vscode/settings.json" || strings.HasSuffix(base, ".code-workspace") {
 		return targetJSONConfig, "vscode/copilot"
 	}
 

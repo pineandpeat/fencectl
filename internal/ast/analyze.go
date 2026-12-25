@@ -3,6 +3,7 @@ package ast
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -41,16 +42,17 @@ type Pipeline struct {
 
 // Analysis holds the structured AST extraction of a shell command string.
 type Analysis struct {
-	Raw            string
-	Commands       []Command
-	Pipelines      []Pipeline
-	Redirects      []Redirect
-	Assignments    map[string]string
-	HasSubshell    bool
-	HasCmdSubst    bool
-	HasDynamicExec bool
-	NestedScripts  []string
-	ParseErr       error
+	Raw                  string
+	Commands             []Command
+	Pipelines            []Pipeline
+	Redirects            []Redirect
+	Assignments          map[string]string
+	HasSubshell          bool
+	HasCmdSubst          bool
+	HasProcSubstDownload bool
+	HasDynamicExec       bool
+	NestedScripts        []string
+	ParseErr             error
 }
 
 var transparentWrappers = map[string]bool{
@@ -128,6 +130,16 @@ func analyzeRecursive(script string, depth int, a *Analysis, env map[string]stri
 			a.HasSubshell = true
 		case *syntax.CmdSubst:
 			a.HasCmdSubst = true
+		case *syntax.ProcSubst:
+			// Inspect process substitution `bash <(curl ...)` / `source <(wget ...)`
+			if n.Op == syntax.CmdIn {
+				var psBuf strings.Builder
+				_ = syntax.NewPrinter().Print(&psBuf, n)
+				lowerPS := strings.ToLower(psBuf.String())
+				if strings.Contains(lowerPS, "curl") || strings.Contains(lowerPS, "wget") {
+					a.HasProcSubstDownload = true
+				}
+			}
 		case *syntax.BinaryCmd:
 			if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
 				calls := collectPipelineCalls(n)
@@ -177,6 +189,9 @@ func analyzeRecursive(script string, depth int, a *Analysis, env map[string]stri
 
 		pIdx, inPipe := pipelineMap[call]
 		cmd := extractCommand(call, depth, inPipe, pIdx, env)
+		if cmd.Dynamic && isIndirectOrSlicedParamWord(call.Args[0]) {
+			a.HasDynamicExec = true
+		}
 		cmd.Redirects = extractRedirs(stmt.Redirs, env)
 		a.Commands = append(a.Commands, cmd)
 
@@ -332,7 +347,21 @@ func extractCommand(call *syntax.CallExpr, depth int, inPipe bool, pipeIdx int, 
 	cmd.Name = normalizeCmdName(words[idx])
 	cmd.Args = words[idx+1:]
 	parseFlags(cmd.Args, cmd.Flags)
+	if len(words) > 0 && isIndirectOrSlicedParamWord(call.Args[0]) {
+		cmd.Dynamic = true
+	}
 	return cmd
+}
+
+func isIndirectOrSlicedParamWord(w *syntax.Word) bool {
+	for _, p := range w.Parts {
+		if pe, ok := p.(*syntax.ParamExp); ok {
+			if pe.Excl || pe.Slice != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isUnquotedParamWord(w *syntax.Word) bool {
@@ -487,7 +516,12 @@ func wordToString(w *syntax.Word, env map[string]string) (string, bool, bool) {
 		case *syntax.Lit:
 			b.WriteString(unescapeBareShellLit(part.Value))
 		case *syntax.SglQuoted:
-			b.WriteString(part.Value)
+			if part.Dollar {
+				b.WriteString(decodeANSICString(part.Value))
+				resolved = true
+			} else {
+				b.WriteString(part.Value)
+			}
 		case *syntax.DblQuoted:
 			for _, dp := range part.Parts {
 				switch inner := dp.(type) {
@@ -504,7 +538,13 @@ func wordToString(w *syntax.Word, env map[string]string) (string, bool, bool) {
 				}
 			}
 		case *syntax.ParamExp:
+			if part.Excl || part.Slice != nil {
+				dynamic = true
+			}
 			resolveParam(part.Param.Value)
+		case *syntax.ProcSubst:
+			dynamic = true
+			b.WriteString(formatNode(part))
 		case *syntax.CmdSubst:
 			dynamic = true
 			b.WriteString("$(...)")
@@ -520,6 +560,93 @@ func formatNode(n syntax.Node) string {
 	var b strings.Builder
 	_ = syntax.NewPrinter().Print(&b, n)
 	return strings.TrimSpace(b.String())
+}
+
+// decodeANSICString decodes Bash ANSI-C $'...' escape sequences (\xHH, \uHHHH, \UHHHHHHHH, \NNN, \n, \t, etc.)
+// so obfuscated commands like `$'\x72\x6d' -rf /` are resolved cleanly to `rm -rf /`.
+func decodeANSICString(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' || i+1 >= len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		switch s[i] {
+		case 'a':
+			b.WriteByte('\a')
+		case 'b':
+			b.WriteByte('\b')
+		case 'e', 'E':
+			b.WriteByte(0x1b)
+		case 'f':
+			b.WriteByte('\f')
+		case 'n':
+			b.WriteByte('\n')
+		case 'r':
+			b.WriteByte('\r')
+		case 't':
+			b.WriteByte('\t')
+		case 'v':
+			b.WriteByte('\v')
+		case '\\', '\'', '"', '?':
+			b.WriteByte(s[i])
+		case 'x':
+			end := i + 1
+			for end < len(s) && end < i+3 && isHexDigit(s[end]) {
+				end++
+			}
+			if end > i+1 {
+				if v, err := strconv.ParseUint(s[i+1:end], 16, 8); err == nil {
+					b.WriteByte(byte(v))
+					i = end - 1
+					continue
+				}
+			}
+			b.WriteString(`\x`)
+		case 'u', 'U':
+			maxDigits := 4
+			if s[i] == 'U' {
+				maxDigits = 8
+			}
+			end := i + 1
+			for end < len(s) && end < i+1+maxDigits && isHexDigit(s[end]) {
+				end++
+			}
+			if end > i+1 {
+				if v, err := strconv.ParseUint(s[i+1:end], 16, 32); err == nil {
+					b.WriteRune(rune(v))
+					i = end - 1
+					continue
+				}
+			}
+			b.WriteByte('\\')
+			b.WriteByte(s[i])
+		case '0', '1', '2', '3', '4', '5', '6', '7':
+			end := i
+			for end < len(s) && end < i+3 && s[end] >= '0' && s[end] <= '7' {
+				end++
+			}
+			if v, err := strconv.ParseUint(s[i:end], 8, 8); err == nil {
+				b.WriteByte(byte(v))
+				i = end - 1
+				continue
+			}
+			b.WriteByte(s[i])
+		default:
+			b.WriteByte('\\')
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
 // PositionalArgs returns non-flag arguments after stripping flag tokens.

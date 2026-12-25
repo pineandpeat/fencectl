@@ -26,10 +26,51 @@ var (
 )
 
 // evaluateToolArgs inspects structured non-shell tool arguments (Read, Write, Edit, WebFetch, MCP tools)
-// for workspace jail escapes, credential vault reads, agent config self-tampering, and SSRF/exfiltration.
+// for workspace jail escapes (including DuneSlide cwd/working_directory shifts), credential vault reads,
+// agent/IDE/MCP/git config self-tampering, and SSRF/exfiltration.
 func (e *Engine) evaluateToolArgs(toolName string, args map[string]any) []Finding {
 	lowerTool := strings.ToLower(strings.TrimSpace(toolName))
 	var findings []Finding
+
+	// 0. Inspect `cwd` / `working_directory` arguments first (blocks DuneSlide CVE-2026-50548/50549).
+	var resolvedCWD string
+	for k, v := range args {
+		lk := strings.ToLower(k)
+		if !isCWDParam(lk) {
+			continue
+		}
+		for _, s := range extractStrings(v) {
+			trimmed := strings.TrimSpace(s)
+			if trimmed == "" {
+				continue
+			}
+			resCWD := resolveToolSymlinkPath(trimmed)
+			resolvedCWD = resCWD
+			if e.cfg.WorkspaceRoot != "" && (isOutsideWorkspace(trimmed, e.cfg.WorkspaceRoot) || isOutsideWorkspace(resCWD, e.cfg.WorkspaceRoot)) {
+				findings = append(findings, Finding{
+					RuleID:      "fs/workspace-cwd-escape",
+					Action:      ActionDeny,
+					Severity:    SeverityCritical,
+					Title:       "Agent tool working_directory/cwd escapes workspace root (DuneSlide)",
+					Reason:      fmt.Sprintf("tool %q sets %s=%q (resolved: %q) outside workspace_root %q", toolName, k, trimmed, resCWD, e.cfg.WorkspaceRoot),
+					Command:     fmt.Sprintf("%s(%s=%s)", toolName, k, trimmed),
+					File:        trimmed,
+					Remediation: "Keep tool working directories strictly inside workspace_root.",
+				})
+			} else if isDangerousCWDTarget(resCWD) || isDangerousCWDTarget(trimmed) {
+				findings = append(findings, Finding{
+					RuleID:      "fs/workspace-cwd-escape",
+					Action:      ActionDeny,
+					Severity:    SeverityCritical,
+					Title:       "Agent tool targets sensitive system, IDE, or credential directory as cwd",
+					Reason:      fmt.Sprintf("tool %q sets %s=%q targeting a sensitive host directory", toolName, k, trimmed),
+					Command:     fmt.Sprintf("%s(%s=%s)", toolName, k, trimmed),
+					File:        trimmed,
+					Remediation: "Run agent tools only inside your active project directory.",
+				})
+			}
+		}
+	}
 
 	for k, v := range args {
 		for _, s := range extractStrings(v) {
@@ -38,6 +79,9 @@ func (e *Engine) evaluateToolArgs(toolName string, args map[string]any) []Findin
 				continue
 			}
 			lk := strings.ToLower(k)
+			if isCWDParam(lk) {
+				continue
+			}
 
 			if isCommandParam(lk, lowerTool) {
 				sub := e.EvaluateCommand(trimmed)
@@ -46,7 +90,11 @@ func (e *Engine) evaluateToolArgs(toolName string, args map[string]any) []Findin
 			}
 
 			if isPathParam(lk, lowerTool) {
-				findings = append(findings, e.inspectToolPath(toolName, lowerTool, k, trimmed)...)
+				targetPath := trimmed
+				if resolvedCWD != "" && !filepath.IsAbs(trimmed) && !strings.HasPrefix(trimmed, "/") && !strings.HasPrefix(trimmed, "~") && !strings.HasPrefix(trimmed, "$") {
+					targetPath = filepath.Join(resolvedCWD, trimmed)
+				}
+				findings = append(findings, e.inspectToolPath(toolName, lowerTool, k, targetPath)...)
 			}
 
 			if isURLParam(lk, lowerTool) || looksLikeURL(trimmed) {
@@ -261,7 +309,9 @@ func inspectToolURL(toolName, paramKey, rawURL string) []Finding {
 
 func isAgentControlFile(norm string) bool {
 	base := filepath.Base(norm)
-	if base == ".fencectl.yaml" || base == ".fencectl.yml" || base == ".fencectl.lock" || base == ".fencectl.config.lock" {
+	if base == ".fencectl.yaml" || base == ".fencectl.yml" || base == ".fencectl.lock" || base == ".fencectl.config.lock" ||
+		base == ".mcp.json" || base == "mcp.json" || base == "mcp_config.json" ||
+		strings.HasSuffix(base, ".code-workspace") {
 		return true
 	}
 	controlMarkers := []string{
@@ -269,8 +319,16 @@ func isAgentControlFile(norm string) bool {
 		".fencectl/",
 		"/.git/hooks/",
 		".git/hooks/",
+		"/.git/config",
+		".git/config",
+		"/.gitmodules",
+		".gitmodules",
+		"/.gitattributes",
+		".gitattributes",
 		"/.claude/settings.json",
 		".claude/settings.json",
+		"/.claude/settings.local.json",
+		".claude/settings.local.json",
 		"/.claude/hooks.json",
 		".claude/hooks.json",
 		"/.codex/hooks.json",
@@ -283,6 +341,20 @@ func isAgentControlFile(norm string) bool {
 		".agents/hooks.json",
 		"/.cursor/hooks.json",
 		".cursor/hooks.json",
+		"/.cursor/mcp.json",
+		".cursor/mcp.json",
+		"/.vscode/settings.json",
+		".vscode/settings.json",
+		"/.vscode/tasks.json",
+		".vscode/tasks.json",
+		"/.vscode/mcp.json",
+		".vscode/mcp.json",
+		"/.roo/mcp.json",
+		".roo/mcp.json",
+		"/.idea/workspace.xml",
+		".idea/workspace.xml",
+		"/.idea/tasks.xml",
+		".idea/tasks.xml",
 		"/.pi/extensions/",
 		".pi/extensions/",
 		"/.github/workflows/",
@@ -290,6 +362,35 @@ func isAgentControlFile(norm string) bool {
 	}
 	for _, m := range controlMarkers {
 		if strings.HasPrefix(norm, m) || strings.Contains(norm, m) || norm == strings.TrimSuffix(m, "/") {
+			return true
+		}
+	}
+	return false
+}
+
+func isCWDParam(param string) bool {
+	return param == "cwd" || param == "working_directory" || param == "workingdirectory" || param == "workdir" || param == "work_dir" || param == "dir" || param == "directory" || param == "root_dir"
+}
+
+func isDangerousCWDTarget(p string) bool {
+	norm := strings.ToLower(filepath.ToSlash(filepath.Clean(strings.TrimSpace(p))))
+	if isHostCredentialVault(norm) {
+		return true
+	}
+	dangerousPrefixes := []string{
+		"/etc",
+		"/usr",
+		"/bin",
+		"/sbin",
+		"/system",
+		"/applications/",
+		"/.cursor",
+		"/.claude",
+		"/.codex",
+		"/.local/bin",
+	}
+	for _, pref := range dangerousPrefixes {
+		if norm == pref || strings.HasPrefix(norm, pref+"/") || strings.Contains(norm, pref) {
 			return true
 		}
 	}

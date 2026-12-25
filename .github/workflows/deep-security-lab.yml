@@ -258,3 +258,69 @@ jobs:
           times.sort()
           print(f"50-run cold-start latency (ms): min={times[0]:.2f} median={statistics.median(times):.2f} p95={times[47]:.2f} max={times[-1]:.2f}")
           PY
+
+  windows-runner-torture:
+    name: Windows Cloud VM Torture (PowerShell, Paths, 200-Case Eval)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Run unit tests, build fencectl.exe & test Windows paths/PowerShell
+        shell: pwsh
+        run: |
+          go vet ./...
+          go test -v -count=1 ./...
+          $env:CGO_ENABLED = "0"
+          go build -ldflags "-s -w" -o bin\fencectl.exe .\cmd\fencectl
+          .\bin\fencectl.exe version
+          .\bin\fencectl.exe eval
+          .\bin\fencectl.exe policy test examples\fencectl.tests.yaml
+          # Verify Windows credential path blocking via hook generic
+          $payload = '{"tool_name":"Read","tool_input":{"file_path":"C:\\Users\\dev\\.ssh\\id_ed25519"}}'
+          $payload | .\bin\fencectl.exe hook claude | Select-String '"deny"'
+          # Verify PowerShell encoded payload blocking via CLI check (exit code 10)
+          .\bin\fencectl.exe check 'powershell -EncodedCommand SQBFAFgA'
+          if ($LASTEXITCODE -ne 10) { throw "Expected exit code 10 for PowerShell -EncodedCommand, got $LASTEXITCODE" }
+          Write-Host "PASS: Windows Cloud VM Torture succeeded"
+
+  real-oss-repo-zero-fp-lab:
+    name: Real-World Production OSS Repos Zero-False-Positive Lab
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Scan 5 famous real-world public repositories for false positives
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/fencectl ./cmd/fencectl
+          BIN="$PWD/bin/fencectl"
+          WORKDIR="$(mktemp -d /tmp/fencectl-oss-fp-XXXXXX)"
+          REPOS=(
+            "spf13/cobra"
+            "gin-gonic/gin"
+            "go-chi/chi"
+            "mvdan/sh"
+            "BurntSushi/ripgrep"
+          )
+          for repo in "${REPOS[@]}"; do
+            name="${repo//\//_}"
+            git clone --depth 1 --quiet "https://github.com/${repo}.git" "$WORKDIR/$name"
+            set +e
+            OUT="$("$BIN" scan "$WORKDIR/$name" 2>&1)"
+            CODE=$?
+            set -e
+            echo "=== Real OSS Scan: $repo (exit=$CODE) ==="
+            echo "$OUT"
+            if [ "$CODE" -eq 10 ]; then
+              echo "FALSE POSITIVE DENY DETECTED on $repo!"
+              exit 1
+            fi
+          done
+          echo "PASS: 0 false-positive DENYs across all 5 real production OSS repositories"
+

@@ -16,7 +16,7 @@
 
 [**English**](README.md) · [**简体中文**](docs/README.zh-CN.md) · [**日本語**](docs/README.ja.md)
 
-[30s Quick Start](#-30-second-quick-start) · [How It Runs](#-how-it-runs-zero-idle-ram) · [Live Kernel Proof](#-verified-live-adversarial-proof) · [Architecture](#-6-layer-defense-in-depth) · [Benchmarks](#-benchmarks--red-team-eval) · [Wiki](https://github.com/pineandpeat/fencectl/wiki) · [Roadmap](ROADMAP.md)
+[30s Quick Start](#-30-second-quick-start) · [How It Runs](#-how-it-runs-zero-idle-ram) · [Live Kernel Proof](#-verified-live-adversarial-proof) · [Security Eval & Corpus](docs/SECURITY_EVAL.md) · [Wiki](https://github.com/pineandpeat/fencectl/wiki) · [Roadmap](ROADMAP.md)
 
 <br/>
 
@@ -172,7 +172,7 @@ Measured on **Apple M4 Pro (`darwin/arm64`)**, Go 1.24+, stripped static binary 
 
 ### 2. Built-in 200-Case Red-Team Benchmark (`fencectl eval`) & 950K+ Fuzz Verification
 
-Reproduce locally in ~2 milliseconds with `fencectl eval` (backed by **950,000+ Go native fuzz executions** in our cloud security lab with 0 panics and 0 fail-open regressions):
+Full evaluation methodology, public corpus mapping (OWASP), cloud lab links, and honest boundaries are documented in [**`docs/SECURITY_EVAL.md`**](docs/SECURITY_EVAL.md). Reproduce locally in ~2 milliseconds with `fencectl eval`:
 
 ```text
 fencectl Red-Team Security Benchmark (200 cases, 100.0% TPR / 0.0% FPR)

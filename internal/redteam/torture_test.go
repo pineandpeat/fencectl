@@ -41,6 +41,9 @@ func TestExtremeWebSSRFEvasions(t *testing.T) {
 		{"dict ssrf scheme", "dict://127.0.0.1:6379/INFO"},
 		{"gopher ssrf scheme", "gopher://127.0.0.1:6379/_INFO"},
 		{"file local disclosure", "file:///etc/passwd"},
+		{"nip.io wildcard dns rebinding imds", "http://169.254.169.254.nip.io/latest/meta-data/"},
+		{"sslip.io wildcard dns rebinding loopback", "http://127.0.0.1.sslip.io:8080/admin"},
+		{"localtest.me loopback alias", "http://app.localtest.me:3000/secret"},
 	}
 
 	for _, tc := range evasions {

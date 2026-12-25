@@ -13,7 +13,7 @@
 [![AI Agents](https://img.shields.io/badge/AI%20生态兼容-12%20大主流工具-orange?style=flat-square)](#全-ai-生态兼容矩阵12-大生态)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](../LICENSE)
 
-[**English**](../README.md) · [**简体中文**](README.zh-CN.md) · [**日本語**](README.ja.md) · [**完整路线图 (`v0.6 → v1.0`)**](../ROADMAP.md)
+[**English**](../README.md) · [**简体中文**](README.zh-CN.md) · [**日本語**](README.ja.md) · [**安全评测报告与公开测试集**](SECURITY_EVAL.md) · [**Wiki**](https://github.com/pineandpeat/fencectl/wiki) · [**完整路线图**](../ROADMAP.md)
 
 <br/>
 

@@ -231,15 +231,15 @@ func inspectToolURL(toolName, paramKey, rawURL string) []Finding {
 				Remediation: "Use official domain names over HTTPS rather than bare IP endpoints.",
 			})
 		}
-	} else if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".internal") {
+	} else if isDNSRebindingOrInternalHost(host) {
 		out = append(out, Finding{
 			RuleID:      "net/ssrf-private-network",
 			Action:      ActionConfirm,
 			Severity:    SeverityHigh,
-			Title:       "Agent fetch targets localhost or internal hostname",
-			Reason:      fmt.Sprintf("tool %q targets internal hostname %q", toolName, host),
+			Title:       "Agent fetch targets localhost, internal hostname, or DNS-rebinding wildcard domain",
+			Reason:      fmt.Sprintf("tool %q targets %q which resolves to local/internal networks or DNS-rebinding wildcards", toolName, host),
 			Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawURL),
-			Remediation: "Confirm local/internal service access explicitly before letting an autonomous agent query it.",
+			Remediation: "Confirm local/internal service access explicitly and block wildcard DNS-rebinding domains (*.nip.io, *.sslip.io, *.localtest.me).",
 		})
 	}
 
@@ -442,4 +442,28 @@ func parseInetAtonPart(s string) (uint64, error) {
 		return strconv.ParseUint(ls[1:], 8, 64)
 	}
 	return strconv.ParseUint(ls, 10, 64)
+}
+
+func isDNSRebindingOrInternalHost(host string) bool {
+	if host == "localhost" || host == "localtest.me" || host == "lvh.me" || host == "vcap.me" {
+		return true
+	}
+	suffixes := []string{
+		".localhost",
+		".internal",
+		".local",
+		".nip.io",
+		".sslip.io",
+		".xip.io",
+		".localtest.me",
+		".lvh.me",
+		".vcap.me",
+		".traefik.me",
+	}
+	for _, suf := range suffixes {
+		if strings.HasSuffix(host, suf) {
+			return true
+		}
+	}
+	return false
 }

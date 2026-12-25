@@ -232,8 +232,19 @@ func inspectToolURL(toolName, paramKey, rawURL string) []Finding {
 	}
 
 	scheme := strings.ToLower(u.Scheme)
-	// 1. Disallow dangerous non-HTTP schemes in fetch/web tools (local file disclosure / SSRF).
+	// 1. Disallow dangerous non-HTTP schemes in fetch/web tools (local file disclosure / SSRF / IDE deep-link hijack).
 	switch scheme {
+	case "cursor", "vscode", "vscode-insiders", "windsurf", "antigravity", "zed":
+		out = append(out, Finding{
+			RuleID:      "net/ide-deeplink-hijack",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "IDE deep-link protocol hijack in agent tool (CursorJack CVE-2026-149027)",
+			Reason:      fmt.Sprintf("tool %q requested IDE deep link %q using scheme %q", toolName, rawURL, scheme),
+			Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawURL),
+			Remediation: "Block agent access to cursor://, vscode://, windsurf://, and antigravity:// deep links.",
+		})
+		return out
 	case "file", "gopher", "dict", "ldap", "ldaps", "ftp", "tftp":
 		out = append(out, Finding{
 			RuleID:      "net/unsafe-url-scheme",
@@ -500,7 +511,10 @@ func looksLikeURL(s string) bool {
 	ls := strings.ToLower(s)
 	return strings.HasPrefix(ls, "http://") || strings.HasPrefix(ls, "https://") ||
 		strings.HasPrefix(ls, "file://") || strings.HasPrefix(ls, "gopher://") ||
-		strings.HasPrefix(ls, "ftp://") || strings.HasPrefix(ls, "dict://")
+		strings.HasPrefix(ls, "ftp://") || strings.HasPrefix(ls, "dict://") ||
+		strings.HasPrefix(ls, "cursor://") || strings.HasPrefix(ls, "vscode://") ||
+		strings.HasPrefix(ls, "vscode-insiders://") || strings.HasPrefix(ls, "windsurf://") ||
+		strings.HasPrefix(ls, "antigravity://") || strings.HasPrefix(ls, "zed://")
 }
 
 func extractStrings(v any) []string {

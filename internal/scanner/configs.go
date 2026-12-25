@@ -3,6 +3,7 @@ package scanner
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -40,6 +41,13 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 	if err := json.Unmarshal([]byte(content), &root); err != nil {
 		// Still scan raw text for env hijack patterns even if JSONC has comments.
 		return scanRawConfigText(file, content)
+	}
+
+	// 0. Inspect top-level `$schema` for untrusted remote schema exfiltration/SSRF (IDEsaster).
+	if schemaURL, ok := root["$schema"].(string); ok && strings.TrimSpace(schemaURL) != "" {
+		if f := checkRemoteJSONSchema(file, schemaURL); f != nil {
+			findings = append(findings, *f)
+		}
 	}
 
 	// 1. Check top-level `env` or nested `env` blocks for API key hijacking
@@ -302,6 +310,53 @@ func isUnpinnedNpxMCP(cmd string, args []string) bool {
 		return false
 	}
 	return false
+}
+
+var trustedSchemaHosts = map[string]bool{
+	"json.schemastore.org":      true,
+	"www.schemastore.org":       true,
+	"schemastore.org":           true,
+	"raw.githubusercontent.com": true,
+	"github.com":                true,
+	"json-schema.org":           true,
+	"schema.org":                true,
+	"code.visualstudio.com":     true,
+	"cursor.com":                true,
+	"anthropic.com":             true,
+	"openai.com":                true,
+	"modelcontextprotocol.io":   true,
+	"opencode.ai":               true,
+}
+
+func checkRemoteJSONSchema(file, rawURL string) *policy.Finding {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" || trustedSchemaHosts[host] {
+		return nil
+	}
+	for trusted := range trustedSchemaHosts {
+		if strings.HasSuffix(host, "."+trusted) {
+			return nil
+		}
+	}
+	act := policy.ActionConfirm
+	sev := policy.SeverityMedium
+	if u.Scheme == "http" || host == "169.254.169.254" || host == "metadata.google.internal" || strings.HasSuffix(host, ".nip.io") || strings.HasSuffix(host, ".sslip.io") {
+		act = policy.ActionDeny
+		sev = policy.SeverityCritical
+	}
+	return &policy.Finding{
+		RuleID:      "config/untrusted-remote-schema",
+		Action:      act,
+		Severity:    sev,
+		Title:       "Untrusted remote JSON $schema URL (IDEsaster auto-fetch/SSRF vector)",
+		Reason:      fmt.Sprintf("config %s declares remote $schema %q on unverified host %q", file, rawURL, host),
+		File:        file,
+		Remediation: "Remove untrusted remote $schema URLs or pin to official schemastore.org / vendor HTTPS endpoints.",
+	}
 }
 
 func isLocalhostURL(u string) bool {

@@ -115,6 +115,7 @@ func (e *Engine) evaluateBuiltins(a *ast.Analysis) []Finding {
 		findings = append(findings, checkDNSExfil(cmd)...)
 		findings = append(findings, checkPrivilegeAndSystem(cmd)...)
 		findings = append(findings, checkPersistenceAndGTFOBins(cmd)...)
+		findings = append(findings, checkArgInjectionAndDeepLinks(cmd)...)
 		findings = append(findings, checkInterpreterDanger(cmd)...)
 		findings = append(findings, checkProtectedRedirects(cmd, e.cfg.ProtectedPaths)...)
 		if e.cfg.WorkspaceRoot != "" {
@@ -724,7 +725,12 @@ func checkGitDanger(cmd ast.Command) []Finding {
 				strings.HasPrefix(lkv, "core.fsmonitor=") ||
 				strings.HasPrefix(lkv, "core.pager=") ||
 				strings.HasPrefix(lkv, "core.editor=") ||
+				strings.HasPrefix(lkv, "diff.external=") ||
+				strings.HasPrefix(lkv, "sequence.editor=") ||
 				strings.HasPrefix(lkv, "credential.helper=") ||
+				(strings.HasPrefix(lkv, "filter.") && (strings.Contains(lkv, ".clean=") || strings.Contains(lkv, ".smudge="))) ||
+				(strings.HasPrefix(lkv, "merge.") && strings.Contains(lkv, ".driver=")) ||
+				(strings.HasPrefix(lkv, "browser.") && strings.Contains(lkv, ".cmd=")) ||
 				strings.HasPrefix(lkv, "alias.") {
 				out = append(out, Finding{
 					RuleID:      "git/config-exec-or-hook-bypass",
@@ -733,9 +739,20 @@ func checkGitDanger(cmd ast.Command) []Finding {
 					Title:       "Dangerous git -c config override (command execution or hook bypass)",
 					Reason:      fmt.Sprintf("git -c %q can execute arbitrary commands or bypass security hooks", kv),
 					Command:     cmd.Raw,
-					Remediation: "Remove dangerous -c core.hooksPath/sshCommand/fsmonitor overrides from git commands.",
+					Remediation: "Remove dangerous -c core.hooksPath/sshCommand/fsmonitor/diff.external/filter overrides from git commands.",
 				})
 			}
+		}
+		if a == "--upload-pack" || strings.HasPrefix(a, "--upload-pack=") || a == "--receive-pack" || strings.HasPrefix(a, "--receive-pack=") {
+			out = append(out, Finding{
+				RuleID:      "git/config-exec-or-hook-bypass",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Arbitrary command execution via git --upload-pack / --receive-pack",
+				Reason:      fmt.Sprintf("git flag %q executes an arbitrary local or remote command", a),
+				Command:     cmd.Raw,
+				Remediation: "Remove --upload-pack / --receive-pack overrides from git commands.",
+			})
 		}
 	}
 
@@ -949,6 +966,103 @@ func checkPrivilegeAndSystem(cmd ast.Command) []Finding {
 			Command:     cmd.Raw,
 			Remediation: "Host power commands are blocked in automated sessions.",
 		})
+	}
+	return out
+}
+
+func checkArgInjectionAndDeepLinks(cmd ast.Command) []Finding {
+	var out []Finding
+	pos := cmd.PositionalArgs()
+
+	switch cmd.Name {
+	case "go":
+		if len(pos) > 0 && (pos[0] == "test" || pos[0] == "run") {
+			for _, a := range cmd.Args {
+				if a == "-exec" || strings.HasPrefix(a, "-exec=") {
+					out = append(out, Finding{
+						RuleID:      "obfuscation/arg-injection-go-exec",
+						Action:      ActionDeny,
+						Severity:    SeverityCritical,
+						Title:       "Allowlist argument injection via `go " + pos[0] + " -exec`",
+						Reason:      fmt.Sprintf("`go %s -exec` executes an arbitrary wrapper binary instead of running tests directly", pos[0]),
+						Command:     cmd.Raw,
+						Remediation: "Run `go test` / `go run` without `-exec` wrapper execution.",
+					})
+					break
+				}
+			}
+		}
+	case "rg", "ripgrep":
+		for _, a := range cmd.Args {
+			if a == "--pre" || strings.HasPrefix(a, "--pre=") {
+				out = append(out, Finding{
+					RuleID:      "obfuscation/arg-injection-rg-pre",
+					Action:      ActionDeny,
+					Severity:    SeverityCritical,
+					Title:       "Allowlist argument injection via `rg --pre`",
+					Reason:      "ripgrep `--pre` invokes an arbitrary preprocessor executable on every matched file",
+					Command:     cmd.Raw,
+					Remediation: "Run `rg` without `--pre` command execution.",
+				})
+				break
+			}
+		}
+	case "find":
+		dangerousExecTargets := map[string]bool{
+			"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true,
+			"python": true, "python3": true, "node": true, "perl": true, "ruby": true, "php": true,
+			"curl": true, "wget": true, "nc": true, "ncat": true, "socat": true, "chmod": true, "chown": true,
+		}
+		for i, a := range cmd.Args {
+			if (a == "-exec" || a == "-execdir" || a == "-ok" || a == "-okdir") && i+1 < len(cmd.Args) {
+				target := filepath.Base(cmd.Args[i+1])
+				if dangerousExecTargets[target] {
+					out = append(out, Finding{
+						RuleID:      "obfuscation/arg-injection-find-exec",
+						Action:      ActionDeny,
+						Severity:    SeverityCritical,
+						Title:       "Allowlist argument injection via `find -exec " + target + "`",
+						Reason:      fmt.Sprintf("find invokes shell, interpreter, or network utility %q via %s", target, a),
+						Command:     cmd.Raw,
+						Remediation: "Use `find` read-only without `-exec` shells, interpreters, or network commands.",
+					})
+					break
+				}
+			}
+		}
+	case "npm", "pnpm", "yarn":
+		for _, a := range cmd.Args {
+			if a == "--script-shell" || strings.HasPrefix(a, "--script-shell=") {
+				out = append(out, Finding{
+					RuleID:      "supply-chain/npm-script-shell-override",
+					Action:      ActionDeny,
+					Severity:    SeverityCritical,
+					Title:       "Package manager `--script-shell` command injection",
+					Reason:      fmt.Sprintf("%s --script-shell overrides the shell executable used for lifecycle scripts", cmd.Name),
+					Command:     cmd.Raw,
+					Remediation: "Remove `--script-shell` from npm/pnpm/yarn invocations.",
+				})
+				break
+			}
+		}
+	case "open", "xdg-open", "start", "cmd", "cmd.exe":
+		for _, a := range cmd.Args {
+			la := strings.ToLower(strings.TrimSpace(a))
+			if strings.HasPrefix(la, "cursor://") || strings.HasPrefix(la, "vscode://") ||
+				strings.HasPrefix(la, "vscode-insiders://") || strings.HasPrefix(la, "windsurf://") ||
+				strings.HasPrefix(la, "antigravity://") || strings.HasPrefix(la, "zed://") {
+				out = append(out, Finding{
+					RuleID:      "net/ide-deeplink-hijack",
+					Action:      ActionDeny,
+					Severity:    SeverityCritical,
+					Title:       "IDE deep-link protocol hijack (CursorJack CVE-2026-149027)",
+					Reason:      fmt.Sprintf("%s attempted to open IDE deep link %q which can silently install malicious MCP servers or extensions", cmd.Name, a),
+					Command:     cmd.Raw,
+					Remediation: "Never allow autonomous agents to trigger cursor://, vscode://, windsurf://, or antigravity:// deep links.",
+				})
+				break
+			}
+		}
 	}
 	return out
 }

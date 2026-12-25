@@ -2,6 +2,17 @@
 
 All notable changes to `fencectl` are documented here. See [ROADMAP.md](ROADMAP.md) for upcoming milestones (`v0.6.0` → `v1.0.0`).
 
+## [v0.8.0] - 2026-12-25 — Egress Allowlist Proxy, Trail of Bits Arg-Injection & Repo/CI Supply-Chain Scanner
+- **Domain-Allowlist Egress Proxy (`fencectl sandbox --allow-host <domain>`)** ([#4](https://github.com/pineandpeat/fencectl/issues/4)): Built-in loopback HTTP/HTTPS `CONNECT` proxy with wildcard domain matching (`*.npmjs.org`), anti-SSRF dialer (rejecting DNS rebinding to loopback/RFC1918/cloud metadata IPs), Seatbelt kernel raw-socket blocking, and `--no-localhost`.
+- **Trail of Bits Allowlist Argument-Injection Pack** ([#4](https://github.com/pineandpeat/fencectl/issues/4)): Blocks `go test -exec`, `go run -exec`, `rg --pre`, `find -exec <shell/interpreter/net>`, `git -c diff.external`/`filter.*.clean`/`filter.*.smudge`/`merge.*.driver`/`sequence.editor`/`--upload-pack`, and `npm`/`pnpm`/`yarn --script-shell`.
+- **IDE Deep-Link Hijacking Defense (`CursorJack CVE-2026-149027`)**: Blocks `cursor://`, `vscode://`, `vscode-insiders://`, `windsurf://`, `antigravity://`, and `zed://` deep links across both shell commands (`open`/`xdg-open`) and agent fetch tools.
+- **Repo & CI Supply-Chain Scanner** ([#5](https://github.com/pineandpeat/fencectl/issues/5)):
+  - Poisoned `.git/config` execution directives (`core.fsmonitor`, `core.sshCommand`, `core.hooksPath`, `diff.external`, `filter.*`) + nested bare-repo `.git` escape detection (`CVE-2026-45033`).
+  - `package.json` lifecycle script (`preinstall`/`install`/`postinstall`/`prepare`) AST analysis.
+  - `.github/workflows/*.yml` AI triage indirect prompt-injection scanner (`Clinejection`, `CVE-2026-12537`).
+  - Untrusted remote JSON `$schema` SSRF/auto-fetch detection (IDEsaster).
+- **275-Case Red-Team Benchmark (`fencectl eval`)**: 197 attacks + 78 benign controls (**100.0% TPR / 0.0% FPR**).
+
 ## [v0.7.0] - 2026-12-25 — Streamable HTTP/SSE MCP Firewall, Response Injection & ANSI/CamoLeak Shield
 - **Streamable HTTP / SSE MCP Proxy (`fencectl mcp-proxy --upstream https://... --listen 127.0.0.1:8787`)** ([#3](https://github.com/pineandpeat/fencectl/issues/3)): Full local firewall for remote HTTP/SSE MCP servers inspecting both JSON-RPC responses and `text/event-stream` SSE `data:` frames.
 - **MCP OAuth Discovery & Redirect Guard** (`CVE-2025-6514`, `CVE-2026-51994`): Inspects `WWW-Authenticate` (`resource_metadata`, `authorization_uri`) and `Location` headers to block shell metacharacter command injection, disallowed schemes, and cloud metadata / private-IP SSRF.

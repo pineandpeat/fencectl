@@ -40,7 +40,7 @@ func runPlatform(ctx context.Context, opts Options, argv []string, stdin io.Read
 	args = append(args, argv...)
 
 	cmd := exec.CommandContext(ctx, sandboxExec, args...)
-	cmd.Env = buildSandboxEnv(os.Environ(), opts.TempDir, opts.NoNet)
+	cmd.Env = buildSandboxEnv(os.Environ(), opts.TempDir, opts.NoNet, opts.EgressProxyAddr)
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr

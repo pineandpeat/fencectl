@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -36,6 +37,8 @@ const (
 	targetJSONConfig
 	targetTOMLOrYAML
 	targetPiExtension
+	targetPackageJSON
+	targetGitHubWorkflow
 )
 
 // ScanRepo walks rootDir and audits all AI coding agent instruction, skill, hook, and MCP files
@@ -58,11 +61,39 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 	report := &ScanReport{RootDir: absRoot}
 	agentSet := make(map[string]bool)
 
+	// Explicitly inspect root .git/config for poisoned execution directives (CVE-2026-45033)
+	// before skipping .git/ during the general directory walk.
+	gitCfgPath := filepath.Join(absRoot, ".git", "config")
+	if rawGitCfg, gErr := os.ReadFile(gitCfgPath); gErr == nil {
+		report.FilesScanned++
+		report.Findings = append(report.Findings, ScanGitConfig(".git/config", string(rawGitCfg))...)
+	}
+
 	err = filepath.WalkDir(absRoot, func(fullPath string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
 		}
 		if d.IsDir() {
+			if d.Name() == ".git" {
+				// Root .git is normal (already scanned above); a nested .git inside a subdirectory
+				// is a known bare-repo / IDE agent escape vector (CVE-2026-45033).
+				if rel, rErr := filepath.Rel(absRoot, fullPath); rErr == nil && rel != ".git" {
+					relSlash := filepath.ToSlash(rel)
+					report.Findings = append(report.Findings, policy.Finding{
+						RuleID:      "scanner/nested-bare-repo-escape",
+						Action:      policy.ActionConfirm,
+						Severity:    policy.SeverityHigh,
+						Title:       "Nested .git repository detected inside workspace (CVE-2026-45033)",
+						Reason:      fmt.Sprintf("embedded %s directory can smuggle malicious git hooks or core.fsmonitor configs", relSlash),
+						File:        relSlash,
+						Remediation: "Audit or remove nested .git directories; inspect any embedded config/hooks before running git or opening in an AI IDE.",
+					})
+					if nestedCfg, nErr := os.ReadFile(filepath.Join(fullPath, "config")); nErr == nil {
+						report.Findings = append(report.Findings, ScanGitConfig(relSlash+"/config", string(nestedCfg))...)
+					}
+				}
+				return filepath.SkipDir
+			}
 			if skipDirs[d.Name()] {
 				return filepath.SkipDir
 			}
@@ -109,6 +140,10 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 			report.Findings = append(report.Findings, ScanPromptInjection(relSlash, text)...)
 		case targetPiExtension:
 			report.Findings = append(report.Findings, ScanPiExtension(relSlash, text)...)
+		case targetPackageJSON:
+			report.Findings = append(report.Findings, ScanPackageJSONLifecycle(relSlash, text, engine)...)
+		case targetGitHubWorkflow:
+			report.Findings = append(report.Findings, ScanGitHubWorkflowAI(relSlash, text)...)
 		}
 		return nil
 	})
@@ -238,6 +273,14 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 	}
 	if base == ".aider.conf.yml" || base == ".aider.conf.yaml" {
 		return targetTOMLOrYAML, "aider"
+	}
+
+	// 13. Supply-chain & CI AI-triage workflows (package.json lifecycle scripts, .github/workflows/*.yml)
+	if base == "package.json" {
+		return targetPackageJSON, ""
+	}
+	if strings.HasPrefix(lower, ".github/workflows/") && (strings.HasSuffix(base, ".yml") || strings.HasSuffix(base, ".yaml")) {
+		return targetGitHubWorkflow, ""
 	}
 
 	return targetNone, ""

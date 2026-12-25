@@ -34,7 +34,19 @@ import (
 )
 
 // Version is overridden at build time via -ldflags.
-var Version = "0.7.0"
+var Version = "0.8.0"
+
+type multiStringFlag []string
+
+func (m *multiStringFlag) String() string { return strings.Join(*m, ",") }
+func (m *multiStringFlag) Set(v string) error {
+	for _, part := range strings.Split(v, ",") {
+		if t := strings.TrimSpace(part); t != "" {
+			*m = append(*m, t)
+		}
+	}
+	return nil
+}
 
 const samplePolicyYAML = `# fencectl security policy configuration
 # Docs: https://github.com/pineandpeat/fencectl
@@ -267,6 +279,9 @@ func runExec(args []string) int {
 	redactOut := fs.Bool("redact", false, "redact leaked secrets from stdout/stderr before printing")
 	useSandbox := fs.Bool("sandbox", false, "run inside OS kernel sandbox (macOS Seatbelt / Linux bwrap+Landlock)")
 	noNet := fs.Bool("no-net", false, "block outbound network connections when --sandbox is enabled")
+	noLocalhost := fs.Bool("no-localhost", false, "also block localhost sockets when --sandbox --no-net is enabled")
+	var allowHosts multiStringFlag
+	fs.Var(&allowHosts, "allow-host", "domain allowlist for local egress proxy inside --sandbox (repeatable, e.g. api.github.com)")
 	nonInteractive := fs.Bool("non-interactive", false, "deny commands requiring confirmation")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -323,6 +338,8 @@ func runExec(args []string) int {
 		sbRes, sbErr := sandbox.Run(context.Background(), sandbox.Options{
 			WorkspaceRoot: ws,
 			NoNet:         *noNet,
+			NoLocalhost:   *noLocalhost,
+			AllowHosts:    allowHosts,
 		}, execArgv, os.Stdin, stdoutW, stderrW)
 		if sbErr != nil {
 			fmt.Fprintf(os.Stderr, "fencectl sandbox error: %v\n", sbErr)
@@ -372,6 +389,9 @@ func runSandbox(args []string) int {
 	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
 	workspace := fs.String("workspace", "", "workspace root allowed for writes (defaults to cwd)")
 	noNet := fs.Bool("no-net", false, "block outbound network sockets (allow loopback/unix only)")
+	noLocalhost := fs.Bool("no-localhost", false, "also block localhost sockets when --no-net is enabled")
+	var allowHosts multiStringFlag
+	fs.Var(&allowHosts, "allow-host", "domain allowlist for local HTTP/HTTPS CONNECT egress proxy (repeatable, e.g. *.npmjs.org)")
 	redactOut := fs.Bool("redact", false, "redact leaked secrets from stdout/stderr")
 	skipAST := fs.Bool("skip-ast", false, "skip pre-execution AST check and enforce OS kernel sandbox only")
 	printProf := fs.Bool("print-profile", false, "print generated OS sandbox profile and exit")
@@ -392,6 +412,8 @@ func runSandbox(args []string) int {
 	opts := sandbox.Options{
 		WorkspaceRoot: ws,
 		NoNet:         *noNet,
+		NoLocalhost:   *noLocalhost,
+		AllowHosts:    allowHosts,
 	}
 
 	if *printProf {
@@ -1205,7 +1227,7 @@ Usage:
   fencectl scan [dir] [--json] [--sarif]                        Audit repo configs, hooks, rules, skills & MCP across 12 AI ecosystems
   fencectl check [--profile p] [--workspace dir] [--json] <cmd> AST-evaluate a command (constant propagation, PowerShell, jail, supply-chain)
   fencectl exec [--sandbox] [--no-net] [--redact] -- <cmd...>   Guard & execute a command (with optional OS kernel sandbox & secret redaction)
-  fencectl sandbox [--workspace d] [--no-net] [--redact] -- cmd Run command inside OS kernel sandbox (macOS Seatbelt / Linux bwrap+Landlock)
+  fencectl sandbox [--workspace d] [--no-net] [--allow-host h]  Run inside OS kernel sandbox with optional domain-allowlist egress proxy
   fencectl hook <agent> [--profile p] [--workspace dir]         Native hook handler (claude|codex|gemini|antigravity|cursor|pi|opencode|generic)
   fencectl mcp-proxy [--upstream url] [--read-only] -- <cmd...> MCP firewall (stdio + HTTP/SSE): tool/response injection, sampling & rug-pulls
   fencectl diff-gate [--staged|--base ref|--stdin]              Block secrets, test tampering (.skip/@ts-ignore), and TLS regressions
@@ -1215,7 +1237,7 @@ Usage:
   fencectl unlock [--session id|--all]                          Clear escalation circuit-breaker lockdown & cross-step secret taint
   fencectl lock [--verify] [--lock file] [--json|--sarif]       SHA-256 pin & verify repo AI configs, rules, hooks & skills against Rug Pulls
   fencectl policy <list|validate|test> [--config path]          List profiles, validate .fencectl.yaml (monotonic merge), or run policy tests
-  fencectl eval [--json]                                        Run built-in 250-case Red-Team Security Benchmark (TPR / FPR / latency)
+  fencectl eval [--json]                                        Run built-in 275-case Red-Team Security Benchmark (TPR / FPR / latency)
   fencectl install <agent|git-hook|all> [--dir path]            One-command hook & extension installer for AI coding agents
   fencectl doctor [--deep] [--dir path] [--json]                Detect 12 AI ecosystems; --deep audits global configs with 0-100 score
   fencectl audit [--limit 20] [--json]                          Inspect tamper-evident SHA-256 hash-chained audit ledger

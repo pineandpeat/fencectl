@@ -126,7 +126,7 @@ func runPlatform(ctx context.Context, opts Options, argv []string, stdin io.Read
 	if bwrapPath, err := exec.LookPath("bwrap"); err == nil {
 		bwrapArgs := BuildBwrapArgs(opts, argv)
 		cmd := exec.CommandContext(ctx, bwrapPath, bwrapArgs...)
-		cmd.Env = buildSandboxEnv(os.Environ(), "", opts.NoNet)
+		cmd.Env = buildSandboxEnv(os.Environ(), "", opts.NoNet, opts.EgressProxyAddr)
 		cmd.Stdin = stdin
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
@@ -165,7 +165,7 @@ func runPlatform(ctx context.Context, opts Options, argv []string, stdin io.Read
 	}
 	reexecArgs := append([]string{"__landlock-exec", opts.WorkspaceRoot, tmpDir, "--"}, argv...)
 	cmd := exec.CommandContext(ctx, selfExe, reexecArgs...)
-	cmd.Env = buildSandboxEnv(os.Environ(), tmpDir, opts.NoNet)
+	cmd.Env = buildSandboxEnv(os.Environ(), tmpDir, opts.NoNet, opts.EgressProxyAddr)
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr

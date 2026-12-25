@@ -89,11 +89,13 @@ func BuildSeatbeltProfile(opts Options) string {
 		b.WriteString(")\n\n")
 	}
 
-	// 5. Optional strict network isolation (--no-net).
+	// 5. Optional strict network isolation (--no-net / --no-localhost).
 	if opts.NoNet {
-		b.WriteString(";; Step 5: Block outbound network exfiltration (allow loopback & local unix sockets only)\n")
+		b.WriteString(";; Step 5: Block outbound network exfiltration\n")
 		b.WriteString("(deny network-outbound)\n")
-		b.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
+		if !opts.NoLocalhost || opts.EgressProxyAddr != "" {
+			b.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
+		}
 		b.WriteString("(allow network-outbound (remote unix-socket))\n\n")
 	}
 

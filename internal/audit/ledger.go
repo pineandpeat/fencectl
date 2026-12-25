@@ -41,10 +41,20 @@ type Summary struct {
 	ChainValid bool           `json:"chain_valid"`
 }
 
+var pathLocks sync.Map
+
+func getPathMutex(path string) *sync.Mutex {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = path
+	}
+	m, _ := pathLocks.LoadOrStore(abs, &sync.Mutex{})
+	return m.(*sync.Mutex)
+}
+
 // Ledger manages an append-only, SHA-256 hash-chained JSONL audit log.
 type Ledger struct {
 	path string
-	mu   sync.Mutex
 }
 
 // DefaultPath returns ~/.fencectl/audit.jsonl.
@@ -64,14 +74,21 @@ func Open(path string) *Ledger {
 	return &Ledger{path: path}
 }
 
-// Append writes a new hash-chained entry to disk.
+// Append writes a new hash-chained entry to disk safely across concurrent goroutines and processes.
 func (l *Ledger) Append(source string, dec policy.Decision, durationMs int64, exitCode *int) (Entry, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	pm := getPathMutex(l.path)
+	pm.Lock()
+	defer pm.Unlock()
 
 	if err := os.MkdirAll(filepath.Dir(l.path), 0o700); err != nil {
 		return Entry{}, fmt.Errorf("create audit dir: %w", err)
 	}
+
+	unlock, err := lockFile(l.path)
+	if err != nil {
+		return Entry{}, fmt.Errorf("lock audit ledger: %w", err)
+	}
+	defer unlock()
 
 	seq, prevHash, err := l.tailState()
 	if err != nil {

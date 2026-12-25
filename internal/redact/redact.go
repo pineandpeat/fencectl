@@ -79,6 +79,9 @@ func Text(input string) Result {
 	for _, p := range patterns {
 		count := 0
 		out = p.regex.ReplaceAllStringFunc(out, func(orig string) string {
+			if strings.Contains(orig, "[REDACTED:") {
+				return orig
+			}
 			count++
 			if p.name == "db-credential-uri" {
 				if idx := strings.Index(orig, "://"); idx > 0 {

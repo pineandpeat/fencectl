@@ -126,6 +126,7 @@ func runPlatform(ctx context.Context, opts Options, argv []string, stdin io.Read
 	if bwrapPath, err := exec.LookPath("bwrap"); err == nil {
 		bwrapArgs := BuildBwrapArgs(opts, argv)
 		cmd := exec.CommandContext(ctx, bwrapPath, bwrapArgs...)
+		cmd.Env = buildSandboxEnv(os.Environ(), "", opts.NoNet)
 		cmd.Stdin = stdin
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
@@ -148,12 +149,23 @@ func runPlatform(ctx context.Context, opts Options, argv []string, stdin io.Read
 		return Result{Backend: "linux-landlock", ExitCode: 2}, fmt.Errorf("--no-net on Linux requires `bwrap` (network namespace isolation); install bubblewrap or omit --no-net")
 	}
 
+	tmpDir := opts.TempDir
+	if tmpDir == "" {
+		created, err := os.MkdirTemp("", "fencectl-ll-*")
+		if err != nil {
+			return Result{Backend: "linux-landlock", ExitCode: 2}, fmt.Errorf("create landlock temp dir: %w", err)
+		}
+		defer os.RemoveAll(created)
+		tmpDir = created
+	}
+
 	selfExe, err := os.Executable()
 	if err != nil {
 		return Result{Backend: "linux-landlock", ExitCode: 2}, err
 	}
-	reexecArgs := append([]string{"__landlock-exec", opts.WorkspaceRoot, "--"}, argv...)
+	reexecArgs := append([]string{"__landlock-exec", opts.WorkspaceRoot, tmpDir, "--"}, argv...)
 	cmd := exec.CommandContext(ctx, selfExe, reexecArgs...)
+	cmd.Env = buildSandboxEnv(os.Environ(), tmpDir, opts.NoNet)
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -169,8 +181,8 @@ func runPlatform(ctx context.Context, opts Options, argv []string, stdin io.Read
 }
 
 // ApplyLandlockAndExec restricts the current process to read-only system paths + read-write
-// workspace/tmp via Landlock LSM syscalls, then execs `argv`.
-func ApplyLandlockAndExec(workspaceRoot string, argv []string) error {
+// workspace and isolated tempDir via Landlock LSM syscalls, then execs `argv`.
+func ApplyLandlockAndExec(workspaceRoot, tempDir string, argv []string) error {
 	if len(argv) == 0 {
 		return fmt.Errorf("missing command")
 	}
@@ -213,9 +225,11 @@ func ApplyLandlockAndExec(workspaceRoot string, argv []string) error {
 	for _, ro := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/dev", "/proc"} {
 		addPathRule(ro, landlockAccessFSReadOnly)
 	}
-	// Allow full read-write inside workspace_root and /tmp.
+	// Allow full read-write strictly inside workspace_root and the dedicated per-run tempDir (never broad /tmp).
 	addPathRule(filepath.Clean(workspaceRoot), landlockAccessFSAllV1)
-	addPathRule("/tmp", landlockAccessFSAllV1)
+	if tempDir != "" {
+		addPathRule(filepath.Clean(tempDir), landlockAccessFSAllV1)
+	}
 
 	if _, _, errno := syscall.Syscall(sysLandlockRestrictSelf, rulesetFD, 0, 0); errno != 0 {
 		return fmt.Errorf("landlock_restrict_self: %w", errno)

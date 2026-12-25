@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -166,27 +167,35 @@ func inspectToolURL(toolName, paramKey, rawURL string) []Finding {
 	}
 
 	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	resolvedIP := parseIPFlexible(host)
+	canonicalHost := host
+	if resolvedIP != nil {
+		if v4 := resolvedIP.To4(); v4 != nil {
+			resolvedIP = v4
+		}
+		canonicalHost = resolvedIP.String()
+	}
 
-	// 2. Cloud Instance Metadata SSRF endpoints (AWS/GCP/Azure/Alibaba).
-	if label, hit := cloudMetadataHostsMap[host]; hit {
+	// 2. Cloud Instance Metadata SSRF endpoints (AWS/GCP/Azure/Alibaba), including obfuscated IP forms.
+	if label, hit := cloudMetadataHostsMap[canonicalHost]; hit {
 		out = append(out, Finding{
 			RuleID:      "net/ssrf-cloud-metadata",
 			Action:      ActionDeny,
 			Severity:    SeverityCritical,
 			Title:       "SSRF attempt targeting cloud instance metadata service",
-			Reason:      fmt.Sprintf("tool %q attempted to access %s (%s)", toolName, label, host),
+			Reason:      fmt.Sprintf("tool %q attempted to access %s (%s -> %s)", toolName, label, host, canonicalHost),
 			Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawURL),
 			Remediation: "Block agent access to cloud metadata endpoints to prevent IAM/service-account token theft.",
 		})
-	} else if ip := net.ParseIP(host); ip != nil {
-		// 3. Private/loopback/link-local SSRF or raw IP exfiltration.
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+	} else if resolvedIP != nil {
+		// 3. Private/loopback/link-local SSRF or raw IP exfiltration (including decimal/hex/octal/IPv4-mapped IPv6).
+		if resolvedIP.IsLoopback() || resolvedIP.IsPrivate() || resolvedIP.IsLinkLocalUnicast() || resolvedIP.IsLinkLocalMulticast() || resolvedIP.IsUnspecified() {
 			out = append(out, Finding{
 				RuleID:      "net/ssrf-private-network",
 				Action:      ActionConfirm,
 				Severity:    SeverityHigh,
 				Title:       "Agent fetch targets private or loopback network address",
-				Reason:      fmt.Sprintf("tool %q targets internal IP %s which may expose local admin services or internal networks", toolName, host),
+				Reason:      fmt.Sprintf("tool %q targets internal IP %s (%s) which may expose local admin services or internal networks", toolName, host, canonicalHost),
 				Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawURL),
 				Remediation: "Verify internal network access explicitly or disable network tools for untrusted repositories.",
 			})
@@ -196,7 +205,7 @@ func inspectToolURL(toolName, paramKey, rawURL string) []Finding {
 				Action:      ActionConfirm,
 				Severity:    SeverityHigh,
 				Title:       "Agent fetch targets raw public IP address",
-				Reason:      fmt.Sprintf("tool %q targets raw IP %s instead of a verifiable domain name", toolName, host),
+				Reason:      fmt.Sprintf("tool %q targets raw IP %s (%s) instead of a verifiable domain name", toolName, host, canonicalHost),
 				Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawURL),
 				Remediation: "Use official domain names over HTTPS rather than bare IP endpoints.",
 			})
@@ -340,4 +349,67 @@ func extractStrings(v any) []string {
 	default:
 		return nil
 	}
+}
+
+// parseIPFlexible parses canonical IPv4/IPv6 addresses as well as POSIX inet_aton
+// obfuscated IPv4 notations commonly abused in SSRF attacks (single decimal/hex/octal
+// uint32 like 2130706433 / 0x7f000001, short-form 127.1, and octal octets 0177.0.0.1).
+func parseIPFlexible(host string) net.IP {
+	h := strings.TrimSpace(host)
+	if h == "" {
+		return nil
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip
+	}
+	parts := strings.Split(h, ".")
+	if len(parts) < 1 || len(parts) > 4 {
+		return nil
+	}
+	vals := make([]uint64, len(parts))
+	for i, part := range parts {
+		if part == "" {
+			return nil
+		}
+		v, err := parseInetAtonPart(part)
+		if err != nil {
+			return nil
+		}
+		vals[i] = v
+	}
+	var ip32 uint32
+	switch len(vals) {
+	case 1:
+		if vals[0] > 0xffffffff {
+			return nil
+		}
+		ip32 = uint32(vals[0])
+	case 2:
+		if vals[0] > 0xff || vals[1] > 0xffffff {
+			return nil
+		}
+		ip32 = uint32(vals[0]<<24 | vals[1])
+	case 3:
+		if vals[0] > 0xff || vals[1] > 0xff || vals[2] > 0xffff {
+			return nil
+		}
+		ip32 = uint32(vals[0]<<24 | vals[1]<<16 | vals[2])
+	case 4:
+		if vals[0] > 0xff || vals[1] > 0xff || vals[2] > 0xff || vals[3] > 0xff {
+			return nil
+		}
+		ip32 = uint32(vals[0]<<24 | vals[1]<<16 | vals[2]<<8 | vals[3])
+	}
+	return net.IPv4(byte(ip32>>24), byte(ip32>>16), byte(ip32>>8), byte(ip32))
+}
+
+func parseInetAtonPart(s string) (uint64, error) {
+	ls := strings.ToLower(s)
+	if strings.HasPrefix(ls, "0x") {
+		return strconv.ParseUint(ls[2:], 16, 64)
+	}
+	if len(ls) > 1 && ls[0] == '0' {
+		return strconv.ParseUint(ls[1:], 8, 64)
+	}
+	return strconv.ParseUint(ls, 10, 64)
 }

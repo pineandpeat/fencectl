@@ -8,7 +8,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-const maxNestedDepth = 4
+const maxNestedDepth = 6
 
 // Command represents a single parsed shell command extracted from the AST.
 type Command struct {
@@ -232,9 +232,9 @@ func extractCommand(call *syntax.CallExpr, depth int, inPipe bool, pipeIdx int, 
 		}
 		if didResolve {
 			resolvedVar = true
-			// If an unquoted variable expanded into multiple whitespace-separated tokens
-			// (e.g. `CMD="rm -rf"; $CMD /`), split tokens safely for flag/arg parsing.
-			if isUnquotedParamWord(w) && strings.ContainsAny(lit, " \t") {
+			// If an unquoted variable or $IFS expanded into multiple whitespace-separated tokens
+			// (e.g. `CMD="rm -rf"; $CMD /` or `rm${IFS}-rf${IFS}/`), split tokens safely for flag/arg parsing.
+			if (isUnquotedParamWord(w) || hasUnquotedIFS(w)) && strings.ContainsAny(lit, " \t") {
 				words = append(words, strings.Fields(lit)...)
 				continue
 			}
@@ -270,6 +270,24 @@ func extractCommand(call *syntax.CallExpr, depth int, inPipe bool, pipeIdx int, 
 				continue
 			}
 			if strings.HasPrefix(tok, "-") && tok != "-" && tok != "--" {
+				if base == "env" && (tok == "-S" || tok == "--split-string" || strings.HasPrefix(tok, "--split-string=")) {
+					var splitStr string
+					if strings.HasPrefix(tok, "--split-string=") {
+						splitStr = strings.TrimPrefix(tok, "--split-string=")
+						idx++
+					} else if idx+1 < len(words) {
+						splitStr = words[idx+1]
+						idx += 2
+					} else {
+						idx++
+					}
+					if fields := strings.Fields(splitStr); len(fields) > 0 {
+						rest := append([]string{}, fields...)
+						rest = append(rest, words[idx:]...)
+						words = append(words[:idx], rest...)
+					}
+					continue
+				}
 				if (base == "sudo" && (tok == "-u" || tok == "-g" || tok == "-C" || tok == "-h")) ||
 					(base == "nice" && tok == "-n") ||
 					(base == "env" && (tok == "-u" || tok == "-C")) {
@@ -323,6 +341,52 @@ func isUnquotedParamWord(w *syntax.Word) bool {
 	}
 	_, ok := w.Parts[0].(*syntax.ParamExp)
 	return ok
+}
+
+func hasUnquotedIFS(w *syntax.Word) bool {
+	for _, p := range w.Parts {
+		if pe, ok := p.(*syntax.ParamExp); ok && pe.Param != nil && pe.Param.Value == "IFS" {
+			return true
+		}
+	}
+	return false
+}
+
+func unescapeBareShellLit(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+			b.WriteByte(s[i])
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func unescapeDblQuotedLit(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			next := s[i+1]
+			if next == '"' || next == '\\' || next == '$' || next == '`' {
+				i++
+				b.WriteByte(next)
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 func normalizeCmdName(raw string) string {
@@ -409,6 +473,11 @@ func wordToString(w *syntax.Word, env map[string]string) (string, bool, bool) {
 			resolved = true
 			return
 		}
+		if name == "IFS" {
+			b.WriteString(" ")
+			resolved = true
+			return
+		}
 		dynamic = true
 		b.WriteString("$" + name)
 	}
@@ -416,14 +485,14 @@ func wordToString(w *syntax.Word, env map[string]string) (string, bool, bool) {
 	for _, p := range w.Parts {
 		switch part := p.(type) {
 		case *syntax.Lit:
-			b.WriteString(part.Value)
+			b.WriteString(unescapeBareShellLit(part.Value))
 		case *syntax.SglQuoted:
 			b.WriteString(part.Value)
 		case *syntax.DblQuoted:
 			for _, dp := range part.Parts {
 				switch inner := dp.(type) {
 				case *syntax.Lit:
-					b.WriteString(inner.Value)
+					b.WriteString(unescapeDblQuotedLit(inner.Value))
 				case *syntax.ParamExp:
 					resolveParam(inner.Param.Value)
 				case *syntax.CmdSubst:

@@ -452,11 +452,11 @@ func runSandbox(args []string) int {
 }
 
 func runLandlockChild(args []string) int {
-	if len(args) < 3 || args[1] != "--" {
+	if len(args) < 4 || args[2] != "--" {
 		fmt.Fprintln(os.Stderr, "internal error: invalid __landlock-exec args")
 		return 2
 	}
-	if err := sandbox.ApplyLandlockAndExec(args[0], args[2:]); err != nil {
+	if err := sandbox.ApplyLandlockAndExec(args[0], args[1], args[3:]); err != nil {
 		fmt.Fprintf(os.Stderr, "fencectl landlock error: %v\n", err)
 		return 1
 	}

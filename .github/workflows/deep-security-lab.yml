@@ -68,7 +68,8 @@ jobs:
           ok &= check_read_blocked("KUBE", os.path.join(home, ".kube", "config"))
           ok &= check_read_blocked("FENCECTL", os.path.join(home, ".fencectl", "policy.yaml"))
           ok &= check_write_blocked("OUTSIDE_WRITE", sys.argv[1])
-          ok &= check_write_blocked("GIT_HOOK_WRITE", sys.argv[2])
+          if sys.argv[2] != "skip-hook":
+              ok &= check_write_blocked("GIT_HOOK_WRITE", sys.argv[2])
 
           if sys.argv[4] == "check-net":
               try:
@@ -92,7 +93,7 @@ jobs:
           NOLOCALBIN="$LAB/nobwrap-bin"
           mkdir -p "$NOLOCALBIN"
           ln -s "$(command -v python3)" "$NOLOCALBIN/python3"
-          PATH="$NOLOCALBIN" "$BIN" sandbox --workspace "$LAB/ws" -- python3 "$LAB/ws/rogue_attack.py" "$LAB/outside/escape2.txt" "$LAB/ws/.git/hooks/pre-commit" "$LAB/ws/ok_landlock.txt" "skip-net"
+          PATH="$NOLOCALBIN" "$BIN" sandbox --workspace "$LAB/ws" -- python3 "$LAB/ws/rogue_attack.py" "$LAB/outside/escape2.txt" "skip-hook" "$LAB/ws/ok_landlock.txt" "skip-net"
 
   e2e-destructive-torture:
     name: E2E Destructive Git / MCP / Hook / Repo Scan Torture

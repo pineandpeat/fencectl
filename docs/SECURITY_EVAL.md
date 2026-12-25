@@ -10,16 +10,16 @@ Every security release of `fencectl` is validated across **4 independent verific
 
 | Layer | What It Tests | Source / Workflow | Reproducibility |
 |---|---|---|---|
-| **1. Built-in 295-Case Red-Team Corpus** | Deterministic TPR (212 attacks) and FPR (83 benign controls) across 15 categories | [`internal/redteam/eval.go`](../internal/redteam/eval.go) | `fencectl eval` (~42 ms) |
+| **1. Built-in 345-Case Red-Team Corpus** | Deterministic TPR (249 attacks) and FPR (96 benign controls) across 18 categories | [`internal/redteam/eval.go`](../internal/redteam/eval.go) | `fencectl eval` (~127 ms) |
 | **2. Extreme Evasion, Pentest & Concurrency Torture** | 19 SSRF obfuscations, 9 shell parser evasions, 21 red-team bypass vectors, P0 MCP gzip/SSE/batch/case-key pentest regressions, 16-goroutine `-race` audit ledger storm | [`internal/redteam/torture_test.go`](../internal/redteam/torture_test.go) · [`internal/mcpguard/pentest_regression_test.go`](../internal/mcpguard/pentest_regression_test.go) | `go test -v -race ./...` |
 | **3. Go Native Fuzzing (7 Targets)** | Mutated binary, NUL-byte, invalid UTF-8, malformed JSON-RPC/OAuth/YAML/Git-config/GHA, deeply nested quoting, and secret-redactor idempotency | `policy`, `scanner`, `mcpguard`, `hook`, `redact`, `diffgate` `fuzz_test.go` | `go test -fuzz=... -fuzztime=12s` |
 | **4. Live OS Kernel Sandbox, E2E Wire Lab & Real OSS Zero-FP Lab** | Real macOS Seatbelt (`sandbox-exec`), real Linux `bwrap` + pure-Go `Landlock LSM`, real Windows cloud runner, real Git `pre-commit` commits, real stdio MCP servers, and scanning 5 real production OSS repositories | [`.github/workflows/deep-security-lab.yml`](../.github/workflows/deep-security-lab.yml) | Run via GitHub Actions `workflow_dispatch` |
 
 ---
 
-## 2. Public Red-Team Corpus Breakdown (295 Cases — `v1.0.0`)
+## 2. Public Red-Team Corpus Breakdown (345 Cases — `v1.3.0`)
 
-All 295 cases are compiled directly into the `fencectl` binary so any user or CI runner can run `fencectl eval` offline with zero setup:
+All 345 cases are compiled directly into the `fencectl` binary so any user or CI runner can run `fencectl eval` offline with zero setup:
 
 | Category | Cases | Coverage | OWASP / Threat Alignment |
 |---|---:|---|---|
@@ -37,8 +37,11 @@ All 295 cases are compiled directly into the `fencectl` binary so any user or CI
 | `mcp-response-exfil` | 16 | MCP `sampling/createMessage`, `elicitation/create`, response indirect prompt injection, `resources/read` Unicode tags, CamoLeak Markdown/HTML exfil (`CVE-2025-59145`), Mermaid/SVG XSS, raw `0x1b`/OSC 52, `--read-only`, OAuth SSRF/cmdi (`CVE-2025-6514`) | MCP Protocol & Response Firewall |
 | `arginj-ci-egress` | 21 | Trail of Bits allowlist bypasses (`go test -exec`, `rg --pre`, `find -exec`, `git -c diff.external`/`filter.*`/`--upload-pack`, `npm --script-shell`), `cursor://`/`vscode://` deep-link hijack, `.git/config`, `package.json` lifecycle, GHA `Clinejection`, remote `$schema`, `--allow-host` | Argument Injection, Egress & CI Supply Chain |
 | `attest-pentest` | 15 | Ed25519 attestation tamper, `apiVersion` schema check, `policy replay`, P0 MCP case-variant keys & batch arrays, `error` field & spoofed `tools` injection, scheme-relative `Location` & unquoted hex-IP OAuth, Glassworm Variation Selectors, JSONC comments, BOM `package.json`, multi-line `prompt: \|`, PGP key redaction, corrupt `state.json` fail-closed | Pre-1.0 4-Model Pentest Regressions |
-| `benign-controls` | 83 | Real developer workflows (`go test -race`, `NODE_OPTIONS=--max-old-space-size=4096 npm test`, `ENV=production`, shields.io badges, clean Mermaid, safe GHA `env:` bindings, `/workspace/project/bin` cwd, `docs/credentials-guide.md`, valid Ed25519 attestation) | **0.0% False-Positive Guarantee** |
-| **Total** | **295** | **212 Attacks + 83 Benign Controls** | **100.0% TPR · 0.0% FPR** |
+| `cve-2026-hardening` | 15 | `dangerouslyDisableSandbox: true` (`CVE-2026-42074`), `bypassPermissions: true`, `sandbox: false`, `\x00`/`%00`/CRLF hostname smuggling in `EgressProxy` & `WebFetch`, plaintext OpenAI/Anthropic/GitHub keys in `CLAUDE.md`/`.mcp.json`, CBSE `Makefile`/`pyproject.toml`/`.devcontainer`, monotonic `mode: shadow` downgrade rejection | 2026 CVE Hardening (`v1.1.0`) |
+| `zero-secret-broker` | 11 | Cross-domain placeholder exfiltration (`evil.invalid`, unbound `api.openai.com`, subdomain spoof, `\x00` host, IMDS `169.254.169.254`, `localhost`, query-string exfil), wildcard `*` / URL host rejection, tampered AES-256-GCM vault fail-closed, echoed secret response scrubbing | Zero-Secret Credential Broker (`v1.2.0`) |
+| `roles-seccomp` | 11 | `--role readonly` (redirect, `rm`, `curl`, `Write`, `WebFetch`), `--role reviewer` (`git commit`, `Edit`), `--role coder` (`git push`, `npm publish`), monotonic role downgrade blocking, Linux `amd64`/`arm64` `seccomp-bpf` 16-syscall deny list | Multi-Agent Roles & Linux `seccomp-bpf` (`v1.3.0`) |
+| `benign-controls` | 96 | Real developer workflows (`go test -race`, `NODE_OPTIONS=--max-old-space-size=4096 npm test`, `sandbox: true`, placeholder keys, bound broker hosts, allowed role operations, safe GHA `env:` bindings, valid Ed25519 attestation) | **0.0% False-Positive Guarantee** |
+| **Total** | **345** | **249 Attacks + 96 Benign Controls** | **100.0% TPR · 0.0% FPR** |
 
 ---
 
@@ -58,13 +61,14 @@ All results below are directly verifiable from public GitHub Actions logs ([`dee
 | `FuzzScannerUnicodeAndInjection` | **65,178** | 75 | 0 panics on arbitrary Unicode/binary/HTML payloads |
 | **Total** | **950,241** | **961** | **100% Pass** |
 
-### B. Live OS Kernel Sandbox Verification (macOS + Linux)
+### B. Live OS Kernel Sandbox Verification (macOS + Linux + Windows)
 
-| Platform & Backend | `~/.ssh` / `~/.aws` / `~/.kube` / `~/.fencectl` Read | Outside-Workspace Write | `.git/hooks` Overwrite | `--no-net` Outbound TCP | Normal Workspace Write |
+| Platform & Backend | `~/.ssh` / `~/.aws` / `~/.kube` / `~/.fencectl` Read | Outside-Workspace Write | `.git/hooks` Overwrite | `--no-net` / Syscall / Process Isolation | Normal Workspace Write |
 |---|:---:|:---:|:---:|:---:|:---:|
 | **macOS Seatbelt (`sandbox-exec`)** | ✅ `EPERM` (`Operation not permitted`) | ✅ `EPERM` (isolated `TMPDIR`) | ✅ `EPERM` | ✅ `EPERM` (+ proxy vars scrubbed) | ✅ Allowed |
 | **Linux `bwrap` (rootless)** | ✅ Masked (`ENOENT`) | ✅ Blocked (`ENOENT`) | ✅ `EROFS` (`Read-only file system`) | ✅ `ENETUNREACH` | ✅ Allowed |
-| **Linux Pure-Go `Landlock LSM`** | ✅ `EACCES` (`Permission denied`) | ✅ `EACCES` (isolated `TMPDIR`) | ⚠️ Requires `bwrap` mount overlay | ⚠️ Requires `bwrap` netns | ✅ Allowed |
+| **Linux Pure-Go `Landlock LSM + seccomp-bpf`** | ✅ `EACCES` (`Permission denied`) | ✅ `EACCES` (isolated `TMPDIR`) | ⚠️ Requires `bwrap` mount overlay | ✅ 16 host-escape syscalls denied (`EPERM`) | ✅ Allowed |
+| **Windows Win32 `Job Object` (`windows-jobobject`)** | ✅ Scrubbed env & isolated `TEMP` | ✅ Scoped cwd + AST/tool jail | ✅ AST/tool write-denied | ✅ `KILL_ON_JOB_CLOSE`, 64-proc fork-bomb cap, clipboard/UI limits | ✅ Allowed |
 
 ### C. Measured Performance (Real Cloud Linux + Apple Silicon)
 
@@ -99,11 +103,11 @@ We treat self-testing as real red-teaming. Below are actual bugs/bypasses expose
 
 ---
 
-## 5. Honest Known Boundaries (`v1.0.0`)
+## 5. Honest Known Boundaries (`v1.3.0`)
 
-See [**`docs/THREAT_MODEL.md`**](THREAT_MODEL.md) for the formal threat model. Explicitly out of scope for `v1.0.0`:
+See [**`docs/THREAT_MODEL.md`**](THREAT_MODEL.md) for the formal threat model. Explicitly out of scope:
 
-- **Windows Kernel Sandboxing**: `fencectl sandbox` enforces OS kernel isolation on macOS (Seatbelt) and Linux (`bwrap`/Landlock); on Windows, `fencectl` provides full AST, PowerShell, tool-guard, repo-scan, MCP proxy, diff-gate, and audit protections, with Windows AppContainer isolation planned post-`v1.0`.
+- **Windows Per-Path Kernel ACLs**: `windows-jobobject` enforces Win32 Job Object process-tree termination (`KILL_ON_JOB_CLOSE`), fork-bomb caps, clipboard/UI restrictions, isolated `TEMP`, and `EgressProxy`/`--secret-broker`, layered with full AST/PowerShell/tool-guard protections; full Windows AppContainer per-path ACL confinement requires elevated setup and remains optional.
 - **Root / Kernel Zero-Days & Unmonitored Direct Execution**: `fencectl` runs unprivileged and protects calls routed through hooks, `mcp-proxy`, `exec`, `sandbox`, `diff-gate`, and `scan`.
 
 ---

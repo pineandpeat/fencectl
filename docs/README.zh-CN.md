@@ -4,11 +4,11 @@
 
 **面向 AI Coding Agent 的本地优先全链路安全控制平面与 OS 内核沙箱**
 
-*OS 内核沙箱与防 SSRF 出口代理 · 全工具面 AST/环境变量/参数注入护栏 · 状态化熔断与密钥污点追踪 · Stdio/HTTP/SSE MCP 双向防火墙 · 12 大 AI 生态仓库/CI 扫毒 · Ed25519 审计签名 · 295 用例红队基准*
+*全平台 OS 内核沙箱（macOS Seatbelt · Linux bwrap/Landlock+seccomp-bpf · Windows Job Object）· 零明文密钥代理（Zero-Secret Broker）· 沙箱化 MCP 防火墙 · 多 Agent 最小权限角色 · 12 大生态仓库/CI 扫毒 · Ed25519 签名 · 345 用例红队基准*
 
 [![CI](https://img.shields.io/github/actions/workflow/status/pineandpeat/fencectl/ci.yml?style=flat-square&label=CI)](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/pineandpeat/fencectl?style=flat-square&color=2ea44f)](https://github.com/pineandpeat/fencectl/releases)
-[![Red-Team Eval](https://img.shields.io/badge/红队评测-295%2F295%20%7C%20100%25%20拦截%20%7C%200%25%20误杀-brightgreen?style=flat-square)](#性能基准与-295-用例红队评测)
+[![Red-Team Eval](https://img.shields.io/badge/红队评测-345%2F345%20%7C%20100%25%20拦截%20%7C%200%25%20误杀-brightgreen?style=flat-square)](#性能基准与-345-用例红队评测)
 [![Binary Size](https://img.shields.io/badge/静态单二进制-8.3%20MB-blueviolet?style=flat-square)](#性能基准与-295-用例红队评测)
 [![AI Agents](https://img.shields.io/badge/AI%20生态兼容-12%20大主流工具-orange?style=flat-square)](#全-ai-生态兼容矩阵12-大生态)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](../LICENSE)
@@ -29,14 +29,18 @@
 # 1. 一键安装（macOS / Linux，仅 8.3 MB 纯 Go 静态单文件，零运行时依赖）
 brew install pineandpeat/tap/fencectl
 
-# 2. 为当前项目一键挂载全工具面 Agent Hook（Bash/Read/Write/Edit/WebFetch）与 Git 提交门禁
-fencectl install all
+# 2. 一键全局安装（~/.claude / ~/.codex / ~/.gemini / ~/.cursor / ~/.pi）或按项目安装（支持 --shadow 影子观察模式）
+fencectl install all --global
 
-# 3. 克隆陌生开源仓库后、用 AI 打开前先做全量扫毒（含 .git/config、package.json、GHA 工作流）
+# 3. 克隆陌生开源仓库后、用 AI 打开前全量扫毒（含 CLAUDE.md/.mcp.json 明文密钥、.git/config、GHA 工作流）
 fencectl scan .
 
-# 4. 在无 Docker 的 OS 内核沙箱中隔离执行高危构建（支持 --no-net 或 --allow-host 域名白名单）
-fencectl sandbox --allow-host api.github.com -- npm test
+# 4. 零明文密钥代理 + 全平台内核沙箱（子进程全程拿不到真实 Key，仅在绑定域名出站时由代理注入并清洗回显）
+fencectl secret set github --env GITHUB_TOKEN --host api.github.com --value-stdin <<< "$GH_TOKEN"
+fencectl sandbox --secret-broker --allow-host "*.npmjs.org" -- npm test
+
+# 5. 将不受信任的本地 Stdio MCP Server 关进 OS 内核沙箱 + 双向协议防火墙
+fencectl mcp-proxy --sandbox --no-net --role readonly -- npx -y @modelcontextprotocol/server-filesystem .
 ```
 
 > 也支持 `go install github.com/pineandpeat/fencectl/cmd/fencectl@latest`、5 平台 [GitHub Releases](https://github.com/pineandpeat/fencectl/releases) 直接下载，以及 Claude Code / Codex 插件市场安装。
@@ -52,7 +56,7 @@ fencectl sandbox --allow-host api.github.com -- npm test
 3. **恶意仓库“开箱即 RCE”与静默投毒**：隐藏的 `SessionStart` 钩子、`OPENAI_BASE_URL` 劫持、不可见 Unicode Tag 隐写（`U+E0000..U+E007F`）、以及 PR 中悄悄篡改的 `SKILL.md` / MCP 工具描述。
 4. **提交阶段隐蔽作弊**：AI 常为了过 CI 偷偷塞入 `--no-verify`、`.skip`/`t.Skip`/`@ts-ignore`、硬编码密钥或关闭 TLS 证书校验。
 
-不用再自己拼装 4 个不同语言的安全工具，**`fencectl` v1.0.0 用一个仅 `8.3 MB` 的纯 Go 单二进制把 7 层纵深防线全部收口**——100% 本地优先、零云端上报、默认 Fail-Closed。
+不用再自己拼装 4 个不同语言的安全工具，**`fencectl` v1.3.0 用一个纯 Go 单二进制把 7 层纵深防线 + Zero-Secret 密钥代理 + 三平台 OS 沙箱 + 多 Agent 角色隔离全部收口**——100% 本地优先、零云端上报、默认 Fail-Closed。
 
 ---
 
@@ -92,16 +96,16 @@ DRIFT DETECTED: [MODIFIED] skills/demo/SKILL.md
 
 ---
 
-## 📊 性能基准与 295 用例红队评测（`v1.0.0`）
+## 📊 性能基准与 345 用例红队评测（`v1.3.0`）
 
-**GitHub Actions 云端 Linux（AMD EPYC）与 Apple M4 Pro** 实测数据（Go 1.24+，静态产物 **`8.3 MB`**）：
+**GitHub Actions 云端 Linux（AMD EPYC）、Windows 云主机与 Apple M4 Pro** 实测数据（Go 1.24+）：
 
 | 测评项 | 实测延迟 | 吞吐 / 结果 |
 |---|---:|---|
-| 正常命令 AST 判定（云端 EPYC / M4 Pro） | **8.98 µs / 2.96 µs** | **111k–338k 次/秒**（仅 59 allocs） |
-| 复杂嵌套窃密管道 AST 判定（EPYC / M4 Pro） | **34.09 µs / 12.02 µs** | **29k–83k 次/秒** |
+| 正常命令 AST 判定（云端 EPYC / M4 Pro） | **8.42 µs / 2.96 µs** | **118k–338k 次/秒**（仅 59 allocs） |
+| 复杂嵌套窃密管道 AST 判定（EPYC / M4 Pro） | **32.67 µs / 12.02 µs** | **30k–83k 次/秒** |
 | **`fencectl check` 子进程冷启动** | **3.78 ms / 3.5 ms** | 比空 `python3` 快 **3.9 倍**，比空 `node` 快 **6.5 倍** |
-| **内置 295 用例红队基准（`fencectl eval`）** | **42.3 ms（总计，143.6 µs/用例）** | **100.0% 拦截率（212/212）· 0.0% 误报率（0/83）** |
+| **内置 345 用例红队基准（`fencectl eval`）** | **127.4 ms（总计，369.4 µs/用例）** | **100.0% 拦截率（249/249）· 0.0% 误报率（0/96）** |
 | **5 个真实头部开源仓零误报验证** | **0 误报** | `cli/cli`、`mvdan/sh`、`cobra`、`gin`、`ripgrep` 全绿 |
 
 ---

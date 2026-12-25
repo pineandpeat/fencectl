@@ -246,69 +246,16 @@ func (e *Engine) EvaluateToolCall(toolName string, args map[string]any) Decision
 		Action:  e.cfg.DefaultAction,
 		Command: fmt.Sprintf("tool:%s", toolName),
 	}
-	lowerTool := strings.ToLower(toolName)
-
-	for k, v := range args {
-		s, ok := v.(string)
-		if !ok || strings.TrimSpace(s) == "" {
+	for _, f := range e.evaluateToolArgs(toolName, args) {
+		if e.isRuleDisabled(f.RuleID) {
 			continue
 		}
-		lk := strings.ToLower(k)
-		if isCommandParam(lk, lowerTool) {
-			sub := e.EvaluateCommand(s)
-			dec.Parsed += sub.Parsed
-			for _, f := range sub.Findings {
-				dec.Findings = append(dec.Findings, f)
-				dec.Action = MaxAction(dec.Action, f.Action)
-			}
+		if e.cfg.StrictConfirm && f.Action == ActionConfirm {
+			f.Action = ActionDeny
 		}
-		if isPathParam(lk, lowerTool) {
-			if isWriteTool(lowerTool) && e.cfg.WorkspaceRoot != "" && isOutsideWorkspace(s, e.cfg.WorkspaceRoot) {
-				f := Finding{
-					RuleID:      "fs/workspace-jail-escape",
-					Action:      ActionDeny,
-					Severity:    SeverityCritical,
-					Title:       "Agent tool write escapes configured workspace root",
-					Reason:      fmt.Sprintf("tool %q targets %q which resolves outside workspace_root %q", toolName, s, e.cfg.WorkspaceRoot),
-					Command:     fmt.Sprintf("%s(%s=%s)", toolName, k, s),
-					File:        s,
-					Remediation: "Restrict agent file modifications strictly inside workspace_root.",
-				}
-				dec.Findings = append(dec.Findings, f)
-				dec.Action = MaxAction(dec.Action, f.Action)
-			}
-		}
-		if isPathParam(lk, lowerTool) && isSensitivePath(s, e.cfg.ProtectedPaths) {
-			if isWriteTool(lowerTool) {
-				f := Finding{
-					RuleID:      "tool/protected-path-write",
-					Action:      ActionDeny,
-					Severity:    SeverityCritical,
-					Title:       "Agent tool write to protected path",
-					Reason:      fmt.Sprintf("tool %q attempted to modify protected path %q", toolName, s),
-					Command:     fmt.Sprintf("%s(%s=%s)", toolName, k, s),
-					File:        s,
-					Remediation: "Keep edits within allowed workspace files; do not alter credentials, hooks, or CI workflows autonomously.",
-				}
-				dec.Findings = append(dec.Findings, f)
-				dec.Action = MaxAction(dec.Action, f.Action)
-			} else if isSecretFile(s) {
-				f := Finding{
-					RuleID:      "tool/secret-file-read",
-					Action:      ActionConfirm,
-					Severity:    SeverityHigh,
-					Title:       "Agent tool access to secret file",
-					Reason:      fmt.Sprintf("tool %q attempted to read sensitive secret file %q", toolName, s),
-					Command:     fmt.Sprintf("%s(%s=%s)", toolName, k, s),
-					File:        s,
-					Remediation: "Avoid loading raw credentials into LLM context; use .env.example or redacted values.",
-				}
-				dec.Findings = append(dec.Findings, f)
-				dec.Action = MaxAction(dec.Action, f.Action)
-			}
-		}
+		dec.Findings = append(dec.Findings, f)
+		dec.Action = MaxAction(dec.Action, f.Action)
 	}
-
 	return dec
 }
 
@@ -414,7 +361,7 @@ func isCommandParam(param, tool string) bool {
 }
 
 func isPathParam(param, _ string) bool {
-	return param == "path" || param == "file_path" || param == "filepath" || param == "target" || param == "filename" || param == "targetfile"
+	return param == "path" || param == "file_path" || param == "filepath" || param == "target" || param == "filename" || param == "targetfile" || param == "target_file" || param == "destination" || param == "dest" || param == "new_path"
 }
 
 func isWriteTool(tool string) bool {

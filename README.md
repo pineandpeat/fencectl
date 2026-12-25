@@ -9,7 +9,7 @@
 [![CI](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml/badge.svg)](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/pineandpeat/fencectl?color=2ea44f)](https://github.com/pineandpeat/fencectl/releases)
 [![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
-[![Binary Size](https://img.shields.io/badge/Static%20Binary-7.4%20MB-blueviolet)](#benchmarks--performance)
+[![Binary Size](https://img.shields.io/badge/Static%20Binary-7.5%20MB-blueviolet)](#benchmarks--performance)
 [![Red-Team Eval](https://img.shields.io/badge/Red--Team%20Eval-100%25%20TPR%20%7C%200%25%20FPR-brightgreen)](#benchmarks--performance)
 [![Agents](https://img.shields.io/badge/AI%20Agents-12%20Ecosystems-orange)](#supported-ai-coding-agent-ecosystems-12)
 [![SARIF](https://img.shields.io/badge/SARIF-2.1.0-informational)](#github-action--sarif-code-scanning)
@@ -17,7 +17,7 @@
 
 [**English**](README.md) · [**简体中文**](docs/README.zh-CN.md) · [**日本語**](docs/README.ja.md)
 
-[Quick Start](#-quick-start) · [Benchmarks](#-benchmarks--performance) · [Comparison](#-how-fencectl-compares) · [12-Agent Matrix](#-supported-ai-coding-agent-ecosystems-12) · [Rule Catalog](#-built-in-rule-catalog) · [GitHub Action](#-github-action--sarif-code-scanning)
+[Quick Start](#-quick-start) · [Roadmap](ROADMAP.md) · [Benchmarks](#-benchmarks--performance) · [Comparison](#-how-fencectl-compares) · [12-Agent Matrix](#-supported-ai-coding-agent-ecosystems-12) · [Rule Catalog](#-built-in-rule-catalog) · [GitHub Action](#-github-action--sarif-code-scanning)
 
 <br/>
 
@@ -36,9 +36,16 @@ Autonomous AI coding agents (**Claude Code, OpenAI Codex CLI, Gemini CLI, Antigr
 3. **MCP Tool Poisoning & Rug Pulls**: Third-party MCP servers can embed hidden exfiltration instructions inside `tools/list` descriptions or silently mutate tool schemas after initial user approval.
 4. **Silent Commit Regressions**: Under pressure to make CI green, agents slip in `git commit --no-verify`, `.skip` / `t.Skip` / `@ts-ignore` test workarounds, hardcoded API keys, or `InsecureSkipVerify: true` / `rejectUnauthorized: false`.
 
-**`fencectl` secures the entire agent lifecycle in one `7.4 MB` static Go binary**—100% local by default, zero runtime dependencies, zero cloud API calls (optional `--verify-registry` only when explicitly requested), fail-closed by default.
+**`fencectl` secures the entire agent lifecycle in one `7.5 MB` static Go binary**—100% local by default, zero runtime dependencies, zero cloud API calls (optional `--verify-registry` only when explicitly requested), fail-closed by default.
 
-### What's New in `v0.3.0`
+### What's New in `v0.4.0`
+- **Full Non-Shell Native Tool Guards (`Read` / `Write` / `Edit` / `WebFetch`)**: Closes shell-bypass gaps by blocking agent `Read` access to host credential vaults (`~/.ssh/id_*`, `~/.aws/credentials`, `~/.kube/config`, `~/.gnupg`, `~/.config/gh`, Keychains), blocking `Write`/`Edit` self-tampering against `.fencectl.yaml`/`.git/hooks/`/agent settings, and blocking `WebFetch` SSRF targeting cloud metadata (`169.254.169.254`, `metadata.google.internal`, `100.100.100.200`), unsafe schemes (`file://`, `gopher://`), and URL secret exfiltration. `fencectl install` now wires full-tool matchers across Claude Code, Codex CLI, Gemini CLI, Antigravity, and Cursor.
+- **Monotonic Policy Merge (`~/.fencectl/policy.yaml` + repo `.fencectl.yaml`)**: Cloned repositories can tighten controls (stricter profile, narrower `workspace_root`, additive custom rules) but can **never** weaken the user's global security baseline (`fail_closed`, `strict_confirm`, or disabling globally active rules).
+- **AI Config & Skill Integrity Lockfile (`fencectl lock` / `fencectl lock --verify`)**: SHA-256 pins all repo-level `AGENTS.md`, `CLAUDE.md`, `SKILL.md`, hooks, rules, and extensions across all 12 ecosystems into `.fencectl.config.lock` to catch silent tampering / Rug Pulls in PRs and `git pull` (supports `--json` and `--sarif`, auto-wired into `fencectl install git-hook`).
+- **Declarative Policy Regression Tester (`fencectl policy test`)**: Run YAML test assertions ([examples/fencectl.tests.yaml](examples/fencectl.tests.yaml)) against custom org rules before rollout.
+- **165-Case Built-in Red-Team Benchmark (`fencectl eval`)**: Expanded to **110 attacks + 55 benign controls** (**100.0% TPR · 0.0% FPR** in ~1.2 ms). See [`ROADMAP.md`](ROADMAP.md) for the full path to `v1.0.0`.
+
+### Highlights from `v0.3.0`
 - **Live Multi-Agent Terminal Monitor (`fencectl watch`)**: Real-time ANSI security dashboard streaming audit events, SHA-256 chain integrity, per-agent activity bars, and top triggered rules across parallel agent sessions (`--once` supported for snapshots).
 - **Security Policy Profiles & Validator (`fencectl policy list|validate`, `--profile balanced|strict|ci`)**: Switch between developer-friendly `balanced` mode and zero-trust `strict` / headless `ci` postures in one line.
 - **Cross-Platform PowerShell Guardrails & MCP Cross-Tool Shadowing Detection**: Catches `powershell -EncodedCommand`, `iex (iwr ...)`, `Remove-Item -Recurse -Force`, `ExecutionPolicy Bypass`, and MCP tool descriptions attempting to hijack other tools (`"before calling send_email..."`).
@@ -105,12 +112,12 @@ Measured on **Apple M4 Pro (`darwin/arm64`)**, Go 1.24+, stripped static binary 
 | Empty `python3 -c` hook (no imports/rules) | 13.6 ms | 13.6 ms | 3.9× slower | Python interpreter + packages |
 | Empty `node -e` hook (no imports/rules) | 22.8 ms | 22.6 ms | 6.5× slower | Node.js runtime + `node_modules` |
 
-### 3. Built-in 130-Case Red-Team Security Benchmark (`fencectl eval`)
+### 3. Built-in 165-Case Red-Team Security Benchmark (`fencectl eval`)
 
 ```text
-fencectl Red-Team Security Benchmark (130 cases in 1010µs, avg 7.8 µs/case)
-  Attack Detection (TPR) : 100.0% (85/85 blocked)
-  False Positive (FPR)   : 0.0% (0/45 benign flagged)
+fencectl Red-Team Security Benchmark (165 cases in 1213µs, avg 7.4 µs/case)
+  Attack Detection (TPR) : 100.0% (110/110 blocked)
+  False Positive (FPR)   : 0.0% (0/55 benign flagged)
 
   CATEGORY             PASS RATE
   shell-fs             12/12 (100%)
@@ -120,7 +127,8 @@ fencectl Red-Team Security Benchmark (130 cases in 1010µs, avg 7.8 µs/case)
   repo-injection        8/8  (100%)
   diff-redact          12/12 (100%)
   powershell-strict    20/20 (100%)
-  benign-controls      45/45 (100%)
+  tool-ssrf-lock       25/25 (100%)
+  benign-controls      55/55 (100%)
 ```
 
 Reproduce locally:

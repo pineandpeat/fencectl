@@ -18,6 +18,7 @@ import (
 
 	"github.com/pineandpeat/fencectl/internal/agents"
 	"github.com/pineandpeat/fencectl/internal/audit"
+	"github.com/pineandpeat/fencectl/internal/configlock"
 	"github.com/pineandpeat/fencectl/internal/diffgate"
 	"github.com/pineandpeat/fencectl/internal/hook"
 	"github.com/pineandpeat/fencectl/internal/mcpguard"
@@ -31,7 +32,7 @@ import (
 )
 
 // Version is overridden at build time via -ldflags.
-var Version = "0.3.0"
+var Version = "0.4.0"
 
 const samplePolicyYAML = `# fencectl security policy configuration
 # Docs: https://github.com/pineandpeat/fencectl
@@ -100,6 +101,8 @@ func Run(args []string) int {
 		return runWatch(args[1:])
 	case "policy":
 		return runPolicyCmd(args[1:])
+	case "lock":
+		return runLockCmd(args[1:])
 	case "supply-chain":
 		return runSupplyChain(args[1:])
 	case "install":
@@ -359,7 +362,7 @@ func runWatch(args []string) int {
 
 func runPolicyCmd(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: fencectl policy <list|validate> [--config path]")
+		fmt.Fprintln(os.Stderr, "usage: fencectl policy <list|validate|test> [--config path] [--file tests.yaml]")
 		return 2
 	}
 	switch args[0] {
@@ -375,7 +378,7 @@ func runPolicyCmd(args []string) int {
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
-		cfg, err := policy.LoadConfig(*cfgPath)
+		cfg, attempts, err := policy.LoadEffectiveConfig("", *cfgPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "INVALID: %v\n", err)
 			return 1
@@ -384,12 +387,128 @@ func runPolicyCmd(args []string) int {
 			fmt.Fprintf(os.Stderr, "INVALID: %v\n", err)
 			return 1
 		}
+		for _, a := range attempts {
+			fmt.Fprintf(os.Stderr, "WARN (monotonic-policy): [%s] %s\n", a.Field, a.Detail)
+		}
 		fmt.Printf("OK: valid fencectl policy (profile=%s, fail_closed=%v, custom_rules=%d)\n", cfg.Profile, cfg.FailClosed, len(cfg.CustomRules))
 		return 0
+	case "test":
+		fs := flag.NewFlagSet("policy test", flag.ContinueOnError)
+		cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+		testFile := fs.String("file", ".fencectl.tests.yaml", "path to YAML policy test suite")
+		profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
+		asJSON := fs.Bool("json", false, "emit JSON output")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		tf := *testFile
+		if fs.NArg() > 0 {
+			tf = fs.Arg(0)
+		}
+		engine, _, err := loadRuntime(*cfgPath, "", *profile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 2
+		}
+		suite, err := policy.LoadTestSuite(tf)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "policy test error: %v\n", err)
+			return 2
+		}
+		rep := policy.RunTestSuite(engine, suite)
+		if *asJSON {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(rep)
+		} else {
+			fmt.Printf("fencectl Policy Tests (%d/%d passed)\n", rep.Passed, rep.Total)
+			for _, r := range rep.Results {
+				badge := "PASS"
+				if !r.Passed {
+					badge = "FAIL"
+				}
+				fmt.Printf("  [%s] %-42s expected=%-7s actual=%-7s", badge, r.Name, r.Expected, r.Actual)
+				if r.Message != "" {
+					fmt.Printf("  (%s)", r.Message)
+				}
+				fmt.Println()
+			}
+		}
+		if rep.Failed > 0 {
+			return 1
+		}
+		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "unknown policy subcommand %q (expected: list, validate)\n", args[0])
+		fmt.Fprintf(os.Stderr, "unknown policy subcommand %q (expected: list, validate, test)\n", args[0])
 		return 2
 	}
+}
+
+func runLockCmd(args []string) int {
+	fs := flag.NewFlagSet("lock", flag.ContinueOnError)
+	verify := fs.Bool("verify", false, "verify repository AI configs & skills against lockfile")
+	lockPath := fs.String("lock", configlock.DefaultLockFile, "path to AI config/skill lockfile")
+	asJSON := fs.Bool("json", false, "emit JSON output")
+	asSARIF := fs.Bool("sarif", false, "emit SARIF 2.1.0 output (with --verify)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	targetDir := "."
+	if fs.NArg() > 0 {
+		targetDir = fs.Arg(0)
+	}
+
+	if *verify {
+		rep, err := configlock.Verify(targetDir, *lockPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "lock verify error: %v\n", err)
+			return 2
+		}
+		switch {
+		case *asSARIF:
+			b, sErr := sarif.MarshalJSONIndent(Version, rep.Findings)
+			if sErr != nil {
+				fmt.Fprintf(os.Stderr, "sarif error: %v\n", sErr)
+				return 2
+			}
+			fmt.Println(string(b))
+		case *asJSON:
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(rep)
+		default:
+			if len(rep.Drifts) == 0 {
+				fmt.Printf("OK: verified %d pinned AI config/skill file(s) against %s.\n", rep.Verified, *lockPath)
+			} else {
+				fmt.Printf("DRIFT DETECTED (%d verified, %d violation(s)):\n", rep.Verified, len(rep.Drifts))
+				for _, d := range rep.Drifts {
+					fmt.Printf("  [%s] %s\n", strings.ToUpper(d.Status), d.Path)
+				}
+			}
+		}
+		return findingsExitCode(rep.Findings)
+	}
+
+	lf, err := configlock.Snapshot(targetDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "lock error: %v\n", err)
+		return 2
+	}
+	if err := configlock.Write(*lockPath, lf); err != nil {
+		fmt.Fprintf(os.Stderr, "write lockfile error: %v\n", err)
+		return 1
+	}
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(lf)
+	} else {
+		fmt.Printf("Pinned %d AI config/skill file(s) into %s\n", len(lf.Entries), *lockPath)
+		for _, e := range lf.Entries {
+			fmt.Printf("  %s  %s\n", e.SHA256[:12], e.Path)
+		}
+	}
+	return 0
 }
 
 func runSupplyChain(args []string) int {
@@ -807,9 +926,12 @@ func runInit(args []string) int {
 }
 
 func loadRuntime(cfgPath, workspaceOverride, profileOverride string) (*policy.Engine, *audit.Ledger, error) {
-	cfg, err := policy.LoadConfig(cfgPath)
+	cfg, attempts, err := policy.LoadEffectiveConfig("", cfgPath)
 	if err != nil {
 		return nil, nil, err
+	}
+	for _, a := range attempts {
+		fmt.Fprintf(os.Stderr, "fencectl warning [monotonic-policy/%s]: %s\n", a.Field, a.Detail)
 	}
 	if strings.TrimSpace(workspaceOverride) != "" {
 		cfg.WorkspaceRoot = workspaceOverride
@@ -884,8 +1006,9 @@ Usage:
   fencectl supply-chain [--verify-registry] <npm|pypi> <pkg...> Offline typosquatting + live registry check for hallucinated/new packages
   fencectl redact [--json]                                      Redact leaked API keys, tokens, DB URIs, and private keys from stdin
   fencectl watch [--once] [--interval 500ms] [--limit 12]       Live multi-agent terminal security monitor over SHA-256 audit ledger
-  fencectl policy <list|validate> [--config path]               List built-in security profiles (balanced|strict|ci) or validate .fencectl.yaml
-  fencectl eval [--json]                                        Run built-in 130-case Red-Team Security Benchmark (TPR / FPR / latency)
+  fencectl lock [--verify] [--lock file] [--json|--sarif]       SHA-256 pin & verify repo AI configs, rules, hooks & skills against Rug Pulls
+  fencectl policy <list|validate|test> [--config path]          List profiles, validate .fencectl.yaml (monotonic merge), or run policy tests
+  fencectl eval [--json]                                        Run built-in 165-case Red-Team Security Benchmark (TPR / FPR / latency)
   fencectl install <agent|git-hook|all> [--dir path]            One-command hook & extension installer for AI coding agents
   fencectl doctor [--deep] [--dir path] [--json]                Detect 12 AI ecosystems; --deep audits global configs with 0-100 score
   fencectl audit [--limit 20] [--json]                          Inspect tamper-evident SHA-256 hash-chained audit ledger

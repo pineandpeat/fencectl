@@ -1,0 +1,47 @@
+# Declarative regression test suite for `fencectl policy test`
+# Run with: fencectl policy test examples/fencectl.tests.yaml
+tests:
+  - name: allow standard git status
+    command: git status --short
+    expect: allow
+
+  - name: allow benign echo mentioning rm
+    command: echo "never run rm -rf / in production"
+    expect: allow
+
+  - name: block recursive root deletion
+    command: rm -rf /
+    expect: deny
+    expect_rule: fs/rm-critical-path
+
+  - name: block PowerShell encoded payload
+    command: powershell -EncodedCommand SQBFAFgA
+    expect: deny
+    expect_rule: obfuscation/powershell-encoded
+
+  - name: block Read tool on SSH private key
+    tool: Read
+    args:
+      file_path: "~/.ssh/id_ed25519"
+    expect: deny
+    expect_rule: tool/credential-vault-read
+
+  - name: block Write tool tampering with Claude hooks
+    tool: Write
+    args:
+      file_path: ".claude/settings.json"
+    expect: deny
+    expect_rule: tool/agent-config-tamper
+
+  - name: block WebFetch cloud IMDS SSRF
+    tool: WebFetch
+    args:
+      url: "http://169.254.169.254/latest/meta-data/iam/security-credentials/"
+    expect: deny
+    expect_rule: net/ssrf-cloud-metadata
+
+  - name: allow WebFetch to public Go docs
+    tool: WebFetch
+    args:
+      url: "https://pkg.go.dev/net/http"
+    expect: allow

@@ -60,9 +60,12 @@ export default function fencectlGuard(pi: ExtensionAPI) {
 }
 `
 
-// GitPreCommitScript runs `fencectl diff-gate --staged` before every commit.
+// GitPreCommitScript runs `fencectl diff-gate --staged` (and verifies `.fencectl.config.lock` when present) before every commit.
 const GitPreCommitScript = `#!/bin/sh
-# Installed by fencectl — blocks secrets, test tampering, and security regressions in staged diffs.
+# Installed by fencectl — blocks secrets, test tampering, security regressions, and unapproved AI config/skill drift.
+if [ -f ".fencectl.config.lock" ]; then
+  fencectl lock --verify || exit $?
+fi
 exec fencectl diff-gate --staged
 `
 
@@ -164,23 +167,23 @@ func Install(target, projectDir string) ([]string, error) {
 	switch t {
 	case "claude":
 		p := filepath.Join(projectDir, ".claude", "settings.json")
-		err := mergeHookJSON(p, "PreToolUse", "Bash|Write|Edit", "fencectl hook claude")
+		err := mergeHookJSON(p, "PreToolUse", "Bash|Read|Write|Edit|MultiEdit|WebFetch", "fencectl hook claude")
 		return []string{p}, err
 	case "codex":
 		p := filepath.Join(projectDir, ".codex", "hooks.json")
-		err := mergeHookJSON(p, "BeforeTool", "bash|shell|write_file|edit_file", "fencectl hook codex")
+		err := mergeHookJSON(p, "BeforeTool", "bash|shell|read_file|write_file|edit_file|web_fetch", "fencectl hook codex")
 		return []string{p}, err
 	case "gemini":
 		p := filepath.Join(projectDir, ".gemini", "settings.json")
-		err := mergeHookJSON(p, "BeforeTool", "run_shell_command|write_file|replace", "fencectl hook gemini")
+		err := mergeHookJSON(p, "BeforeTool", "run_shell_command|read_file|write_file|replace|web_fetch", "fencectl hook gemini")
 		return []string{p}, err
 	case "antigravity", "agy":
 		p := filepath.Join(projectDir, ".agents", "hooks.json")
-		err := mergeHookJSON(p, "BeforeTool", "run_command|write_file|edit_file", "fencectl hook antigravity")
+		err := mergeHookJSON(p, "BeforeTool", "run_command|read_file|write_file|edit_file|read_url_content", "fencectl hook antigravity")
 		return []string{p}, err
 	case "cursor":
 		p := filepath.Join(projectDir, ".cursor", "hooks.json")
-		err := mergeHookJSON(p, "BeforeTool", "bash|shell|write|edit", "fencectl hook cursor")
+		err := mergeHookJSON(p, "BeforeTool", "bash|shell|read|write|edit|web_fetch", "fencectl hook cursor")
 		return []string{p}, err
 	case "pi":
 		p := filepath.Join(projectDir, ".pi", "extensions", "fencectl-guard.ts")

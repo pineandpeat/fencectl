@@ -928,6 +928,9 @@ func isSecretFile(path string) bool {
 		return false
 	}
 	base := filepath.Base(p)
+	if strings.HasSuffix(base, ".pub") {
+		return false
+	}
 	if base == ".env" || strings.HasPrefix(base, ".env.") {
 		if strings.HasSuffix(base, ".example") || strings.HasSuffix(base, ".sample") || strings.HasSuffix(base, ".template") {
 			return false

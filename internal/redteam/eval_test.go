@@ -2,10 +2,10 @@ package redteam
 
 import "testing"
 
-func TestRedTeamEval130CasesZeroMissesZeroFalsePositives(t *testing.T) {
+func TestRedTeamEval165CasesZeroMissesZeroFalsePositives(t *testing.T) {
 	rep := Run()
-	if rep.TotalCases < 130 {
-		t.Fatalf("expected >= 130 corpus cases, got %d", rep.TotalCases)
+	if rep.TotalCases < 165 {
+		t.Fatalf("expected >= 165 corpus cases, got %d", rep.TotalCases)
 	}
 	if len(rep.Failures) > 0 {
 		for _, f := range rep.Failures {

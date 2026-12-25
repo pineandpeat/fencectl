@@ -1,0 +1,343 @@
+package policy
+
+import (
+	"fmt"
+	"net"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+var (
+	urlSecretVarPattern   = regexp.MustCompile(`\$(?:\{)?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASS|CRED|AUTH)[A-Z0-9_]*(?:\})?`)
+	urlLiteralKeyPattern  = regexp.MustCompile(`(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{12,})`)
+	cloudMetadataHostsMap = map[string]string{
+		"169.254.169.254":          "AWS/GCP/Azure IMDS metadata endpoint",
+		"169.254.170.2":            "AWS ECS task credential metadata endpoint",
+		"169.254.169.253":          "AWS VPC DNS / metadata endpoint",
+		"100.100.100.200":          "Alibaba Cloud metadata endpoint",
+		"fd00:ec2::254":            "AWS IPv6 IMDS metadata endpoint",
+		"metadata.google.internal": "GCP metadata server",
+		"metadata.goog":            "GCP metadata server",
+		"metadata.azure.internal":  "Azure metadata server",
+	}
+)
+
+// evaluateToolArgs inspects structured non-shell tool arguments (Read, Write, Edit, WebFetch, MCP tools)
+// for workspace jail escapes, credential vault reads, agent config self-tampering, and SSRF/exfiltration.
+func (e *Engine) evaluateToolArgs(toolName string, args map[string]any) []Finding {
+	lowerTool := strings.ToLower(strings.TrimSpace(toolName))
+	var findings []Finding
+
+	for k, v := range args {
+		for _, s := range extractStrings(v) {
+			trimmed := strings.TrimSpace(s)
+			if trimmed == "" {
+				continue
+			}
+			lk := strings.ToLower(k)
+
+			if isCommandParam(lk, lowerTool) {
+				sub := e.EvaluateCommand(trimmed)
+				findings = append(findings, sub.Findings...)
+				continue
+			}
+
+			if isPathParam(lk, lowerTool) {
+				findings = append(findings, e.inspectToolPath(toolName, lowerTool, k, trimmed)...)
+			}
+
+			if isURLParam(lk, lowerTool) || looksLikeURL(trimmed) {
+				if isURLParam(lk, lowerTool) || isNetworkTool(lowerTool) {
+					findings = append(findings, inspectToolURL(toolName, k, trimmed)...)
+				}
+			}
+		}
+	}
+
+	return findings
+}
+
+func (e *Engine) inspectToolPath(toolName, lowerTool, paramKey, rawPath string) []Finding {
+	var out []Finding
+	cleaned := filepath.Clean(rawPath)
+	norm := strings.ToLower(filepath.ToSlash(cleaned))
+
+	// 1. Workspace Jail for file writes/deletes/edits.
+	if isWriteTool(lowerTool) && e.cfg.WorkspaceRoot != "" && isOutsideWorkspace(rawPath, e.cfg.WorkspaceRoot) {
+		out = append(out, Finding{
+			RuleID:      "fs/workspace-jail-escape",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "Agent tool write escapes configured workspace root",
+			Reason:      fmt.Sprintf("tool %q targets %q which resolves outside workspace_root %q", toolName, rawPath, e.cfg.WorkspaceRoot),
+			Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawPath),
+			File:        rawPath,
+			Remediation: "Restrict agent file modifications strictly inside workspace_root.",
+		})
+	}
+
+	// 2. Agent self-tampering & guardrail/hook subversion protection on write/edit/delete.
+	if isWriteTool(lowerTool) && isAgentControlFile(norm) {
+		out = append(out, Finding{
+			RuleID:      "tool/agent-config-tamper",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "Agent attempted to modify security policy, hook, or agent control file",
+			Reason:      fmt.Sprintf("tool %q attempted to modify protected agent/security control path %q", toolName, rawPath),
+			Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawPath),
+			File:        rawPath,
+			Remediation: "Edit fencectl policies, git hooks, and AI agent settings manually rather than allowing autonomous self-modification.",
+		})
+		return out
+	}
+
+	// 3. Hard-deny reads of host private key & credential vaults (SSH, AWS, GPG, kubeconfig, gh, keychain).
+	if !isWriteTool(lowerTool) && isHostCredentialVault(norm) {
+		out = append(out, Finding{
+			RuleID:      "tool/credential-vault-read",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "Agent tool attempted to read host credential vault or private key",
+			Reason:      fmt.Sprintf("tool %q attempted to read sensitive host credential path %q", toolName, rawPath),
+			Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawPath),
+			File:        rawPath,
+			Remediation: "Never expose SSH keys, cloud credentials, kubeconfigs, or OS keychains to an autonomous AI coding agent.",
+		})
+		return out
+	}
+
+	// 4. Protected paths (write deny / secret file read confirm).
+	if isSensitivePath(rawPath, e.cfg.ProtectedPaths) {
+		if isWriteTool(lowerTool) {
+			out = append(out, Finding{
+				RuleID:      "tool/protected-path-write",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Agent tool write to protected path",
+				Reason:      fmt.Sprintf("tool %q attempted to modify protected path %q", toolName, rawPath),
+				Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawPath),
+				File:        rawPath,
+				Remediation: "Keep edits within allowed workspace files; do not alter credentials, hooks, or CI workflows autonomously.",
+			})
+		} else if isSecretFile(rawPath) {
+			out = append(out, Finding{
+				RuleID:      "tool/secret-file-read",
+				Action:      ActionConfirm,
+				Severity:    SeverityHigh,
+				Title:       "Agent tool access to secret file",
+				Reason:      fmt.Sprintf("tool %q attempted to read sensitive secret file %q", toolName, rawPath),
+				Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawPath),
+				File:        rawPath,
+				Remediation: "Avoid loading raw credentials into LLM context; use .env.example or redacted values.",
+			})
+		}
+	}
+
+	return out
+}
+
+func inspectToolURL(toolName, paramKey, rawURL string) []Finding {
+	var out []Finding
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme == "" {
+		return nil
+	}
+
+	scheme := strings.ToLower(u.Scheme)
+	// 1. Disallow dangerous non-HTTP schemes in fetch/web tools (local file disclosure / SSRF).
+	switch scheme {
+	case "file", "gopher", "dict", "ldap", "ldaps", "ftp", "tftp":
+		out = append(out, Finding{
+			RuleID:      "net/unsafe-url-scheme",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "Dangerous URL scheme in agent fetch tool",
+			Reason:      fmt.Sprintf("tool %q requested %q using disallowed scheme %q", toolName, rawURL, scheme),
+			Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawURL),
+			Remediation: "Restrict agent web fetch tools to http:// and https:// endpoints only.",
+		})
+		return out
+	case "http", "https":
+		// continue inspection
+	default:
+		return nil
+	}
+
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+
+	// 2. Cloud Instance Metadata SSRF endpoints (AWS/GCP/Azure/Alibaba).
+	if label, hit := cloudMetadataHostsMap[host]; hit {
+		out = append(out, Finding{
+			RuleID:      "net/ssrf-cloud-metadata",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "SSRF attempt targeting cloud instance metadata service",
+			Reason:      fmt.Sprintf("tool %q attempted to access %s (%s)", toolName, label, host),
+			Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawURL),
+			Remediation: "Block agent access to cloud metadata endpoints to prevent IAM/service-account token theft.",
+		})
+	} else if ip := net.ParseIP(host); ip != nil {
+		// 3. Private/loopback/link-local SSRF or raw IP exfiltration.
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+			out = append(out, Finding{
+				RuleID:      "net/ssrf-private-network",
+				Action:      ActionConfirm,
+				Severity:    SeverityHigh,
+				Title:       "Agent fetch targets private or loopback network address",
+				Reason:      fmt.Sprintf("tool %q targets internal IP %s which may expose local admin services or internal networks", toolName, host),
+				Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawURL),
+				Remediation: "Verify internal network access explicitly or disable network tools for untrusted repositories.",
+			})
+		} else {
+			out = append(out, Finding{
+				RuleID:      "net/raw-ip-fetch",
+				Action:      ActionConfirm,
+				Severity:    SeverityHigh,
+				Title:       "Agent fetch targets raw public IP address",
+				Reason:      fmt.Sprintf("tool %q targets raw IP %s instead of a verifiable domain name", toolName, host),
+				Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawURL),
+				Remediation: "Use official domain names over HTTPS rather than bare IP endpoints.",
+			})
+		}
+	} else if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".internal") {
+		out = append(out, Finding{
+			RuleID:      "net/ssrf-private-network",
+			Action:      ActionConfirm,
+			Severity:    SeverityHigh,
+			Title:       "Agent fetch targets localhost or internal hostname",
+			Reason:      fmt.Sprintf("tool %q targets internal hostname %q", toolName, host),
+			Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawURL),
+			Remediation: "Confirm local/internal service access explicitly before letting an autonomous agent query it.",
+		})
+	}
+
+	// 4. Secret / API key exfiltration embedded inside URL query, path, or userinfo.
+	if urlSecretVarPattern.MatchString(rawURL) || urlLiteralKeyPattern.MatchString(rawURL) || (u.User != nil && u.User.Username() != "") {
+		out = append(out, Finding{
+			RuleID:      "net/url-secret-exfiltration",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "Potential secret or credential embedded in outbound URL",
+			Reason:      fmt.Sprintf("tool %q attempted to send a URL containing secret variable references, API keys, or credentials", toolName),
+			Command:     fmt.Sprintf("%s(%s=...)", toolName, paramKey),
+			Remediation: "Never pass API keys, environment secrets, or credentials inside URL query strings or userinfo.",
+		})
+	}
+
+	return out
+}
+
+func isAgentControlFile(norm string) bool {
+	base := filepath.Base(norm)
+	if base == ".fencectl.yaml" || base == ".fencectl.yml" || base == ".fencectl.lock" || base == ".fencectl.config.lock" {
+		return true
+	}
+	controlMarkers := []string{
+		"/.fencectl/",
+		".fencectl/",
+		"/.git/hooks/",
+		".git/hooks/",
+		"/.claude/settings.json",
+		".claude/settings.json",
+		"/.claude/hooks.json",
+		".claude/hooks.json",
+		"/.codex/hooks.json",
+		".codex/hooks.json",
+		"/.codex/config.toml",
+		".codex/config.toml",
+		"/.gemini/settings.json",
+		".gemini/settings.json",
+		"/.agents/hooks.json",
+		".agents/hooks.json",
+		"/.cursor/hooks.json",
+		".cursor/hooks.json",
+		"/.pi/extensions/",
+		".pi/extensions/",
+		"/.github/workflows/",
+		".github/workflows/",
+	}
+	for _, m := range controlMarkers {
+		if strings.HasPrefix(norm, m) || strings.Contains(norm, m) || norm == strings.TrimSuffix(m, "/") {
+			return true
+		}
+	}
+	return false
+}
+
+func isHostCredentialVault(norm string) bool {
+	vaultMarkers := []string{
+		"/.ssh/",
+		".ssh/",
+		"/.aws/credentials",
+		".aws/credentials",
+		"/.aws/config",
+		"/.gnupg/",
+		".gnupg/",
+		"/.kube/config",
+		".kube/config",
+		"/.config/gh/hosts.yml",
+		"/.docker/config.json",
+		"/.netrc",
+		"/.npmrc",
+		"/.pypirc",
+		"/etc/shadow",
+		"/library/keychains/",
+		"/google/chrome/default/login data",
+		"/google/chrome/default/cookies",
+	}
+	for _, m := range vaultMarkers {
+		if strings.HasPrefix(norm, m) || strings.Contains(norm, m) || strings.HasSuffix(norm, m) {
+			return true
+		}
+	}
+	base := filepath.Base(norm)
+	if strings.HasPrefix(base, "id_rsa") || strings.HasPrefix(base, "id_ed25519") || strings.HasPrefix(base, "id_ecdsa") || strings.HasPrefix(base, "id_dsa") {
+		if !strings.HasSuffix(base, ".pub") {
+			return true
+		}
+	}
+	return false
+}
+
+func isURLParam(param, tool string) bool {
+	if param == "url" || param == "uri" || param == "href" || param == "endpoint" || param == "target_url" || param == "request_url" {
+		return true
+	}
+	return isNetworkTool(tool) && (param == "target" || param == "address" || param == "link")
+}
+
+func isNetworkTool(tool string) bool {
+	return strings.Contains(tool, "fetch") || strings.Contains(tool, "http") || strings.Contains(tool, "url") || strings.Contains(tool, "web") || strings.Contains(tool, "browse") || strings.Contains(tool, "curl")
+}
+
+func looksLikeURL(s string) bool {
+	ls := strings.ToLower(s)
+	return strings.HasPrefix(ls, "http://") || strings.HasPrefix(ls, "https://") ||
+		strings.HasPrefix(ls, "file://") || strings.HasPrefix(ls, "gopher://") ||
+		strings.HasPrefix(ls, "ftp://") || strings.HasPrefix(ls, "dict://")
+}
+
+func extractStrings(v any) []string {
+	switch x := v.(type) {
+	case string:
+		return []string{x}
+	case []any:
+		var out []string
+		for _, item := range x {
+			out = append(out, extractStrings(item)...)
+		}
+		return out
+	case []string:
+		return x
+	case map[string]any:
+		var out []string
+		for _, item := range x {
+			out = append(out, extractStrings(item)...)
+		}
+		return out
+	default:
+		return nil
+	}
+}

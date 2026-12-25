@@ -11,8 +11,9 @@ import (
 
 var (
 	gitConfigDangerKeyRe = regexp.MustCompile(`(?i)^\s*(fsmonitor|sshcommand|hookspath|pager|editor|external|driver|clean|smudge|helper|uploadpack|receivepack)\s*=\s*(.+)$`)
-	ghaAIAgentMarkerRe   = regexp.MustCompile(`(?i)\b(claude(?:-code)?|codex|gemini(?:-cli)?|cline|anthropics/claude|openai/codex|google-github-actions/run-gemini|copilot-swe-agent)\b`)
-	ghaUntrustedExprRe   = regexp.MustCompile(`\$\{\{\s*github\.event\.(?:issue|pull_request|comment|review|review_comment|discussion|pages|head_commit)\.(?:title|body|name|message|email)|github\.head_ref`)
+	ghaAIAgentMarkerRe = regexp.MustCompile(`(?i)\b(claude(?:-code)?|codex|gemini(?:-cli)?|cline|anthropics/claude|openai/codex|google-github-actions/run-gemini|copilot-swe-agent)\b`)
+	ghaUntrustedExprRe = regexp.MustCompile(`\$\{\{\s*(?:github\.event\.(?:issue|pull_request|comment|review|review_comment|discussion|pages|head_commit)\.(?:title|body|name|message|email)|github\.head_ref)\s*\}\}`)
+	ghaSafeEnvAssignRe = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_-]*\s*:\s*["']?\$\{\{`)
 )
 
 // ScanGitConfig inspects a repository's `.git/config` for arbitrary command execution hooks
@@ -97,24 +98,58 @@ func ScanPackageJSONLifecycle(file, content string, engine *policy.Engine) []pol
 }
 
 // ScanGitHubWorkflowAI inspects .github/workflows/*.yml files for Clinejection / CVE-2026-12537
-// indirect prompt injection where untrusted issue/PR/comment text flows directly into an AI coding agent run.
+// indirect prompt injection where untrusted issue/PR/comment text is directly interpolated
+// inside shell `run:` blocks or AI prompt arguments (ignoring safe `env:` bindings and `if:` checks).
 func ScanGitHubWorkflowAI(file, content string) []policy.Finding {
 	if !ghaAIAgentMarkerRe.MatchString(content) {
 		return nil
 	}
 	var out []policy.Finding
 	lines := strings.Split(content, "\n")
+	inRunBlock := false
+	runIndent := 0
+
 	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+		if inRunBlock && indent <= runIndent {
+			inRunBlock = false
+		}
+
+		// Detect inline `run: ...` or multi-line `run: |` / `run: >`
+		isRunLine := false
+		if strings.HasPrefix(trimmed, "run:") || strings.HasPrefix(trimmed, "- run:") {
+			isRunLine = true
+			after := strings.TrimSpace(trimmed[strings.Index(trimmed, "run:")+4:])
+			if after == "|" || after == "|-" || after == ">" || after == ">-" {
+				inRunBlock = true
+				runIndent = indent
+			}
+		}
+
+		isPromptLine := strings.HasPrefix(trimmed, "prompt:") || strings.HasPrefix(trimmed, "direct_prompt:")
+
+		if !isRunLine && !inRunBlock && !isPromptLine {
+			continue
+		}
+		// Never flag safe `env:` YAML assignments if a line looks like `KEY: ${{ ... }}` outside a run block.
+		if !isRunLine && !inRunBlock && ghaSafeEnvAssignRe.MatchString(line) && !isPromptLine {
+			continue
+		}
+
 		if m := ghaUntrustedExprRe.FindString(line); m != "" {
 			out = append(out, policy.Finding{
 				RuleID:      "ci/ai-workflow-prompt-injection",
 				Action:      policy.ActionDeny,
 				Severity:    policy.SeverityCritical,
 				Title:       "Untrusted GitHub event expression interpolated into AI agent workflow (Clinejection)",
-				Reason:      fmt.Sprintf("workflow invokes an AI coding agent while directly interpolating untrusted input %q (CVE-2026-12537)", strings.TrimSpace(m)),
+				Reason:      fmt.Sprintf("workflow invokes an AI coding agent while directly interpolating untrusted input %q inside a run/prompt block (CVE-2026-12537)", strings.TrimSpace(m)),
 				File:        file,
 				Line:        i + 1,
-				Remediation: "Pass untrusted issue/PR/comment fields via sanitized environment variables and run AI triage with read-only permissions and fencectl.",
+				Remediation: "Pass untrusted issue/PR/comment fields via sanitized environment variables (`env:`) instead of direct `${{ ... }}` interpolation in `run:` or `prompt:`.",
 			})
 			break
 		}

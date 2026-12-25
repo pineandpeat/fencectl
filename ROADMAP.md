@@ -12,17 +12,19 @@
 
 ---
 
-## Path to `v1.0.0` (Defense-in-Depth Control Plane)
+## Completed `v1.0.0` GA Milestones (`v0.1.0` – `v1.0.0`)
 
-| Release | Security Layer | Core Deliverables | Target Eval Corpus |
+All 7 single-host defense layers and the frozen `v1` compatibility contract are **shipped and 6/6 cloud-verified**:
+
+| Release | Security Layer | Core Deliverables (Shipped) | Verified Eval |
 |---|---|---|---|
-| **`v0.4.0`** | **Full Tool-Surface & Config Integrity** | Non-shell native tool guards (`Read`/`Write`/`Edit`/`WebFetch` + SSRF/cloud metadata), **Monotonic Policy Merge** (repo `.fencectl.yaml` can never weaken `~/.fencectl/policy.yaml`), repo-level AI Config & Skill SHA-256 Lock (`fencectl lock` / `--verify`), declarative `fencectl policy test`, full-tool `fencectl install` hooks | **160+ cases** |
-| **`v0.5.0`** | **OS Kernel Sandbox (`fencectl sandbox`)** | Zero-Docker kernel containment: **macOS Seatbelt (`sandbox-exec`)** dynamic SBPL profiles + **Linux Landlock LSM** (pure Go syscalls, rootless, fallback to `bwrap`), kernel-level read-deny on `~/.ssh`/`~/.aws`/`~/.gnupg`/`~/.kube`, workspace write-jail, `--no-net` isolation | **180+ cases** |
-| **`v0.6.0`** | **Stateful Defense & Taint Tracking** | **Escalation Circuit-Breaker** (creative-retry auto-lockdown + `fencectl unlock`), **Cross-Step Secret Taint Tracking** (secret read → subsequent egress/MCP blocked), blast-radius mass-write limiter, live lockdown alerts in `fencectl watch` | **200+ cases** |
-| **`v0.7.0`** | **MCP Security v2 & Output Injection Firewall** | **Streamable HTTP / SSE MCP Proxy**, **Indirect Prompt-Injection Output Firewall** on tool/resource responses (`tools/call`, `resources/read`, `prompts/get`) before LLM context ingestion, per-tool `--read-only` & argument schema/rate limits | **220+ cases** |
-| **`v0.8.0`** | **Egress Firewall & Deep Escape Defense** | Local domain-allowlist HTTP/HTTPS CONNECT proxy (`sandbox --allow-host`, blocking `webhook.site`/ngrok/raw IP exfil), GTFOBins & `git -c core.sshCommand`/`fsmonitor`/`tar --checkpoint-action` deep escape pack, `package.json` `postinstall` & GitHub Actions workflow injection audit | **240+ cases** |
-| **`v0.9.0`** | **Cryptographic Attestation & Fuzz Hardening (RC)** | **Ed25519 Signed Security Attestations** (`fencectl attest`), historical **`fencectl policy replay audit.jsonl`** simulator, Go native **Fuzz Testing** (`go test -fuzz`) across AST/MCP/YAML/Redactor, formal `docs/THREAT_MODEL.md`, `apiVersion: fencectl/v1` freeze | **260+ cases** |
-| **`v1.0.0`** | **Production GA** | Frozen `v1` CLI/JSON/YAML/Lock/Exit-Code compatibility contract, reproducible signed release builds, full red-team & performance benchmark whitepaper | **260+ · Fuzz-verified** |
+| **`v0.4.0`** ✅ | **Full Tool-Surface & Config Integrity** | Non-shell `Read`/`Write`/`Edit`/`WebFetch` SSRF/vault guards, **Monotonic Policy Merge**, `fencectl lock` / `--verify`, `fencectl policy test` | **160 cases** |
+| **`v0.5.x`** ✅ | **OS Kernel Sandbox & Cloud Hardening** | Zero-Docker macOS Seatbelt + Linux `bwrap` / pure-Go Landlock LSM, isolated `TMPDIR`, vault read-denial, `--no-net`, POSIX `inet_aton` SSRF, DuneSlide `cwd`, ANSI-C decoding, Windows parity | **215 cases** |
+| **`v0.6.0`** ✅ | **Stateful Defense, Env Poisoning & CBSE** | **Escalation Circuit-Breaker** (`fencectl unlock`), **Cross-Step Secret Taint Tracking**, Blast-Radius Write Burst Limiter, Shell env-var poisoning (`LD_PRELOAD`/`NODE_OPTIONS`/`BASH_ENV`), CBSE config confirmations | **230 cases** |
+| **`v0.7.0`** ✅ | **Remote HTTP/SSE MCP & Response Firewall** | **Streamable HTTP/SSE MCP Proxy**, OAuth `WWW-Authenticate`/`Location` SSRF guard (`CVE-2025-6514`), server→client `sampling`/`elicitation` denial, indirect prompt-injection, CamoLeak (`CVE-2025-59145`), Mermaid/SVG XSS, raw `0x1b` ANSI/OSC 52 | **250 cases** |
+| **`v0.8.0`** ✅ | **Egress Allowlist & Repo/CI Supply-Chain** | Loopback HTTP/HTTPS `CONNECT` **Egress Proxy** (`--allow-host` + anti-SSRF dialer, `--no-localhost`), Trail of Bits arg-injection pack (`go test -exec`, `rg --pre`, `find -exec`, `git -c`), `CursorJack` deep-link blocking, poisoned `.git/config` & nested bare repos, `package.json` lifecycle AST, `.github/workflows` `Clinejection`, remote `$schema` | **275 cases** |
+| **`v0.9.0`** ✅ | **Attestation, Replay & 4-Model Pentest (RC)** | **Ed25519 Signed Attestations** (`fencectl attest --pubkey`), **`fencectl policy replay`**, `docs/THREAT_MODEL.md`, `apiVersion: fencectl/v1`, **7 Go Native Fuzz Targets**, 4-Model Pre-1.0 Adversarial Audit (22 P0/P1/P2 fixes) & hot-path perf optimizations | **295 cases** |
+| **`v1.0.0`** ✅ | **Production GA** | Frozen `v1` CLI/JSON/YAML/Lock/Attestation/Exit-Code contract, 5-platform static binaries (`8.3 MB`), 6/6 Cloud Security Lab GREEN | **295/295 · 100% TPR · 0% FPR** |
 
 ---
 

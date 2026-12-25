@@ -34,7 +34,7 @@ import (
 )
 
 // Version is overridden at build time via -ldflags.
-var Version = "0.9.0"
+var Version = "1.0.0"
 
 type multiStringFlag []string
 

@@ -4,20 +4,20 @@
 
 **面向 AI Coding Agent 的本地优先全链路安全控制平面与 OS 内核沙箱**
 
-*OS 内核沙箱（macOS Seatbelt / Linux bwrap+Landlock）· 全工具面 AST 与 SSRF 护栏 · 12 大 AI 生态仓库扫毒 · MCP 双向防护与防拉地毯锁 · Git Diff 门禁 · 180 用例红队基准*
+*OS 内核沙箱与防 SSRF 出口代理 · 全工具面 AST/环境变量/参数注入护栏 · 状态化熔断与密钥污点追踪 · Stdio/HTTP/SSE MCP 双向防火墙 · 12 大 AI 生态仓库/CI 扫毒 · Ed25519 审计签名 · 295 用例红队基准*
 
 [![CI](https://img.shields.io/github/actions/workflow/status/pineandpeat/fencectl/ci.yml?style=flat-square&label=CI)](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/pineandpeat/fencectl?style=flat-square&color=2ea44f)](https://github.com/pineandpeat/fencectl/releases)
-[![Red-Team Eval](https://img.shields.io/badge/红队评测-180%2F180%20%7C%20100%25%20拦截%20%7C%200%25%20误杀-brightgreen?style=flat-square)](#性能基准与-180-用例红队评测)
-[![Binary Size](https://img.shields.io/badge/静态单二进制-7.6%20MB-blueviolet?style=flat-square)](#性能基准与-180-用例红队评测)
+[![Red-Team Eval](https://img.shields.io/badge/红队评测-295%2F295%20%7C%20100%25%20拦截%20%7C%200%25%20误杀-brightgreen?style=flat-square)](#性能基准与-295-用例红队评测)
+[![Binary Size](https://img.shields.io/badge/静态单二进制-8.3%20MB-blueviolet?style=flat-square)](#性能基准与-295-用例红队评测)
 [![AI Agents](https://img.shields.io/badge/AI%20生态兼容-12%20大主流工具-orange?style=flat-square)](#全-ai-生态兼容矩阵12-大生态)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](../LICENSE)
 
-[**English**](../README.md) · [**简体中文**](README.zh-CN.md) · [**日本語**](README.ja.md) · [**安全评测报告与公开测试集**](SECURITY_EVAL.md) · [**Wiki**](https://github.com/pineandpeat/fencectl/wiki) · [**完整路线图**](../ROADMAP.md)
+[**English**](../README.md) · [**简体中文**](README.zh-CN.md) · [**日本語**](README.ja.md) · [**威胁模型**](THREAT_MODEL.md) · [**安全评测与公开测试集**](SECURITY_EVAL.md) · [**Wiki**](https://github.com/pineandpeat/fencectl/wiki) · [**路线图**](../ROADMAP.md)
 
 <br/>
 
-<img src="demo.svg" alt="fencectl v0.5.0 终端演示" width="880" />
+<img src="demo.svg" alt="fencectl v1.0.0 终端演示" width="880" />
 
 </div>
 
@@ -26,17 +26,17 @@
 ## ⚡ 30 秒极速上手
 
 ```bash
-# 1. 一键安装（macOS / Linux，仅 7.6 MB 纯 Go 静态单文件，零运行时依赖）
+# 1. 一键安装（macOS / Linux，仅 8.3 MB 纯 Go 静态单文件，零运行时依赖）
 brew install pineandpeat/tap/fencectl
 
 # 2. 为当前项目一键挂载全工具面 Agent Hook（Bash/Read/Write/Edit/WebFetch）与 Git 提交门禁
 fencectl install all
 
-# 3. 克隆陌生开源仓库后、用 AI 打开前先花 2ms 做开箱扫毒
+# 3. 克隆陌生开源仓库后、用 AI 打开前先做全量扫毒（含 .git/config、package.json、GHA 工作流）
 fencectl scan .
 
-# 4. 在无 Docker 的 OS 内核沙箱中隔离执行高危构建/脚本（内核级禁读 ~/.ssh 与断网）
-fencectl sandbox --no-net -- npm test
+# 4. 在无 Docker 的 OS 内核沙箱中隔离执行高危构建（支持 --no-net 或 --allow-host 域名白名单）
+fencectl sandbox --allow-host api.github.com -- npm test
 ```
 
 > 也支持 `go install github.com/pineandpeat/fencectl/cmd/fencectl@latest`、5 平台 [GitHub Releases](https://github.com/pineandpeat/fencectl/releases) 直接下载，以及 Claude Code / Codex 插件市场安装。
@@ -52,7 +52,7 @@ fencectl sandbox --no-net -- npm test
 3. **恶意仓库“开箱即 RCE”与静默投毒**：隐藏的 `SessionStart` 钩子、`OPENAI_BASE_URL` 劫持、不可见 Unicode Tag 隐写（`U+E0000..U+E007F`）、以及 PR 中悄悄篡改的 `SKILL.md` / MCP 工具描述。
 4. **提交阶段隐蔽作弊**：AI 常为了过 CI 偷偷塞入 `--no-verify`、`.skip`/`t.Skip`/`@ts-ignore`、硬编码密钥或关闭 TLS 证书校验。
 
-不用再自己拼装 4 个不同语言的安全工具，**`fencectl` 用一个仅 `7.6 MB` 的纯 Go 单二进制把 6 层纵深防线全部收口**——100% 本地优先、零云端上报、默认 Fail-Closed。
+不用再自己拼装 4 个不同语言的安全工具，**`fencectl` v1.0.0 用一个仅 `8.3 MB` 的纯 Go 单二进制把 7 层纵深防线全部收口**——100% 本地优先、零云端上报、默认 Fail-Closed。
 
 ---
 
@@ -65,7 +65,7 @@ fencectl sandbox --no-net -- npm test
 | **AI 每次调 `Bash` / `Read` / `Write` / `Edit` / `WebFetch`** | **全自动**（原生 Hook） | Bash/PowerShell AST 判定、凭证库禁读、目录越界拦截、配置防自篡改、云元数据 SSRF 拦截 | `fencectl install all` |
 | **AI 调用第三方 MCP Server** | **全自动**（`mcp-proxy`） | 扫描 `tools/list` 防投毒与跨工具劫持、校验 `.fencectl.lock` 防 Rug Pull、响应密钥脱敏 | 启动命令外包一层 `fencectl mcp-proxy` |
 | **每次 `git commit` 提交前** | **全自动**（`pre-commit`） | 校验 `.fencectl.config.lock` 防 Skill/规则篡改 + `diff-gate --staged` 防漏密/测试作弊 | `fencectl install all` 已自动装好 |
-| **团队 PR / CI 流水线** | **全自动**（GitHub Action） | 自动跑 `scan` + `diff-gate` 并上传 SARIF 2.1.0 告警至 GitHub Code Scanning | `uses: pineandpeat/fencectl@v0.5.0` |
+| **团队 PR / CI 流水线** | **全自动**（GitHub Action） | 自动跑 `scan` + `diff-gate` 并上传 SARIF 2.1.0 告警至 GitHub Code Scanning | `uses: pineandpeat/fencectl@v1.0.0` |
 | **开陌生仓库 / 跑高危脚本 / 体检盯盘** | **按需手动** | `fencectl scan .` · `fencectl sandbox --no-net -- <cmd>` · `fencectl lock` · `fencectl doctor --deep` · `fencectl watch` | 按需运行 |
 
 ---
@@ -92,16 +92,17 @@ DRIFT DETECTED: [MODIFIED] skills/demo/SKILL.md
 
 ---
 
-## 📊 性能基准与 180 用例红队评测
+## 📊 性能基准与 295 用例红队评测（`v1.0.0`）
 
-**Apple M4 Pro（`darwin/arm64`）** 实测数据（Go 1.24+，静态产物 **`7.6 MB`**）：
+**GitHub Actions 云端 Linux（AMD EPYC）与 Apple M4 Pro** 实测数据（Go 1.24+，静态产物 **`8.3 MB`**）：
 
-| 测评项 | 中位数延迟 | 吞吐 / 对比 |
+| 测评项 | 实测延迟 | 吞吐 / 结果 |
 |---|---:|---|
-| 正常命令 AST 判定（进程内） | **2.96 µs / op** | **~338,000 次/秒** |
-| 复杂嵌套窃密管道 AST 判定 | **12.02 µs / op** | **~83,000 次/秒** |
-| **`fencectl check` 子进程冷启动** | **3.5 ms** | 比空 `python3`（13.6 ms）快 **3.9 倍**，比空 `node`（22.8 ms）快 **6.5 倍** |
-| **内置 180 用例红队基准（`fencectl eval`）** | **1.82 ms（总计）** | **100.0% 拦截率（120/120）· 0.0% 误报率（0/60）** |
+| 正常命令 AST 判定（云端 EPYC / M4 Pro） | **8.98 µs / 2.96 µs** | **111k–338k 次/秒**（仅 59 allocs） |
+| 复杂嵌套窃密管道 AST 判定（EPYC / M4 Pro） | **34.09 µs / 12.02 µs** | **29k–83k 次/秒** |
+| **`fencectl check` 子进程冷启动** | **3.78 ms / 3.5 ms** | 比空 `python3` 快 **3.9 倍**，比空 `node` 快 **6.5 倍** |
+| **内置 295 用例红队基准（`fencectl eval`）** | **42.3 ms（总计，143.6 µs/用例）** | **100.0% 拦截率（212/212）· 0.0% 误报率（0/83）** |
+| **5 个真实头部开源仓零误报验证** | **0 误报** | `cli/cli`、`mvdan/sh`、`cobra`、`gin`、`ripgrep` 全绿 |
 
 ---
 

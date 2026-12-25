@@ -95,7 +95,7 @@ func Normalize(opts Options) (Options, error) {
 
 	if len(out.DenyReadPaths) == 0 && out.HomeDir != "" {
 		for _, rel := range DefaultDenyReadSubpaths {
-			out.DenyReadPaths = append(out.DenyReadPaths, filepath.Join(out.HomeDir, rel))
+			out.DenyReadPaths = append(out.DenyReadPaths, joinPreservingStyle(out.HomeDir, rel))
 		}
 	} else {
 		var resolved []string
@@ -107,7 +107,7 @@ func Normalize(opts Options) (Options, error) {
 
 	if len(out.ProtectedWritePaths) == 0 {
 		for _, rel := range DefaultProtectedWorkspaceSubpaths {
-			out.ProtectedWritePaths = append(out.ProtectedWritePaths, filepath.Join(out.WorkspaceRoot, rel))
+			out.ProtectedWritePaths = append(out.ProtectedWritePaths, joinPreservingStyle(out.WorkspaceRoot, rel))
 		}
 	}
 
@@ -146,6 +146,9 @@ func RunCaptured(ctx context.Context, opts Options, argv []string) (Result, stri
 }
 
 func resolveRealPath(p string) (string, error) {
+	if runtime.GOOS == "windows" && strings.HasPrefix(p, "/") {
+		return p, nil
+	}
 	abs, err := filepath.Abs(p)
 	if err != nil {
 		return "", err
@@ -154,6 +157,13 @@ func resolveRealPath(p string) (string, error) {
 		return real, nil
 	}
 	return abs, nil
+}
+
+func joinPreservingStyle(base, rel string) string {
+	if strings.HasPrefix(base, "/") {
+		return strings.TrimRight(base, "/") + "/" + strings.TrimLeft(rel, "/")
+	}
+	return filepath.Join(base, rel)
 }
 
 func expandAndClean(p, home string) string {

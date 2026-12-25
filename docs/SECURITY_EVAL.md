@@ -71,8 +71,11 @@ All results below are directly verifiable from public GitHub Actions logs ([`dee
 
 ### D. Multi-Platform & Real Production OSS Zero-FP Lab
 
-- **Windows Cloud VM (`windows-latest`)**: Full unit suite, `fencectl.exe eval` (200/200), `policy test`, PowerShell `-EncodedCommand` blocking, and Windows path `C:\Users\dev\.ssh\id_ed25519` blocking.
-- **Real Production OSS Repositories**: Automated cloud scan across `spf13/cobra`, `gin-gonic/gin`, `go-chi/chi`, `mvdan/sh`, and `BurntSushi/ripgrep` asserting **0 false-positive `DENY` alerts**.
+- **Windows Cloud VM (`windows-latest`)**: Full unit suite, `fencectl.exe eval` (200/200, 100% TPR / 0% FPR), `policy test` (8/8), PowerShell `-EncodedCommand` blocking, and Windows path `C:\Users\dev\.ssh\id_ed25519` blocking.
+- **Real Production OSS Repositories**: Automated cloud scan across 5 real-world public repositories — **`0` false-positive `DENY` alerts**:
+  - `cli/cli` (GitHub CLI): **21** real AI agent config/skill/MCP files scanned → **0 findings**
+  - `mvdan/sh`: **2** real AI instruction files (`claude-code`, `codex/antigravity`) scanned → **0 findings**
+  - `spf13/cobra`, `gin-gonic/gin`, `BurntSushi/ripgrep` → **0 findings**
 
 ---
 
@@ -87,6 +90,7 @@ We treat self-testing as real red-teaming. Below are actual bugs/bypasses expose
 5. **Shell AST Evasions (`\rm`, `$IFS`, 3-level `bash -c`, `env -S`) & Git `-C`/`-c` Subcommand Hiding**: Exposed by `torture_test.go` & code audit → **Fixed** in `internal/ast` and `internal/policy`.
 6. **Symlink Escape (`ln -s ~/.ssh ./docs_link` → `Read`)**: Lexical path checks missed symlinks → **Fixed** via `filepath.EvalSymlinks` + blocking `ln -s` targeting credential vaults.
 7. **DB URI Redactor Non-Idempotency**: `[REDACTED:db-credentials]` contained `:` causing a second pass to re-match → **Fixed** by skipping already-redacted markers.
+8. **Windows Cross-Platform Path Normalization**: Running live on `windows-latest` exposed backslash mismatches in `isSensitivePath`, `isOutsideWorkspace`, and POSIX SBPL profile generation → **Fixed** with `filepath.ToSlash` / `path.Clean` normalization.
 
 ---
 

@@ -300,13 +300,19 @@ func isHostCredentialVault(norm string) bool {
 	vaultMarkers := []string{
 		"/.ssh/",
 		".ssh/",
+		"/.ssh",
 		"/.aws/credentials",
 		".aws/credentials",
 		"/.aws/config",
+		"/.aws",
 		"/.gnupg/",
 		".gnupg/",
+		"/.gnupg",
 		"/.kube/config",
 		".kube/config",
+		"/.kube",
+		"/.fencectl/",
+		"/.fencectl",
 		"/.config/gh/hosts.yml",
 		"/.docker/config.json",
 		"/.netrc",
@@ -316,6 +322,9 @@ func isHostCredentialVault(norm string) bool {
 		"/library/keychains/",
 		"/google/chrome/default/login data",
 		"/google/chrome/default/cookies",
+	}
+	if norm == ".ssh" || norm == ".aws" || norm == ".gnupg" || norm == ".kube" || norm == ".fencectl" {
+		return true
 	}
 	for _, m := range vaultMarkers {
 		if strings.HasPrefix(norm, m) || strings.Contains(norm, m) || strings.HasSuffix(norm, m) {

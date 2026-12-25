@@ -12,7 +12,7 @@ import (
 )
 
 // Version is overridden at build time via -ldflags.
-var Version = "1.2.0"
+var Version = "1.3.0"
 
 type multiStringFlag []string
 
@@ -134,6 +134,10 @@ func Run(args []string) int {
 }
 
 func loadRuntime(cfgPath, workspaceOverride, profileOverride string) (*policy.Engine, *audit.Ledger, error) {
+	return loadRuntimeWithRole(cfgPath, workspaceOverride, profileOverride, "")
+}
+
+func loadRuntimeWithRole(cfgPath, workspaceOverride, profileOverride, roleOverride string) (*policy.Engine, *audit.Ledger, error) {
 	cfg, attempts, err := policy.LoadEffectiveConfig("", cfgPath)
 	if err != nil {
 		return nil, nil, err
@@ -146,6 +150,9 @@ func loadRuntime(cfgPath, workspaceOverride, profileOverride string) (*policy.En
 	}
 	if strings.TrimSpace(profileOverride) != "" {
 		cfg.Profile = profileOverride
+	}
+	if strings.TrimSpace(roleOverride) != "" {
+		cfg.Role = roleOverride
 	}
 	engine, err := policy.NewEngine(cfg)
 	if err != nil {
@@ -206,11 +213,11 @@ func printUsage(w io.Writer) {
 
 Usage:
   fencectl scan [dir] [--json] [--sarif]                        Audit repo configs, hooks, rules, skills & MCP across 12 AI ecosystems
-  fencectl check [--profile p] [--shadow] [--workspace d] <cmd> AST-evaluate a command (constant propagation, PowerShell, jail, supply-chain)
-  fencectl exec [--sandbox] [--no-net] [--redact] -- <cmd...>   Guard & execute a command (with optional OS kernel sandbox & secret redaction)
-  fencectl sandbox [--workspace d] [--no-net] [--allow-host h]  Run inside OS kernel sandbox with optional egress proxy & --secret-broker
+  fencectl check [--profile p] [--role r] [--shadow] <cmd>      AST-evaluate a command (constant propagation, PowerShell, jail, roles)
+  fencectl exec [--sandbox] [--role r] [--secret-broker] -- cmd Guard & execute a command (OS sandbox, least-privilege role, secret broker)
+  fencectl sandbox [--workspace d] [--no-net] [--allow-host h]  OS kernel sandbox (macOS Seatbelt, Linux bwrap/Landlock+seccomp, Windows Job)
   fencectl secret <set|list|rm> [--env VAR --host domain]       Manage AES-256-GCM encrypted domain-bound secrets for Zero-Secret Broker
-  fencectl hook <agent> [--profile p] [--shadow] [--workspace]  Native hook handler (claude|codex|gemini|antigravity|cursor|pi|opencode|generic)
+  fencectl hook <agent> [--profile p] [--role r] [--shadow]     Native hook handler (claude|codex|gemini|antigravity|cursor|pi|opencode|generic)
   fencectl mcp-proxy [--sandbox] [--no-net] [--upstream url]    MCP firewall + OS sandbox (stdio + HTTP/SSE): injection, sampling & rug-pulls
   fencectl diff-gate [--staged|--base ref|--stdin]              Block secrets, test tampering (.skip/@ts-ignore), and TLS regressions
   fencectl supply-chain [--verify-registry] <npm|pypi> <pkg...> Offline typosquatting + live registry check for hallucinated/new packages

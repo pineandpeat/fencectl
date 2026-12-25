@@ -110,6 +110,7 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 
 	var cmd *exec.Cmd
 	var cleanup func()
+	var postStart func(int) error
 	if p.Sandbox != nil {
 		prep, sbErr := sandbox.PrepareCommand(ctx, *p.Sandbox, upstreamCmd)
 		if sbErr != nil {
@@ -117,6 +118,7 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 		}
 		cmd = prep.Cmd
 		cleanup = prep.Cleanup
+		postStart = prep.PostStart
 		defer cleanup()
 	} else {
 		cmd = exec.CommandContext(ctx, upstreamCmd[0], upstreamCmd[1:]...)
@@ -136,6 +138,15 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 		_ = upIn.Close()
 		_ = upOut.Close()
 		return fmt.Errorf("start upstream MCP server %q: %w", upstreamCmd[0], err)
+	}
+	if postStart != nil && cmd.Process != nil {
+		if psErr := postStart(cmd.Process.Pid); psErr != nil {
+			_ = cmd.Process.Kill()
+			_ = upIn.Close()
+			_ = upOut.Close()
+			_ = cmd.Wait()
+			return fmt.Errorf("sandbox attach MCP server %q: %w", upstreamCmd[0], psErr)
+		}
 	}
 
 	var outMu sync.Mutex

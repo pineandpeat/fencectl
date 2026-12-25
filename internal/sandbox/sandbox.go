@@ -39,11 +39,13 @@ type Result struct {
 }
 
 // PreparedCommand holds a ready-to-start *exec.Cmd wrapped in the host OS kernel sandbox,
-// together with its active backend name and an idempotent Cleanup hook (temp dirs + egress proxy).
+// together with its active backend name, an optional PostStart hook (e.g. Win32 Job Object
+// assignment), and an idempotent Cleanup hook (temp dirs, job handles, egress proxy).
 type PreparedCommand struct {
-	Cmd     *exec.Cmd
-	Backend string
-	Cleanup func()
+	Cmd       *exec.Cmd
+	Backend   string
+	PostStart func(pid int) error
+	Cleanup   func()
 }
 
 // DefaultDenyReadSubpaths lists host credential vaults and sensitive directories blocked
@@ -149,6 +151,8 @@ func BackendName() string {
 		return "macos-seatbelt"
 	case "linux":
 		return detectLinuxBackend()
+	case "windows":
+		return "windows-jobobject"
 	default:
 		return "unsupported-" + runtime.GOOS
 	}
@@ -222,7 +226,17 @@ func Run(ctx context.Context, opts Options, argv []string, stdin io.Reader, stdo
 	prep.Cmd.Stdout = stdout
 	prep.Cmd.Stderr = stderr
 
-	err = prep.Cmd.Run()
+	if err := prep.Cmd.Start(); err != nil {
+		return Result{Backend: prep.Backend, ExitCode: 1}, err
+	}
+	if prep.PostStart != nil && prep.Cmd.Process != nil {
+		if psErr := prep.PostStart(prep.Cmd.Process.Pid); psErr != nil {
+			_ = prep.Cmd.Process.Kill()
+			_ = prep.Cmd.Wait()
+			return Result{Backend: prep.Backend, ExitCode: 2}, psErr
+		}
+	}
+	err = prep.Cmd.Wait()
 	if err == nil {
 		return Result{Backend: prep.Backend, ExitCode: 0}, nil
 	}

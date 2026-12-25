@@ -71,6 +71,7 @@ type Config struct {
 	Version        int          `yaml:"version"`
 	Profile        string       `yaml:"profile,omitempty"`
 	Mode           string       `yaml:"mode,omitempty"`
+	Role           string       `yaml:"role,omitempty"`
 	DefaultAction  Action       `yaml:"default_action"`
 	FailClosed     bool         `yaml:"fail_closed"`
 	StrictConfirm  bool         `yaml:"strict_confirm,omitempty"`
@@ -156,6 +157,11 @@ func NewEngine(cfg *Config) (*Engine, error) {
 	if err := cfg.ApplyProfile(); err != nil {
 		return nil, err
 	}
+	normRole, err := NormalizeRole(cfg.Role)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Role = normRole
 	e := &Engine{
 		cfg:           cfg,
 		disabledPacks: make(map[string]bool),
@@ -247,6 +253,14 @@ func (e *Engine) EvaluateCommand(command string) Decision {
 		dec.Action = MaxAction(dec.Action, f.Action)
 	}
 
+	for _, f := range e.evaluateRoleCommand(analysis) {
+		if e.isRuleDisabled(f.RuleID) {
+			continue
+		}
+		dec.Findings = append(dec.Findings, f)
+		dec.Action = MaxAction(dec.Action, f.Action)
+	}
+
 	return dec
 }
 
@@ -262,6 +276,13 @@ func (e *Engine) EvaluateToolCall(toolName string, args map[string]any) Decision
 		}
 		if e.cfg.StrictConfirm && f.Action == ActionConfirm {
 			f.Action = ActionDeny
+		}
+		dec.Findings = append(dec.Findings, f)
+		dec.Action = MaxAction(dec.Action, f.Action)
+	}
+	for _, f := range e.evaluateRoleToolCall(toolName) {
+		if e.isRuleDisabled(f.RuleID) {
+			continue
 		}
 		dec.Findings = append(dec.Findings, f)
 		dec.Action = MaxAction(dec.Action, f.Action)

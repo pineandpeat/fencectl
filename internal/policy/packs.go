@@ -69,6 +69,9 @@ func ValidateConfig(cfg *Config) error {
 	if mode != "" && mode != "enforce" && mode != "shadow" {
 		return fmt.Errorf("invalid mode %q (expected enforce or shadow)", cfg.Mode)
 	}
+	if _, err := NormalizeRole(cfg.Role); err != nil {
+		return err
+	}
 	if cfg.DefaultAction != "" && cfg.DefaultAction != ActionAllow && cfg.DefaultAction != ActionConfirm && cfg.DefaultAction != ActionDeny {
 		return fmt.Errorf("invalid default_action %q (expected allow, confirm, or deny)", cfg.DefaultAction)
 	}

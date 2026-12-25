@@ -95,6 +95,7 @@ func runCheck(args []string) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
+	role := fs.String("role", "", "enforce subagent least-privilege role (readonly|reviewer|coder)")
 	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
 	shadow := fs.Bool("shadow", false, "observe-only shadow mode (audit findings without blocking exit code)")
 	asJSON := fs.Bool("json", false, "emit JSON output")
@@ -113,11 +114,11 @@ func runCheck(args []string) int {
 		cmdStr = strings.TrimSpace(string(b))
 	}
 	if cmdStr == "" {
-		fmt.Fprintln(os.Stderr, "usage: fencectl check [--profile strict] [--workspace dir] [--json] [--audit] <shell-command>")
+		fmt.Fprintln(os.Stderr, "usage: fencectl check [--profile strict] [--role readonly|reviewer|coder] [--workspace dir] [--json] <shell-command>")
 		return 2
 	}
 
-	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
+	engine, ledger, err := loadRuntimeWithRole(*cfgPath, *workspace, *profile, *role)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -164,9 +165,10 @@ func runExec(args []string) int {
 	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
+	role := fs.String("role", "", "enforce subagent least-privilege role (readonly|reviewer|coder)")
 	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
 	redactOut := fs.Bool("redact", false, "redact leaked secrets from stdout/stderr before printing")
-	useSandbox := fs.Bool("sandbox", false, "run inside OS kernel sandbox (macOS Seatbelt / Linux bwrap+Landlock)")
+	useSandbox := fs.Bool("sandbox", false, "run inside OS kernel sandbox (macOS Seatbelt / Linux bwrap+Landlock+seccomp / Windows Job)")
 	noNet := fs.Bool("no-net", false, "block outbound network connections when --sandbox is enabled")
 	noLocalhost := fs.Bool("no-localhost", false, "also block localhost sockets when --sandbox --no-net is enabled")
 	var allowHosts multiStringFlag
@@ -182,12 +184,12 @@ func runExec(args []string) int {
 
 	rest := fs.Args()
 	if len(rest) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: fencectl exec [--sandbox] [--no-net] [--profile strict] [--redact] [--workspace dir] -- <command...>")
+		fmt.Fprintln(os.Stderr, "usage: fencectl exec [--sandbox] [--no-net] [--profile strict] [--role readonly|reviewer|coder] [--redact] -- <command...>")
 		return 2
 	}
 
 	cmdStr := strings.Join(rest, " ")
-	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
+	engine, ledger, err := loadRuntimeWithRole(*cfgPath, *workspace, *profile, *role)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -286,6 +288,7 @@ func runSandbox(args []string) int {
 	fs := flag.NewFlagSet("sandbox", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
+	role := fs.String("role", "", "enforce subagent least-privilege role (readonly|reviewer|coder)")
 	workspace := fs.String("workspace", "", "workspace root allowed for writes (defaults to cwd)")
 	noNet := fs.Bool("no-net", false, "block outbound network sockets (allow loopback/unix only)")
 	noLocalhost := fs.Bool("no-localhost", false, "also block localhost sockets when --no-net is enabled")
@@ -302,7 +305,7 @@ func runSandbox(args []string) int {
 		return 2
 	}
 
-	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
+	engine, ledger, err := loadRuntimeWithRole(*cfgPath, *workspace, *profile, *role)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -406,6 +409,7 @@ func runHook(args []string) int {
 	fs := flag.NewFlagSet("hook", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
+	role := fs.String("role", "", "enforce subagent least-privilege role (readonly|reviewer|coder)")
 	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
 	statePath := fs.String("state", "", "override path to stateful defense store")
 	stateless := fs.Bool("stateless", false, "disable cross-step circuit-breaker and secret taint tracking")
@@ -413,7 +417,7 @@ func runHook(args []string) int {
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
-	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
+	engine, ledger, err := loadRuntimeWithRole(*cfgPath, *workspace, *profile, *role)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -432,6 +436,7 @@ func runMCPProxy(args []string) int {
 	fs := flag.NewFlagSet("mcp-proxy", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
+	role := fs.String("role", "", "enforce subagent least-privilege role (readonly|reviewer|coder)")
 	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
 	name := fs.String("name", "", "server identifier for .fencectl.lock rug-pull pinning")
 	lockPath := fs.String("lock", "", "override lockfile path (defaults to .fencectl.lock)")
@@ -443,7 +448,7 @@ func runMCPProxy(args []string) int {
 	allowSampling := fs.Bool("allow-sampling", false, "allow MCP server->client sampling/createMessage requests")
 	allowElicitation := fs.Bool("allow-elicitation", false, "allow MCP server->client elicitation/create requests")
 	maxRespBytes := fs.Int("max-response-bytes", 1024*1024, "maximum MCP response size in bytes")
-	useSandbox := fs.Bool("sandbox", false, "run local stdio upstream MCP server inside OS kernel sandbox (Seatbelt / bwrap+Landlock)")
+	useSandbox := fs.Bool("sandbox", false, "run local stdio upstream MCP server inside OS kernel sandbox (Seatbelt / bwrap+Landlock+seccomp / Windows Job)")
 	noNet := fs.Bool("no-net", false, "block outbound network sockets for sandboxed MCP server (requires --sandbox)")
 	noLocalhost := fs.Bool("no-localhost", false, "also block localhost sockets for sandboxed MCP server (requires --sandbox --no-net)")
 	var allowHosts multiStringFlag
@@ -453,15 +458,16 @@ func runMCPProxy(args []string) int {
 	}
 	upstream := fs.Args()
 	if strings.TrimSpace(*upstreamURL) == "" && len(upstream) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: fencectl mcp-proxy [--sandbox] [--no-net] [--allow-host h] [--read-only] [--upstream https://...] -- <upstream-mcp-cmd...>")
+		fmt.Fprintln(os.Stderr, "usage: fencectl mcp-proxy [--sandbox] [--role readonly|reviewer|coder] [--no-net] [--allow-host h] [--upstream https://...] -- <upstream-mcp-cmd...>")
 		return 2
 	}
 
-	engine, ledger, err := loadRuntime(*cfgPath, *workspace, *profile)
+	engine, ledger, err := loadRuntimeWithRole(*cfgPath, *workspace, *profile, *role)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
 	}
+	effectiveReadOnly := *readOnly || engine.Config().Role == "readonly" || engine.Config().Role == "reviewer"
 
 	lp := *lockPath
 	if lp == "" {
@@ -475,7 +481,7 @@ func runMCPProxy(args []string) int {
 		LockPath:         lp,
 		StrictConfirm:    *strictConfirm,
 		RedactOutput:     *redactOut,
-		ReadOnly:         *readOnly,
+		ReadOnly:         effectiveReadOnly,
 		AllowSampling:    *allowSampling,
 		AllowElicitation: *allowElicitation,
 		MaxResponseBytes: *maxRespBytes,

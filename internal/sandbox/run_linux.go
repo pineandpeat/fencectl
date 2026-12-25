@@ -233,6 +233,9 @@ func ApplyLandlockAndExec(workspaceRoot, tempDir string, argv []string) error {
 	if _, _, errno := syscall.Syscall(sysLandlockRestrictSelf, rulesetFD, 0, 0); errno != 0 {
 		return fmt.Errorf("landlock_restrict_self: %w", errno)
 	}
+	if err := ApplySeccompFilter(); err != nil {
+		return fmt.Errorf("apply seccomp-bpf filter: %w", err)
+	}
 
 	binPath, err := exec.LookPath(argv[0])
 	if err != nil {

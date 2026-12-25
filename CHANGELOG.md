@@ -2,6 +2,18 @@
 
 All notable changes to `fencectl` are documented here. See [ROADMAP.md](ROADMAP.md) for the `v1.x` evolution roadmap.
 
+## [v1.3.0] - 2026-12-25 — Windows Native Sandbox, Linux `seccomp-bpf` & Multi-Agent Role Profiles
+- **Windows Native Process Sandbox (`windows-jobobject`)** ([#10](https://github.com/pineandpeat/fencectl/issues/10)):
+  - Pure-Go Win32 Job Object isolation (`kernel32.dll`, zero CGo) with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (eliminating orphan persistence processes), `ActiveProcessLimit = 64` (fork-bomb protection), full UI restrictions (blocking clipboard hijacking, window handles, and host shutdown calls), isolated per-run `TEMP`/`TMP`, scrubbed environment variables, and full `EgressProxy` / `--secret-broker` parity on Windows.
+- **Linux `seccomp-bpf` Syscall Hardening (`amd64` & `arm64`)** ([#10](https://github.com/pineandpeat/fencectl/issues/10)):
+  - Pure-Go classic BPF seccomp filter (`PR_SET_SECCOMP` `SECCOMP_MODE_FILTER`) with strict `AUDIT_ARCH` verification installed inside Linux Landlock confinement, deterministically denying 16 high-risk host/container-escape syscalls (`ptrace`, `mount`, `umount2`, `bpf`, `kexec_load`, `kexec_file_load`, `init_module`, `finit_module`, `delete_module`, `unshare`, `setns`, `chroot`, `pivot_root`, `reboot`, `swapon`, `swapoff`) with `EPERM`.
+- **Lightweight Multi-Agent Least-Privilege Roles (`--role readonly | reviewer | coder`)** ([#10](https://github.com/pineandpeat/fencectl/issues/10)):
+  - Monotonically protected `role:` config field and `--role` CLI flag across `hook`, `check`, `exec`, `sandbox`, and `mcp-proxy` (`readonly`/`reviewer` auto-enable MCP `--read-only`):
+    - `readonly`: denies all file writes, mutating shell/git commands, and outbound network egress.
+    - `reviewer`: denies all file mutations and `git commit`/`push` while allowing diff/lint/test runs.
+    - `coder`: allows local edits, builds, tests, and commits while denying `git push` and public package publishes.
+- **345-Case Red-Team Benchmark (`fencectl eval`)**: 249 attacks + 96 benign controls (**100.0% TPR / 0.0% FPR**).
+
 ## [v1.2.0] - 2026-12-25 — Zero-Secret Broker (`fencectl secret` + `--secret-broker`)
 - **Local AES-256-GCM Encrypted Secret Vault (`fencectl secret set|list|rm`)** ([#9](https://github.com/pineandpeat/fencectl/issues/9)):
   - Pure-Go AES-256-GCM encrypted store (`~/.fencectl/secrets.vault` + `O_EXCL` `0600` `~/.fencectl/vault.key`) synchronized via shared `internal/fsutil` (`Flock` + atomic writes).

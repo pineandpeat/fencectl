@@ -30,6 +30,10 @@ func runPolicyCmd(args []string) int {
 		for _, p := range policy.BuiltinProfiles() {
 			fmt.Printf("  %-10s (strict_confirm=%-5v)  %s\n", p.Name, p.Strict, p.Description)
 		}
+		fmt.Println("\nBuilt-in Multi-Agent Role Profiles (--role):")
+		for _, r := range policy.BuiltinRoles() {
+			fmt.Printf("  %-10s %s\n", r.Name, r.Description)
+		}
 		return 0
 	case "validate":
 		fs := flag.NewFlagSet("policy validate", flag.ContinueOnError)

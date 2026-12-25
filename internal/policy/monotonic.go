@@ -105,6 +105,7 @@ func MergeMonotonic(global, repo *Config) (*Config, []DowngradeAttempt) {
 		Version:        maxInt(g.Version, r.Version),
 		Profile:        stricterProfile(g.Profile, r.Profile),
 		Mode:           stricterMode(g.Mode, r.Mode),
+		Role:           stricterRole(g.Role, r.Role),
 		DefaultAction:  MaxAction(g.DefaultAction, r.DefaultAction),
 		FailClosed:     g.FailClosed || r.FailClosed,
 		StrictConfirm:  g.StrictConfirm || r.StrictConfirm,
@@ -148,6 +149,12 @@ func MergeMonotonic(global, repo *Config) (*Config, []DowngradeAttempt) {
 		attempts = append(attempts, DowngradeAttempt{
 			Field:  "mode",
 			Detail: "repository config tried to downgrade mode to shadow; preserved global enforce mode",
+		})
+	}
+	if roleRank(r.Role) < roleRank(g.Role) {
+		attempts = append(attempts, DowngradeAttempt{
+			Field:  "role",
+			Detail: fmt.Sprintf("repository config tried to weaken agent role %q -> %q; preserved %q", g.Role, r.Role, out.Role),
 		})
 	}
 

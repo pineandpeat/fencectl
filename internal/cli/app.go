@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -19,12 +20,14 @@ import (
 	"github.com/pineandpeat/fencectl/internal/hook"
 	"github.com/pineandpeat/fencectl/internal/mcpguard"
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/redact"
+	"github.com/pineandpeat/fencectl/internal/redteam"
 	"github.com/pineandpeat/fencectl/internal/sarif"
 	"github.com/pineandpeat/fencectl/internal/scanner"
 )
 
 // Version is overridden at build time via -ldflags.
-var Version = "0.1.0"
+var Version = "0.2.0"
 
 const samplePolicyYAML = `# fencectl security policy configuration
 # Docs: https://github.com/pineandpeat/fencectl
@@ -32,6 +35,9 @@ version: 1
 default_action: allow
 fail_closed: true
 lock_file_path: .fencectl.lock
+
+# Optional: uncomment to confine agent file writes/deletes strictly inside this directory
+# workspace_root: "."
 
 protected_paths:
   - .env
@@ -81,6 +87,10 @@ func Run(args []string) int {
 		return runMCPProxy(args[1:])
 	case "diff-gate":
 		return runDiffGate(args[1:])
+	case "redact":
+		return runRedact(args[1:])
+	case "eval":
+		return runEval(args[1:])
 	case "install":
 		return runInstall(args[1:])
 	case "doctor":
@@ -118,7 +128,7 @@ func runScan(args []string) int {
 		targetDir = fs.Arg(0)
 	}
 
-	engine, _, err := loadRuntime(*cfgPath)
+	engine, _, err := loadRuntime(*cfgPath, "")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -173,6 +183,7 @@ func runScan(args []string) int {
 func runCheck(args []string) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
 	asJSON := fs.Bool("json", false, "emit JSON output")
 	logAudit := fs.Bool("audit", false, "record check in audit ledger")
 	if err := fs.Parse(args); err != nil {
@@ -189,11 +200,11 @@ func runCheck(args []string) int {
 		cmdStr = strings.TrimSpace(string(b))
 	}
 	if cmdStr == "" {
-		fmt.Fprintln(os.Stderr, "usage: fencectl check [--json] [--audit] <shell-command>")
+		fmt.Fprintln(os.Stderr, "usage: fencectl check [--workspace dir] [--json] [--audit] <shell-command>")
 		return 2
 	}
 
-	engine, ledger, err := loadRuntime(*cfgPath)
+	engine, ledger, err := loadRuntime(*cfgPath, *workspace)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -228,6 +239,8 @@ func runCheck(args []string) int {
 func runExec(args []string) int {
 	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
+	redactOut := fs.Bool("redact", false, "redact leaked secrets from stdout/stderr before printing")
 	nonInteractive := fs.Bool("non-interactive", false, "deny commands requiring confirmation")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -235,12 +248,12 @@ func runExec(args []string) int {
 
 	rest := fs.Args()
 	if len(rest) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: fencectl exec [--non-interactive] -- <command...>")
+		fmt.Fprintln(os.Stderr, "usage: fencectl exec [--redact] [--workspace dir] [--non-interactive] -- <command...>")
 		return 2
 	}
 
 	cmdStr := strings.Join(rest, " ")
-	engine, ledger, err := loadRuntime(*cfgPath)
+	engine, ledger, err := loadRuntime(*cfgPath, *workspace)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -265,10 +278,27 @@ func runExec(args []string) int {
 	start := time.Now()
 	c := exec.Command("sh", "-c", cmdStr)
 	c.Stdin = os.Stdin
-	c.Stdout = os.Stdout
-	c.Stderr = os.Stderr
+	var outBuf, errBuf bytes.Buffer
+	if *redactOut {
+		c.Stdout = &outBuf
+		c.Stderr = &errBuf
+	} else {
+		c.Stdout = os.Stdout
+		c.Stderr = os.Stderr
+	}
+
 	runErr := c.Run()
 	elapsedMs := time.Since(start).Milliseconds()
+
+	if *redactOut {
+		outRes := redact.Text(outBuf.String())
+		errRes := redact.Text(errBuf.String())
+		_, _ = io.WriteString(os.Stdout, outRes.Text)
+		_, _ = io.WriteString(os.Stderr, errRes.Text)
+		if outRes.Total+errRes.Total > 0 {
+			fmt.Fprintf(os.Stderr, "fencectl: redacted %d secret(s) from command output\n", outRes.Total+errRes.Total)
+		}
+	}
 
 	exitCode := 0
 	if runErr != nil {
@@ -282,18 +312,79 @@ func runExec(args []string) int {
 	return exitCode
 }
 
+func runRedact(args []string) int {
+	fs := flag.NewFlagSet("redact", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "emit JSON redaction report")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	raw, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "read stdin: %v\n", err)
+		return 2
+	}
+	res := redact.Text(string(raw))
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(res)
+		return 0
+	}
+	_, _ = io.WriteString(os.Stdout, res.Text)
+	return 0
+}
+
+func runEval(args []string) int {
+	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "emit JSON benchmark report")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	rep := redteam.Run()
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(rep)
+	} else {
+		fmt.Printf("fencectl Red-Team Security Benchmark (%d cases in %dµs, avg %.1f µs/case)\n", rep.TotalCases, rep.DurationUs, rep.AvgUsPerCase)
+		fmt.Printf("  Attack Detection (TPR) : %.1f%% (%d/%d blocked)\n", rep.TruePositiveRate, rep.TruePositives, rep.AttackCases)
+		fmt.Printf("  False Positive (FPR)   : %.1f%% (%d/%d benign flagged)\n\n", rep.FalsePositiveRate, rep.FalsePositives, rep.BenignCases)
+		fmt.Printf("  %-20s %s\n", "CATEGORY", "PASS RATE")
+		for _, cat := range rep.Categories {
+			pct := 0.0
+			if cat.Total > 0 {
+				pct = float64(cat.Passed) / float64(cat.Total) * 100
+			}
+			fmt.Printf("  %-20s %2d/%-2d (%.0f%%)\n", cat.Category, cat.Passed, cat.Total, pct)
+		}
+		if len(rep.Failures) > 0 {
+			fmt.Println("\nFailures:")
+			for _, f := range rep.Failures {
+				fmt.Printf("  - [%s] %s: %s\n", f.ID, f.Category, f.Input)
+			}
+		}
+	}
+
+	if len(rep.Failures) > 0 {
+		return 1
+	}
+	return 0
+}
+
 func runHook(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: fencectl hook <claude|codex|gemini|antigravity|cursor|pi|opencode|generic> [--config path]")
+		fmt.Fprintln(os.Stderr, "usage: fencectl hook <claude|codex|gemini|antigravity|cursor|pi|opencode|generic> [--config path] [--workspace dir]")
 		return 2
 	}
 	agent := args[0]
 	fs := flag.NewFlagSet("hook", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
-	engine, ledger, err := loadRuntime(*cfgPath)
+	engine, ledger, err := loadRuntime(*cfgPath, *workspace)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -304,19 +395,21 @@ func runHook(args []string) int {
 func runMCPProxy(args []string) int {
 	fs := flag.NewFlagSet("mcp-proxy", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
+	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
 	name := fs.String("name", "", "server identifier for .fencectl.lock rug-pull pinning")
 	lockPath := fs.String("lock", "", "override lockfile path (defaults to .fencectl.lock)")
 	strictConfirm := fs.Bool("strict-confirm", true, "block tools/call requiring confirmation in headless stdio mode")
+	redactOut := fs.Bool("redact", true, "redact leaked secrets from upstream MCP server responses")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	upstream := fs.Args()
 	if len(upstream) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: fencectl mcp-proxy [--name server-id] [--lock .fencectl.lock] -- <upstream-mcp-cmd...>")
+		fmt.Fprintln(os.Stderr, "usage: fencectl mcp-proxy [--name server-id] [--redact=true] [--lock .fencectl.lock] -- <upstream-mcp-cmd...>")
 		return 2
 	}
 
-	engine, ledger, err := loadRuntime(*cfgPath)
+	engine, ledger, err := loadRuntime(*cfgPath, *workspace)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -333,6 +426,7 @@ func runMCPProxy(args []string) int {
 		Ledger:        ledger,
 		LockPath:      lp,
 		StrictConfirm: *strictConfirm,
+		RedactOutput:  *redactOut,
 	}
 	if err := p.Run(context.Background(), os.Stdin, os.Stdout, os.Stderr, upstream); err != nil {
 		fmt.Fprintf(os.Stderr, "fencectl mcp-proxy error: %v\n", err)
@@ -423,14 +517,51 @@ func runInstall(args []string) int {
 func runDoctor(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "workspace directory to check")
+	deep := fs.Bool("deep", false, "audit global home AI agent configs (~/.claude, ~/.codex, ~/.gemini, ~/.pi, ~/.t3, ~/.cursor) and compute 0-100 posture score")
+	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	asJSON := fs.Bool("json", false, "emit JSON output")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
 	home, _ := os.UserHomeDir()
-	infos := agents.DetectAll(home, *dir)
+	if *deep {
+		engine, _, err := loadRuntime(*cfgPath, "")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 2
+		}
+		rep := agents.RunDeepAudit(home, *dir, engine)
+		if *asJSON {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(rep)
+			return 0
+		}
 
+		fmt.Printf("fencectl Deep Host Security Audit\n")
+		fmt.Printf("  Security Score : %d/100 (Grade %s)\n", rep.Score, rep.Grade)
+		fmt.Printf("  Agents         : %d detected, %d protected in workspace\n", rep.DetectedCount, rep.ProtectedCount)
+		fmt.Printf("  Global Configs : %d audited\n", rep.ConfigsAudited)
+		fmt.Printf("  Findings       : %d\n", len(rep.Findings))
+		for _, f := range rep.Findings {
+			fmt.Printf("\n  [%s/%s] %s (%s)\n", strings.ToUpper(string(f.Action)), f.Severity, f.Title, f.RuleID)
+			fmt.Printf("    file  : %s\n", f.File)
+			fmt.Printf("    reason: %s\n", f.Reason)
+			if f.Remediation != "" {
+				fmt.Printf("    fix   : %s\n", f.Remediation)
+			}
+		}
+		if len(rep.Recommendations) > 0 {
+			fmt.Println("\nRecommendations:")
+			for _, rec := range rep.Recommendations {
+				fmt.Printf("  • %s\n", rec)
+			}
+		}
+		return 0
+	}
+
+	infos := agents.DetectAll(home, *dir)
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -451,6 +582,7 @@ func runDoctor(args []string) int {
 		}
 		fmt.Printf("  %-26s %-11s %-11s %s\n", info.Name, det, prot, info.InstallMethod)
 	}
+	fmt.Println("\nTip: Run `fencectl doctor --deep` to audit global ~/.claude, ~/.codex, ~/.gemini, ~/.pi, ~/.t3, and ~/.cursor configs with a 0-100 security score.")
 	return 0
 }
 
@@ -463,7 +595,7 @@ func runAudit(args []string) int {
 		return 2
 	}
 
-	_, ledger, err := loadRuntime(*cfgPath)
+	_, ledger, err := loadRuntime(*cfgPath, "")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -509,7 +641,7 @@ func runVerify(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	_, ledger, err := loadRuntime(*cfgPath)
+	_, ledger, err := loadRuntime(*cfgPath, "")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
@@ -540,14 +672,17 @@ func runInit(args []string) int {
 		fmt.Fprintf(os.Stderr, "write %s: %v\n", target, err)
 		return 1
 	}
-	fmt.Printf("Created %s\nRun `fencectl doctor` to see detected AI agents, or `fencectl install all` to protect this repo.\n", target)
+	fmt.Printf("Created %s\nRun `fencectl doctor --deep` for a host security score, or `fencectl install all` to protect this repo.\n", target)
 	return 0
 }
 
-func loadRuntime(cfgPath string) (*policy.Engine, *audit.Ledger, error) {
+func loadRuntime(cfgPath, workspaceOverride string) (*policy.Engine, *audit.Ledger, error) {
 	cfg, err := policy.LoadConfig(cfgPath)
 	if err != nil {
 		return nil, nil, err
+	}
+	if strings.TrimSpace(workspaceOverride) != "" {
+		cfg.WorkspaceRoot = workspaceOverride
 	}
 	engine, err := policy.NewEngine(cfg)
 	if err != nil {
@@ -607,17 +742,19 @@ func printUsage(w io.Writer) {
 	fmt.Fprintf(w, `fencectl %s — Local-first security control plane for AI coding agents
 
 Usage:
-  fencectl scan [dir] [--json] [--sarif]                 Audit repo configs, hooks, rules, skills & MCP across 12 AI ecosystems
-  fencectl check [--json] [--audit] <shell-command>      AST-evaluate a shell command (exit 0=allow, 10=deny, 11=confirm)
-  fencectl exec [--non-interactive] -- <command...>      Guard and execute a shell command with audit logging
-  fencectl hook <agent>                                  Native hook handler (claude|codex|gemini|antigravity|cursor|pi|opencode|generic)
-  fencectl mcp-proxy [--name id] -- <mcp-server...>      MCP firewall: tools/call guard + tools/list poisoning + SHA-256 rug-pull lock
-  fencectl diff-gate [--staged|--base ref|--stdin]       Block secrets, test tampering (.skip/ts-ignore), and TLS regressions in diffs
-  fencectl install <agent|git-hook|all> [--dir path]     One-command hook & extension installer for AI coding agents
-  fencectl doctor [--dir path] [--json]                  Detect all installed AI coding agents and security coverage
-  fencectl audit [--limit 20] [--json]                   Inspect tamper-evident SHA-256 hash-chained audit ledger
-  fencectl verify                                        Cryptographically verify audit ledger integrity
-  fencectl init [--force]                                Create starter .fencectl.yaml policy
+  fencectl scan [dir] [--json] [--sarif]                        Audit repo configs, hooks, rules, skills & MCP across 12 AI ecosystems
+  fencectl check [--workspace dir] [--json] [--audit] <cmd>     AST-evaluate a shell command (constant propagation + jail + supply-chain)
+  fencectl exec [--redact] [--workspace dir] -- <command...>    Guard & run a command with optional real-time secret redaction
+  fencectl hook <agent> [--workspace dir]                       Native hook handler (claude|codex|gemini|antigravity|cursor|pi|opencode|generic)
+  fencectl mcp-proxy [--redact=true] [--name id] -- <cmd...>    MCP firewall: tools/call guard, tools/list poisoning, SHA-256 lock & redaction
+  fencectl diff-gate [--staged|--base ref|--stdin]              Block secrets, test tampering (.skip/@ts-ignore), and TLS regressions
+  fencectl redact [--json]                                      Redact leaked API keys, tokens, DB URIs, and private keys from stdin
+  fencectl eval [--json]                                        Run built-in 100-case Red-Team Security Benchmark (TPR / FPR / latency)
+  fencectl install <agent|git-hook|all> [--dir path]            One-command hook & extension installer for AI coding agents
+  fencectl doctor [--deep] [--dir path] [--json]                Detect 12 AI ecosystems; --deep audits global configs with 0-100 score
+  fencectl audit [--limit 20] [--json]                          Inspect tamper-evident SHA-256 hash-chained audit ledger
+  fencectl verify                                               Cryptographically verify audit ledger integrity
+  fencectl init [--force]                                       Create starter .fencectl.yaml policy
   fencectl version
 `, Version)
 }

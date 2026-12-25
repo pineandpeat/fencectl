@@ -17,11 +17,12 @@ jobs:
         run: |
           go vet ./...
           go test -v -race ./...
-      - name: Build & Smoke Test
+      - name: Build, Smoke Test & 100-Case Red-Team Eval
         run: |
           go build -o bin/fencectl ./cmd/fencectl
           ./bin/fencectl version
           ./bin/fencectl scan .
+          ./bin/fencectl eval
       - name: Cross-Compile Verification (macOS, Linux, Windows)
         run: |
           GOOS=darwin  GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/fencectl

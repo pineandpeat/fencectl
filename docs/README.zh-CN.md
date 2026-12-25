@@ -9,7 +9,8 @@
 [![CI](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml/badge.svg)](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/pineandpeat/fencectl?color=2ea44f)](https://github.com/pineandpeat/fencectl/releases)
 [![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
-[![Binary Size](https://img.shields.io/badge/静态单二进制-3.9%20MB-blueviolet)](#性能基准测评)
+[![Binary Size](https://img.shields.io/badge/静态单二进制-4.1%20MB-blueviolet)](#性能基准测评)
+[![Red-Team Eval](https://img.shields.io/badge/红队基准-100%25%20拦截%20%7C%200%25%20误杀-brightgreen)](#性能基准测评)
 [![Agents](https://img.shields.io/badge/AI%20生态兼容-12%20大主流工具-orange)](#全-ai-生态兼容矩阵12-大生态)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE)
 
@@ -174,8 +175,8 @@ fencectl verify
 
 ## 路线图与参与贡献
 
-* **v0.1.0**（已发布）：5 大安全核心模块、12 大 AI 生态覆盖、SARIF 2.1.0、GitHub Action、5 平台静态 Release。
-* **v0.2.0**：Homebrew Tap 一键安装、`fencectl doctor` 全局家目录深度体检、包名幻觉（Slopsquatting）检测。
+* **v0.1.0 / v0.1.1**（已发布）：5 大安全核心模块、12 大 AI 生态覆盖、SARIF 2.1.0、GitHub Marketplace Action、Homebrew Tap、Claude/Codex 插件与 `skills.sh` 技能包。
+* **v0.2.0**（已发布）：AST 常量传播反混淆（`a=rm; $a -rf /`）、Workspace 目录越界锁、容器逃逸与云资源防误删、离线包幻觉/仿冒检测（Slopsquatting）、`exec/mcp-proxy` 输出密钥实时脱敏（`--redact`）、`doctor --deep` 全局宿主机 0–100 分体检、以及内置 100 条用例的 `fencectl eval` 红队基准（100% 检出 / 0% 误杀，总耗时 `1.65ms`）。
 * **v0.3.0**：多 Agent 并行会话实时终端 TUI 安全监控面板、社区策略包体系。
 
 欢迎提交对抗绕过 Case、新 AI 工具适配器和规则 PR！详见 [CONTRIBUTING.md](../CONTRIBUTING.md) 与 [SECURITY.md](../SECURITY.md)。

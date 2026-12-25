@@ -51,9 +51,19 @@ fencectl install all
 fencectl mcp-proxy --name my-mcp -- <upstream-mcp-command>
 ```
 
-## 5. Audit Ledger Verification
+## 5. Deep Host Audit, Output Redaction & Red-Team Eval
 
 ```bash
+# Audit global ~/.claude, ~/.codex, ~/.gemini, ~/.pi, ~/.t3, ~/.cursor configs with 0-100 score
+fencectl doctor --deep
+
+# Execute a command with real-time secret redaction before stdout/stderr reaches LLM context
+fencectl exec --redact -- <command>
+
+# Run the built-in 100-case Red-Team Security Benchmark
+fencectl eval
+
+# Verify tamper-evident SHA-256 audit ledger
 fencectl audit
 fencectl verify
 ```

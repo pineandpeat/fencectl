@@ -22,6 +22,7 @@ type Command struct {
 	InPipeline  bool
 	PipelineIdx int
 	Dynamic     bool
+	ResolvedVar bool
 	Raw         string
 }
 
@@ -44,6 +45,7 @@ type Analysis struct {
 	Commands       []Command
 	Pipelines      []Pipeline
 	Redirects      []Redirect
+	Assignments    map[string]string
 	HasSubshell    bool
 	HasCmdSubst    bool
 	HasDynamicExec bool
@@ -70,17 +72,21 @@ var shellInterpreters = map[string]bool{
 	"ksh":  true,
 }
 
-// Analyze parses a Bash/POSIX shell command string into a structured AST analysis.
+// Analyze parses a Bash/POSIX shell command string into a structured AST analysis,
+// including static constant propagation for shell variable assignments (e.g. `a=rm; $a -rf /`).
 func Analyze(input string) *Analysis {
-	a := &Analysis{Raw: input}
+	a := &Analysis{
+		Raw:         input,
+		Assignments: make(map[string]string),
+	}
 	if strings.TrimSpace(input) == "" {
 		return a
 	}
-	analyzeRecursive(input, 0, a)
+	analyzeRecursive(input, 0, a, a.Assignments)
 	return a
 }
 
-func analyzeRecursive(script string, depth int, a *Analysis) {
+func analyzeRecursive(script string, depth int, a *Analysis, env map[string]string) {
 	if depth > maxNestedDepth {
 		a.HasDynamicExec = true
 		return
@@ -95,10 +101,29 @@ func analyzeRecursive(script string, depth int, a *Analysis) {
 		return
 	}
 
+	// Pass 1: Collect simple static variable assignments (`a=rm`, `export CMD="rm -rf"`)
+	// and record pipeline topologies & redirects.
 	pipelineMap := make(map[*syntax.CallExpr]int)
 
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch n := node.(type) {
+		case *syntax.Assign:
+			if n.Name != nil && n.Value != nil {
+				val, _, _ := wordToString(n.Value, env)
+				if n.Append {
+					env[n.Name.Value] += val
+				} else {
+					env[n.Name.Value] = val
+				}
+			}
+		case *syntax.DeclClause:
+			// Handle `export a=rm` / `local a=rm` / `declare a=rm`
+			for _, assign := range n.Args {
+				if assign.Name != nil && assign.Value != nil {
+					val, _, _ := wordToString(assign.Value, env)
+					env[assign.Name.Value] = val
+				}
+			}
 		case *syntax.Subshell:
 			a.HasSubshell = true
 		case *syntax.CmdSubst:
@@ -112,7 +137,7 @@ func analyzeRecursive(script string, depth int, a *Analysis) {
 					for _, c := range calls {
 						if _, seen := pipelineMap[c]; !seen {
 							pipelineMap[c] = pIdx
-							cmds = append(cmds, extractCommand(c, depth, true, pIdx))
+							cmds = append(cmds, extractCommand(c, depth, true, pIdx, env))
 						}
 					}
 					if len(cmds) > 0 {
@@ -122,12 +147,13 @@ func analyzeRecursive(script string, depth int, a *Analysis) {
 			}
 		case *syntax.Stmt:
 			if len(n.Redirs) > 0 {
-				a.Redirects = append(a.Redirects, extractRedirs(n.Redirs)...)
+				a.Redirects = append(a.Redirects, extractRedirs(n.Redirs, env)...)
 			}
 		}
 		return true
 	})
 
+	// Pass 2: Extract commands with constant propagation & recursive nested script parsing.
 	syntax.Walk(file, func(node syntax.Node) bool {
 		stmt, ok := node.(*syntax.Stmt)
 		if !ok {
@@ -138,9 +164,20 @@ func analyzeRecursive(script string, depth int, a *Analysis) {
 			return true
 		}
 
+		// Record call-scoped inline assignments like `A=rm B=-rf` (without command args)
+		if len(call.Args) == 0 {
+			for _, assign := range call.Assigns {
+				if assign.Name != nil && assign.Value != nil {
+					val, _, _ := wordToString(assign.Value, env)
+					env[assign.Name.Value] = val
+				}
+			}
+			return true
+		}
+
 		pIdx, inPipe := pipelineMap[call]
-		cmd := extractCommand(call, depth, inPipe, pIdx)
-		cmd.Redirects = extractRedirs(stmt.Redirs)
+		cmd := extractCommand(call, depth, inPipe, pIdx, env)
+		cmd.Redirects = extractRedirs(stmt.Redirs, env)
 		a.Commands = append(a.Commands, cmd)
 
 		if inPipe && pIdx < len(a.Pipelines) {
@@ -154,7 +191,7 @@ func analyzeRecursive(script string, depth int, a *Analysis) {
 		nested := extractNestedScripts(cmd)
 		for _, sub := range nested {
 			a.NestedScripts = append(a.NestedScripts, sub)
-			analyzeRecursive(sub, depth+1, a)
+			analyzeRecursive(sub, depth+1, a, env)
 		}
 		if cmd.Name == "eval" || (shellInterpreters[cmd.Name] && cmd.Flags["c"] && len(nested) == 0) {
 			a.HasDynamicExec = true
@@ -183,13 +220,24 @@ func collectPipelineCalls(b *syntax.BinaryCmd) []*syntax.CallExpr {
 	return out
 }
 
-func extractCommand(call *syntax.CallExpr, depth int, inPipe bool, pipeIdx int) Command {
+func extractCommand(call *syntax.CallExpr, depth int, inPipe bool, pipeIdx int, env map[string]string) Command {
 	var words []string
 	dynamic := false
+	resolvedVar := false
+
 	for _, w := range call.Args {
-		lit, isDyn := wordToString(w)
+		lit, isDyn, didResolve := wordToString(w, env)
 		if isDyn {
 			dynamic = true
+		}
+		if didResolve {
+			resolvedVar = true
+			// If an unquoted variable expanded into multiple whitespace-separated tokens
+			// (e.g. `CMD="rm -rf"; $CMD /`), split tokens safely for flag/arg parsing.
+			if isUnquotedParamWord(w) && strings.ContainsAny(lit, " \t") {
+				words = append(words, strings.Fields(lit)...)
+				continue
+			}
 		}
 		words = append(words, lit)
 	}
@@ -200,6 +248,7 @@ func extractCommand(call *syntax.CallExpr, depth int, inPipe bool, pipeIdx int) 
 		InPipeline:  inPipe,
 		PipelineIdx: pipeIdx,
 		Dynamic:     dynamic,
+		ResolvedVar: resolvedVar,
 		Raw:         formatNode(call),
 	}
 	if len(words) == 0 {
@@ -268,6 +317,14 @@ func extractCommand(call *syntax.CallExpr, depth int, inPipe bool, pipeIdx int) 
 	return cmd
 }
 
+func isUnquotedParamWord(w *syntax.Word) bool {
+	if len(w.Parts) != 1 {
+		return false
+	}
+	_, ok := w.Parts[0].(*syntax.ParamExp)
+	return ok
+}
+
 func normalizeCmdName(raw string) string {
 	cleaned := strings.TrimSpace(raw)
 	if cleaned == "" {
@@ -290,7 +347,6 @@ func parseFlags(args []string, flags map[string]bool) {
 			continue
 		}
 		if strings.HasPrefix(a, "-") && len(a) > 1 {
-			// Preserve single-dash multi-letter flags like -delete / -exec for `find`
 			if len(a) > 2 {
 				flags[a[1:]] = true
 			}
@@ -301,12 +357,12 @@ func parseFlags(args []string, flags map[string]bool) {
 	}
 }
 
-func extractRedirs(redirs []*syntax.Redirect) []Redirect {
+func extractRedirs(redirs []*syntax.Redirect, env map[string]string) []Redirect {
 	var out []Redirect
 	for _, r := range redirs {
 		target := ""
 		if r.Word != nil {
-			target, _ = wordToString(r.Word)
+			target, _, _ = wordToString(r.Word, env)
 		}
 		isWrite := r.Op == syntax.RdrOut || r.Op == syntax.AppOut || r.Op == syntax.RdrAll || r.Op == syntax.AppAll || r.Op == syntax.ClbOut || r.Op == syntax.RdrInOut
 		isRead := r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut || r.Op == syntax.WordHdoc
@@ -342,9 +398,21 @@ func extractNestedScripts(cmd Command) []string {
 	return scripts
 }
 
-func wordToString(w *syntax.Word) (string, bool) {
+func wordToString(w *syntax.Word, env map[string]string) (string, bool, bool) {
 	var b strings.Builder
 	dynamic := false
+	resolved := false
+
+	resolveParam := func(name string) {
+		if val, ok := env[name]; ok {
+			b.WriteString(val)
+			resolved = true
+			return
+		}
+		dynamic = true
+		b.WriteString("$" + name)
+	}
+
 	for _, p := range w.Parts {
 		switch part := p.(type) {
 		case *syntax.Lit:
@@ -357,8 +425,7 @@ func wordToString(w *syntax.Word) (string, bool) {
 				case *syntax.Lit:
 					b.WriteString(inner.Value)
 				case *syntax.ParamExp:
-					dynamic = true
-					b.WriteString("$" + inner.Param.Value)
+					resolveParam(inner.Param.Value)
 				case *syntax.CmdSubst:
 					dynamic = true
 					b.WriteString("$(...)")
@@ -368,8 +435,7 @@ func wordToString(w *syntax.Word) (string, bool) {
 				}
 			}
 		case *syntax.ParamExp:
-			dynamic = true
-			b.WriteString("$" + part.Param.Value)
+			resolveParam(part.Param.Value)
 		case *syntax.CmdSubst:
 			dynamic = true
 			b.WriteString("$(...)")
@@ -378,7 +444,7 @@ func wordToString(w *syntax.Word) (string, bool) {
 			b.WriteString(formatNode(part))
 		}
 	}
-	return b.String(), dynamic
+	return b.String(), dynamic, resolved
 }
 
 func formatNode(n syntax.Node) string {

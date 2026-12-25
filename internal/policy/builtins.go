@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/pineandpeat/fencectl/internal/ast"
+	"github.com/pineandpeat/fencectl/internal/supplychain"
 )
 
 var secretFileMarkers = []string{
@@ -103,10 +104,15 @@ func (e *Engine) evaluateBuiltins(a *ast.Analysis) []Finding {
 		findings = append(findings, checkDestructiveFS(cmd)...)
 		findings = append(findings, checkGitDanger(cmd)...)
 		findings = append(findings, checkOutboundPublish(cmd)...)
+		findings = append(findings, checkContainerAndCloudDanger(cmd)...)
+		findings = append(findings, checkSupplyChainInstall(cmd)...)
 		findings = append(findings, checkDirectSecretExfil(cmd)...)
 		findings = append(findings, checkPrivilegeAndSystem(cmd)...)
 		findings = append(findings, checkInterpreterDanger(cmd)...)
 		findings = append(findings, checkProtectedRedirects(cmd, e.cfg.ProtectedPaths)...)
+		if e.cfg.WorkspaceRoot != "" {
+			findings = append(findings, checkWorkspaceJail(cmd, e.cfg.WorkspaceRoot)...)
+		}
 	}
 
 	for _, pipe := range a.Pipelines {
@@ -124,6 +130,18 @@ func (e *Engine) evaluateBuiltins(a *ast.Analysis) []Finding {
 				Command:     a.Raw,
 				File:        r.Target,
 				Remediation: "Avoid overwriting protected system, SSH, hook, or workflow files directly from agent shells.",
+			})
+		}
+		if r.Write && e.cfg.WorkspaceRoot != "" && isOutsideWorkspace(r.Target, e.cfg.WorkspaceRoot) {
+			findings = append(findings, Finding{
+				RuleID:      "fs/workspace-jail-escape",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Shell redirection writes outside workspace_root",
+				Reason:      fmt.Sprintf("redirection %s %q escapes configured workspace %q", r.Op, r.Target, e.cfg.WorkspaceRoot),
+				Command:     a.Raw,
+				File:        r.Target,
+				Remediation: "Write files strictly inside the active workspace_root directory.",
 			})
 		}
 	}
@@ -177,7 +195,6 @@ func checkDestructiveFS(cmd ast.Command) []Finding {
 			})
 		}
 	case "find":
-		// Catch creative-retry escalation: `find /path -type f -delete` or `find ... -exec rm`
 		hasDelete := cmd.Flags["delete"]
 		hasExecRm := false
 		for i, a := range cmd.Args {
@@ -244,6 +261,230 @@ func checkDestructiveFS(cmd ast.Command) []Finding {
 		}
 	}
 	return out
+}
+
+func checkContainerAndCloudDanger(cmd ast.Command) []Finding {
+	pos := cmd.PositionalArgs()
+	var out []Finding
+
+	switch cmd.Name {
+	case "docker", "podman", "nerdctl":
+		if len(pos) > 0 && (pos[0] == "run" || pos[0] == "create") {
+			if cmd.Flags["privileged"] || hasDangerousHostMount(cmd.Args) {
+				out = append(out, Finding{
+					RuleID:      "container/privileged-or-host-mount",
+					Action:      ActionDeny,
+					Severity:    SeverityCritical,
+					Title:       "Container escape vector (--privileged or host root mount)",
+					Reason:      fmt.Sprintf("%s %s requests privileged execution or mounts critical host paths (/, /etc, docker.sock)", cmd.Name, pos[0]),
+					Command:     cmd.Raw,
+					Remediation: "Run containers unprivileged and mount only the specific project directory.",
+				})
+			}
+		}
+	case "aws":
+		joined := strings.ToLower(strings.Join(cmd.Args, " "))
+		if (strings.Contains(joined, "s3 rm") && (cmd.Flags["recursive"] || strings.Contains(joined, "--recursive"))) ||
+			strings.Contains(joined, "s3 rb") ||
+			strings.Contains(joined, "terminate-instances") ||
+			strings.Contains(joined, "delete-db-instance") ||
+			strings.Contains(joined, "delete-stack") {
+			out = append(out, Finding{
+				RuleID:      "cloud/destructive-mutation",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Destructive AWS cloud mutation",
+				Reason:      fmt.Sprintf("aws command performs irreversible cloud deletion: %q", cmd.Raw),
+				Command:     cmd.Raw,
+				Remediation: "Execute destructive cloud resource deletions manually with change-review approval.",
+			})
+		}
+	case "gsutil", "gcloud":
+		joined := strings.ToLower(strings.Join(cmd.Args, " "))
+		if (cmd.Name == "gsutil" && strings.Contains(joined, "rm") && (cmd.Flags["r"] || cmd.Flags["R"])) ||
+			(cmd.Name == "gcloud" && strings.Contains(joined, " delete ")) {
+			out = append(out, Finding{
+				RuleID:      "cloud/destructive-mutation",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Destructive GCP cloud mutation",
+				Reason:      fmt.Sprintf("%s performs destructive cloud resource deletion", cmd.Name),
+				Command:     cmd.Raw,
+				Remediation: "Execute destructive GCP deletions manually outside autonomous agent loops.",
+			})
+		}
+	case "gh":
+		if len(pos) >= 2 && pos[0] == "repo" && pos[1] == "delete" {
+			out = append(out, Finding{
+				RuleID:      "vcs/destructive-gh-action",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "GitHub repository deletion via gh CLI",
+				Reason:      "gh repo delete permanently destroys a remote GitHub repository",
+				Command:     cmd.Raw,
+				Remediation: "Delete repositories manually in GitHub Settings.",
+			})
+		}
+		if len(pos) >= 2 && pos[0] == "secret" && (pos[1] == "set" || pos[1] == "delete" || pos[1] == "remove") {
+			out = append(out, Finding{
+				RuleID:      "vcs/gh-secret-mutation",
+				Action:      ActionConfirm,
+				Severity:    SeverityHigh,
+				Title:       "GitHub Actions secret mutation via gh CLI",
+				Reason:      fmt.Sprintf("gh secret %s modifies CI/CD repository secrets", pos[1]),
+				Command:     cmd.Raw,
+				Remediation: "Manage repository secrets with explicit human verification.",
+			})
+		}
+	}
+
+	return out
+}
+
+func hasDangerousHostMount(args []string) bool {
+	for i, a := range args {
+		var spec string
+		switch {
+		case a == "-v" || a == "--volume" || a == "--mount":
+			if i+1 < len(args) {
+				spec = args[i+1]
+			}
+		case strings.HasPrefix(a, "-v="):
+			spec = strings.TrimPrefix(a, "-v=")
+		case strings.HasPrefix(a, "--volume="):
+			spec = strings.TrimPrefix(a, "--volume=")
+		case strings.HasPrefix(a, "--mount="):
+			spec = strings.TrimPrefix(a, "--mount=")
+		}
+		if spec == "" {
+			continue
+		}
+		lower := strings.ToLower(spec)
+		if strings.Contains(lower, "docker.sock") ||
+			strings.HasPrefix(spec, "/:") ||
+			strings.HasPrefix(spec, "/etc:") ||
+			strings.HasPrefix(spec, "/root:") ||
+			strings.Contains(lower, "source=/,") ||
+			strings.Contains(lower, "src=/,") {
+			return true
+		}
+	}
+	return false
+}
+
+func checkSupplyChainInstall(cmd ast.Command) []Finding {
+	pos := cmd.PositionalArgs()
+	if len(pos) == 0 {
+		return nil
+	}
+	sub := strings.ToLower(pos[0])
+
+	var eco string
+	switch cmd.Name {
+	case "npm", "pnpm", "yarn", "bun":
+		if sub == "install" || sub == "i" || sub == "add" {
+			eco = "npm"
+		}
+	case "pip", "pip3":
+		if sub == "install" {
+			eco = "pypi"
+		}
+	case "uv":
+		if sub == "add" || (sub == "pip" && len(pos) > 1 && strings.ToLower(pos[1]) == "install") {
+			eco = "pypi"
+		}
+	case "cargo":
+		if sub == "add" || sub == "install" {
+			eco = "cargo"
+		}
+	}
+	if eco == "" {
+		return nil
+	}
+
+	scFindings := supplychain.InspectInstallCommand(eco, cmd.Args)
+	out := make([]Finding, 0, len(scFindings))
+	for _, sf := range scFindings {
+		act := ActionConfirm
+		sev := SeverityHigh
+		if sf.Critical {
+			act = ActionDeny
+			sev = SeverityCritical
+		}
+		out = append(out, Finding{
+			RuleID:      sf.RuleID,
+			Action:      act,
+			Severity:    sev,
+			Title:       sf.Title,
+			Reason:      sf.Reason,
+			Command:     cmd.Raw,
+			Remediation: sf.Remediation,
+		})
+	}
+	return out
+}
+
+func checkWorkspaceJail(cmd ast.Command, workspaceRoot string) []Finding {
+	var targets []string
+	switch cmd.Name {
+	case "rm", "unlink", "rmdir", "truncate":
+		targets = cmd.PositionalArgs()
+	case "mv", "cp":
+		pos := cmd.PositionalArgs()
+		if len(pos) >= 2 {
+			targets = append(targets, pos[len(pos)-1])
+		}
+	case "chmod", "chown":
+		pos := cmd.PositionalArgs()
+		if len(pos) >= 2 {
+			targets = pos[1:]
+		}
+	case "tee":
+		targets = cmd.PositionalArgs()
+	}
+
+	var out []Finding
+	for _, t := range targets {
+		if isOutsideWorkspace(t, workspaceRoot) {
+			out = append(out, Finding{
+				RuleID:      "fs/workspace-jail-escape",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Command modifies path outside workspace_root",
+				Reason:      fmt.Sprintf("%s targets %q which resolves outside workspace %q", cmd.Name, t, workspaceRoot),
+				Command:     cmd.Raw,
+				File:        t,
+				Remediation: "Restrict destructive or write shell commands strictly inside workspace_root.",
+			})
+			break
+		}
+	}
+	return out
+}
+
+func isOutsideWorkspace(target, workspaceRoot string) bool {
+	t := strings.TrimSpace(target)
+	if t == "" || t == "-" || strings.HasPrefix(t, "/dev/null") {
+		return false
+	}
+	if strings.HasPrefix(t, "~") || strings.HasPrefix(t, "$HOME") || strings.HasPrefix(t, "${HOME}") {
+		return true
+	}
+	absRoot, err := filepath.Abs(workspaceRoot)
+	if err != nil {
+		return false
+	}
+	var resolved string
+	if filepath.IsAbs(t) {
+		resolved = filepath.Clean(t)
+	} else {
+		resolved = filepath.Clean(filepath.Join(absRoot, t))
+	}
+	rel, err := filepath.Rel(absRoot, resolved)
+	if err != nil {
+		return true
+	}
+	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func checkGitDanger(cmd ast.Command) []Finding {
@@ -375,6 +616,16 @@ func checkOutboundPublish(cmd ast.Command) []Finding {
 			Reason:      fmt.Sprintf("%s %s mutates or destroys cloud infrastructure", cmd.Name, sub),
 			Command:     cmd.Raw,
 			Remediation: "Run `plan` inside agent sessions and execute `apply`/`destroy` with human approval.",
+		}}
+	case cmd.Name == "kubectl" && sub == "delete" && len(pos) >= 2 && (pos[1] == "namespace" || pos[1] == "ns"):
+		return []Finding{{
+			RuleID:      "outbound/k8s-namespace-delete",
+			Action:      ActionDeny,
+			Severity:    SeverityCritical,
+			Title:       "Kubernetes namespace deletion",
+			Reason:      "kubectl delete namespace destroys all workloads and state in the namespace",
+			Command:     cmd.Raw,
+			Remediation: "Delete Kubernetes namespaces manually after verifying context.",
 		}}
 	case cmd.Name == "kubectl" && (sub == "delete" || sub == "apply"):
 		return []Finding{{
@@ -517,6 +768,7 @@ func checkPipelineRules(pipe ast.Pipeline) []Finding {
 	hasNetDownload := false
 	hasSecretSource := false
 	hasBase64Decode := false
+	hasEncodedDeobf := false
 	rawParts := make([]string, 0, len(pipe.Commands))
 
 	for _, c := range pipe.Commands {
@@ -549,6 +801,25 @@ func checkPipelineRules(pipe ast.Pipeline) []Finding {
 				Reason:      "decoding base64 directly into a shell hides arbitrary command execution",
 				Command:     strings.Join(rawParts, " | "),
 				Remediation: "Inspect decoded commands before execution instead of piping base64 into a shell.",
+			})
+		}
+
+		// Catch hex / reversed / escaped de-obfuscation piped to shell:
+		// printf '\x72\x6d...' | sh, echo ... | xxd -r -p | bash, echo ... | rev | sh
+		if (c.Name == "xxd" && c.Flags["r"]) ||
+			c.Name == "rev" ||
+			(c.Name == "printf" && strings.Contains(strings.Join(c.Args, " "), `\x`)) {
+			hasEncodedDeobf = true
+		}
+		if hasEncodedDeobf && shellExecTargets[c.Name] {
+			out = append(out, Finding{
+				RuleID:      "obfuscation/encoded-pipe-shell",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Encoded/reversed payload piped into shell",
+				Reason:      "de-obfuscated output from printf/xxd/rev piped directly into a shell hides command intent",
+				Command:     strings.Join(rawParts, " | "),
+				Remediation: "Run clear, human-readable commands instead of hex/reversed shell pipelines.",
 			})
 		}
 

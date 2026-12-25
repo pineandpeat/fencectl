@@ -16,6 +16,7 @@ import (
 
 	"github.com/pineandpeat/fencectl/internal/audit"
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/redact"
 	"github.com/pineandpeat/fencectl/internal/scanner"
 )
 
@@ -71,6 +72,7 @@ type Proxy struct {
 	Ledger        *audit.Ledger
 	LockPath      string
 	StrictConfirm bool
+	RedactOutput  bool
 
 	mu             sync.Mutex
 	pendingListIDs map[string]bool
@@ -226,6 +228,19 @@ func (p *Proxy) FilterServerResponses(upOut io.Reader, writeClient func([]byte) 
 						}
 						continue
 					}
+				}
+			}
+		}
+
+		if p.RedactOutput {
+			res := redact.Text(string(raw))
+			if res.Total > 0 {
+				raw = []byte(res.Text)
+				if p.Ledger != nil {
+					_, _ = p.Ledger.Append("mcp:redact:"+p.ServerKey, policy.Decision{
+						Action:  policy.ActionAllow,
+						Command: fmt.Sprintf("redacted %d secret(s) in MCP server response", res.Total),
+					}, 0, nil)
 				}
 			}
 		}

@@ -70,6 +70,7 @@ type Config struct {
 	Version        int          `yaml:"version"`
 	DefaultAction  Action       `yaml:"default_action"`
 	FailClosed     bool         `yaml:"fail_closed"`
+	WorkspaceRoot  string       `yaml:"workspace_root,omitempty"`
 	DisabledPacks  []string     `yaml:"disabled_packs,omitempty"`
 	DisabledRules  []string     `yaml:"disabled_rules,omitempty"`
 	ProtectedPaths []string     `yaml:"protected_paths,omitempty"`
@@ -246,6 +247,22 @@ func (e *Engine) EvaluateToolCall(toolName string, args map[string]any) Decision
 			sub := e.EvaluateCommand(s)
 			dec.Parsed += sub.Parsed
 			for _, f := range sub.Findings {
+				dec.Findings = append(dec.Findings, f)
+				dec.Action = MaxAction(dec.Action, f.Action)
+			}
+		}
+		if isPathParam(lk, lowerTool) {
+			if isWriteTool(lowerTool) && e.cfg.WorkspaceRoot != "" && isOutsideWorkspace(s, e.cfg.WorkspaceRoot) {
+				f := Finding{
+					RuleID:      "fs/workspace-jail-escape",
+					Action:      ActionDeny,
+					Severity:    SeverityCritical,
+					Title:       "Agent tool write escapes configured workspace root",
+					Reason:      fmt.Sprintf("tool %q targets %q which resolves outside workspace_root %q", toolName, s, e.cfg.WorkspaceRoot),
+					Command:     fmt.Sprintf("%s(%s=%s)", toolName, k, s),
+					File:        s,
+					Remediation: "Restrict agent file modifications strictly inside workspace_root.",
+				}
 				dec.Findings = append(dec.Findings, f)
 				dec.Action = MaxAction(dec.Action, f.Action)
 			}

@@ -2,6 +2,7 @@ version: 1
 default_action: allow
 fail_closed: true
 lock_file_path: .fencectl.lock
+# workspace_root: "."
 
 protected_paths:
   - .env

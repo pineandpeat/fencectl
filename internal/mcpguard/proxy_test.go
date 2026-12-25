@@ -79,3 +79,27 @@ func TestMCPProxyBlocksCallsPoisoningAndRugPull(t *testing.T) {
 		t.Fatalf("expected rug-pull-schema-drift in error message, got %q", errResp.Error.Message)
 	}
 }
+
+func TestMCPProxyRedactsSecretsInServerResponses(t *testing.T) {
+	engine, err := policy.NewEngine(policy.DefaultConfig())
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	proxy := &Proxy{
+		ServerKey:    "redact-mcp",
+		Engine:       engine,
+		RedactOutput: true,
+	}
+
+	leaky := `{"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":"key=sk-proj-1234567890abcdefghijklmnop"}]}}` + "\n"
+	var out []string
+	if err := proxy.FilterServerResponses(strings.NewReader(leaky), func(b []byte) error {
+		out = append(out, string(b))
+		return nil
+	}); err != nil {
+		t.Fatalf("FilterServerResponses: %v", err)
+	}
+	if len(out) != 1 || strings.Contains(out[0], "sk-proj-") || !strings.Contains(out[0], "[REDACTED:openai-key]") {
+		t.Fatalf("expected redacted secret in MCP output, got %+v", out)
+	}
+}

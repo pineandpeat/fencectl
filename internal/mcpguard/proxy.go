@@ -127,23 +127,31 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 		return nil
 	}
 
-	errCh := make(chan error, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	var reqErr, respErr error
 
-	// Upstream -> Client pump with tools/list poisoning & rug-pull inspection
+	// Upstream -> Client pump with tools/list poisoning, response injection & rug-pull inspection
 	go func() {
-		errCh <- p.FilterServerResponses(upOut, writeClient)
+		defer wg.Done()
+		respErr = p.FilterServerResponses(upOut, writeClient)
 	}()
 
 	// Client -> Upstream pump with tools/call policy inspection
 	go func() {
+		defer wg.Done()
 		defer upIn.Close()
-		errCh <- p.FilterClientRequests(clientIn, upIn, writeClient)
+		reqErr = p.FilterClientRequests(clientIn, upIn, writeClient)
 	}()
 
-	firstErr := <-errCh
+	// Drain both pipes completely before cmd.Wait() (Go StdoutPipe contract).
+	wg.Wait()
 	waitErr := cmd.Wait()
-	if firstErr != nil {
-		return firstErr
+	if respErr != nil {
+		return respErr
+	}
+	if reqErr != nil {
+		return reqErr
 	}
 	return waitErr
 }

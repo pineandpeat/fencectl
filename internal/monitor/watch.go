@@ -10,6 +10,7 @@ import (
 
 	"github.com/pineandpeat/fencectl/internal/audit"
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/state"
 )
 
 const (
@@ -25,14 +26,20 @@ const (
 
 // Options configures the real-time terminal security monitor.
 type Options struct {
-	Interval time.Duration
-	Limit    int
-	Once     bool
-	Color    bool
+	Interval   time.Duration
+	Limit      int
+	Once       bool
+	Color      bool
+	StateStore *state.Store
 }
 
 // RenderFrame renders a single live snapshot of the audit ledger into a terminal dashboard string.
 func RenderFrame(ledger *audit.Ledger, limit int, color bool) (string, error) {
+	return RenderFrameWithState(ledger, nil, limit, color)
+}
+
+// RenderFrameWithState renders a live snapshot including active session lockdown and secret taint alerts.
+func RenderFrameWithState(ledger *audit.Ledger, store *state.Store, limit int, color bool) (string, error) {
 	sum, entries, err := ledger.Summarize()
 	if err != nil {
 		return "", err
@@ -72,6 +79,22 @@ func RenderFrame(ledger *audit.Ledger, limit int, color bool) (string, error) {
 		c(ansiRed, "deny"), sum.Denied,
 		blockRate,
 	))
+
+	if store != nil {
+		if alerts, aErr := store.ActiveAlerts(time.Now()); aErr == nil && len(alerts) > 0 {
+			b.WriteString("\n" + c(ansiBold+ansiRed, "  ACTIVE STATEFUL DEFENSE ALERTS:") + "\n")
+			for _, a := range alerts {
+				if a.Locked {
+					b.WriteString(fmt.Sprintf("    %s session=%s (%s) — run `fencectl unlock --session %s`\n",
+						c(ansiBold+ansiRed, "[LOCKDOWN]"), a.SessionID, a.LockReason, a.SessionID))
+				}
+				if a.TaintedUntil != nil && time.Now().Before(*a.TaintedUntil) {
+					b.WriteString(fmt.Sprintf("    %s session=%s source=%s until=%s\n",
+						c(ansiBold+ansiYellow, "[TAINTED ]"), a.SessionID, a.TaintedBy, a.TaintedUntil.UTC().Format("15:04:05Z")))
+				}
+			}
+		}
+	}
 
 	// Per-source / per-agent summary
 	if len(sum.BySource) > 0 {
@@ -135,7 +158,7 @@ func Watch(ctx context.Context, ledger *audit.Ledger, w io.Writer, opts Options)
 	}
 
 	render := func(clearScreen bool) error {
-		frame, err := RenderFrame(ledger, opts.Limit, opts.Color)
+		frame, err := RenderFrameWithState(ledger, opts.StateStore, opts.Limit, opts.Color)
 		if err != nil {
 			return err
 		}

@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/pineandpeat/fencectl/internal/audit"
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/state"
 )
 
 // GenericEvent accepts the union of JSON hook schemas emitted by Claude Code,
@@ -74,6 +76,12 @@ type PiOutput struct {
 // Handle evaluates a hook event for the specified AI agent dialect.
 // Supported dialects: claude, codex, gemini, antigravity, cursor, pi, opencode, generic.
 func Handle(agent string, r io.Reader, stdout, stderr io.Writer, engine *policy.Engine, ledger *audit.Ledger) int {
+	return HandleWithState(agent, r, stdout, stderr, engine, ledger, nil)
+}
+
+// HandleWithState evaluates a hook event with cross-step stateful defenses (escalation circuit-breaker,
+// cross-step secret taint tracking, and blast-radius burst limiting) when store is non-nil.
+func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine *policy.Engine, ledger *audit.Ledger, store *state.Store) int {
 	dialect := strings.ToLower(strings.TrimSpace(agent))
 	if dialect == "" {
 		dialect = "generic"
@@ -91,14 +99,38 @@ func Handle(agent string, r io.Reader, stdout, stderr io.Writer, engine *policy.
 
 	toolName := ev.resolvedTool()
 	args := ev.resolvedArgs()
+	sessionID := strings.TrimSpace(ev.SessionID)
+	if sessionID == "" {
+		sessionID = dialect + ":default"
+	}
 
 	var dec policy.Decision
+	var cmdStr string
 	toolLower := strings.ToLower(toolName)
-	if toolLower == "bash" || toolLower == "shell" || toolLower == "terminal" || toolLower == "run_command" || toolLower == "exec" {
-		cmdStr := extractFirstString(args, "command", "CommandLine", "cmd", "script", "input")
+	isShell := toolLower == "bash" || toolLower == "shell" || toolLower == "terminal" || toolLower == "run_command" || toolLower == "exec"
+	if isShell {
+		cmdStr = extractFirstString(args, "command", "CommandLine", "cmd", "script", "input")
 		dec = engine.EvaluateCommand(cmdStr)
 	} else {
 		dec = engine.EvaluateToolCall(toolName, args)
+	}
+
+	isMutating, isEgress, touchedSecret, secretSource := classifyHookAction(toolLower, cmdStr, args, dec)
+	now := time.Now()
+
+	if store != nil {
+		stateFindings := store.PreCheck(sessionID, isMutating, isEgress, now)
+		if len(stateFindings) > 0 {
+			dec.Findings = append(dec.Findings, stateFindings...)
+			for _, f := range stateFindings {
+				if f.Action == policy.ActionDeny {
+					dec.Action = policy.ActionDeny
+				} else if f.Action == policy.ActionConfirm && dec.Action == policy.ActionAllow {
+					dec.Action = policy.ActionConfirm
+				}
+			}
+		}
+		_, _ = store.RecordOutcome(sessionID, dec, isMutating, touchedSecret, secretSource, now)
 	}
 
 	if ledger != nil {
@@ -188,6 +220,53 @@ func extractFirstString(m map[string]any, keys ...string) string {
 		}
 	}
 	return ""
+}
+
+func classifyHookAction(toolLower, cmdStr string, args map[string]any, dec policy.Decision) (isMutating, isEgress, touchedSecret bool, secretSource string) {
+	if strings.Contains(toolLower, "write") || strings.Contains(toolLower, "edit") || strings.Contains(toolLower, "delete") || strings.Contains(toolLower, "patch") || strings.Contains(toolLower, "create") || strings.Contains(toolLower, "remove") || strings.Contains(toolLower, "move") {
+		isMutating = true
+	}
+	if strings.Contains(toolLower, "fetch") || strings.Contains(toolLower, "http") || strings.Contains(toolLower, "web") || strings.Contains(toolLower, "browse") || strings.Contains(toolLower, "mcp") {
+		isEgress = true
+	}
+
+	lowerCmd := strings.ToLower(cmdStr)
+	if cmdStr != "" {
+		for _, tok := range []string{"rm ", "mv ", "cp ", "chmod ", "chown ", "tee ", "sed -i", "git commit", "git push", "git reset", "git clean", " >", ">>"} {
+			if strings.Contains(lowerCmd, tok) {
+				isMutating = true
+				break
+			}
+		}
+		for _, tok := range []string{"curl", "wget", "nc ", "ncat", "netcat", "socat", "scp ", "rsync ", "ssh ", "git push", "npm publish", "cargo publish", "twine upload", "dig ", "nslookup "} {
+			if strings.Contains(lowerCmd, tok) {
+				isEgress = true
+				break
+			}
+		}
+	}
+
+	for _, f := range dec.Findings {
+		if strings.Contains(f.RuleID, "secret") || strings.Contains(f.RuleID, "credential") {
+			touchedSecret = true
+			secretSource = f.RuleID
+			break
+		}
+	}
+	if !touchedSecret {
+		for _, v := range args {
+			if s, ok := v.(string); ok {
+				ls := strings.ToLower(s)
+				if (strings.Contains(ls, ".env") && !strings.Contains(ls, ".env.example") && !strings.Contains(ls, ".env.sample")) ||
+					strings.Contains(ls, ".ssh/") || strings.Contains(ls, ".aws/credentials") || strings.Contains(ls, "id_rsa") || strings.Contains(ls, "id_ed25519") {
+					touchedSecret = true
+					secretSource = s
+					break
+				}
+			}
+		}
+	}
+	return isMutating, isEgress, touchedSecret, secretSource
 }
 
 func formatDecisionReason(dec policy.Decision) string {

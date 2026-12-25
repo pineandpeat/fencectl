@@ -2,6 +2,15 @@
 
 All notable changes to `fencectl` are documented here. See [ROADMAP.md](ROADMAP.md) for upcoming milestones (`v0.6.0` → `v1.0.0`).
 
+## [v0.6.0] - 2026-12-25 — Stateful Defense, Env Poisoning & CBSE Workspace Protection
+- **Escalation Circuit-Breaker (`fencectl unlock`)** ([#1](https://github.com/pineandpeat/fencectl/issues/1)): Automatically locks down a session (`state/session-lockdown`) after 3 DENY events within 60 seconds, blocking all further mutating and network calls until a human inspects `fencectl audit` and runs `fencectl unlock`.
+- **Cross-Step Secret Taint Tracking** ([#1](https://github.com/pineandpeat/fencectl/issues/1)): Tracks when an agent session accesses sensitive files or credentials (`.env`, `.ssh/*`, `.aws/credentials`) and automatically denies subsequent outbound network/MCP egress (`state/tainted-egress-blocked`) during the taint window.
+- **Blast-Radius Write Burst Limiter** ([#1](https://github.com/pineandpeat/fencectl/issues/1)): Escalates to `CONFIRM` (`state/blast-radius-burst`) when a runaway agent exceeds 25 write/delete mutations within 60 seconds.
+- **Shell Environment-Variable Poisoning Defense** ([#2](https://github.com/pineandpeat/fencectl/issues/2)): Blocks inline and exported `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `BASH_ENV`, `PROMPT_COMMAND`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `GIT_SSH_COMMAND`, `GIT_EXTERNAL_DIFF`, `GIT_EXEC_PATH`, `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, and `NODE_OPTIONS` preload flags (`--require`/`-r`/`--import`/`--loader`) while permitting safe `NODE_OPTIONS=--max-old-space-size=...` with 0% false positives.
+- **Confirmation-Bypassing Sensitive Edits (CBSE) Protection** ([#2](https://github.com/pineandpeat/fencectl/issues/2)): Requires confirmation (`tool/cbse-workspace-config-write`) before autonomous writes to host-executed configs (`.envrc`, `.cargo/config.toml`, `.npmrc`) or agent instruction files (`CLAUDE.md`, `AGENTS.md`, `SKILL.md`, `.cursorrules`, `.cursor/rules/*`, `.claude/agents/*`).
+- **Live Monitor Alerts**: `fencectl watch` now highlights active `[LOCKDOWN]` and `[TAINTED]` session alerts directly in the terminal dashboard.
+- **230-Case Red-Team Benchmark (`fencectl eval`)**: 160 attacks + 70 benign controls (**100.0% TPR / 0.0% FPR**).
+
 ## [v0.5.2] - 2026-12-25 — Real-World 2025–2026 CVE Hardening & Windows Parity
 - **ANSI-C `$'\x..'` Decoding & Process Substitution AST Defense** (`CVE-2025-58764`, `CVE-2026-24887`): Decodes Bash ANSI-C `$'\x72\x6d'` escapes and blocks `bash <(curl ...)` / `source <(wget ...)`.
 - **DuneSlide `cwd` / `working_directory` Workspace Jail** (`CVE-2026-50548`, `CVE-2026-50549`): Blocks hostile `cwd`/`working_directory` escapes and rebases relative paths safely.

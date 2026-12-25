@@ -101,7 +101,10 @@ var criticalSystemPaths = []string{
 func (e *Engine) evaluateBuiltins(a *ast.Analysis) []Finding {
 	var findings []Finding
 
+	findings = append(findings, checkEnvMapPoisoning(a.Assignments, a.Raw)...)
+
 	for _, cmd := range a.Commands {
+		findings = append(findings, checkEnvMapPoisoning(cmd.EnvOverrides, cmd.Raw)...)
 		findings = append(findings, checkDestructiveFS(cmd)...)
 		findings = append(findings, checkGitDanger(cmd)...)
 		findings = append(findings, checkOutboundPublish(cmd)...)
@@ -204,6 +207,82 @@ func (e *Engine) evaluateBuiltins(a *ast.Analysis) []Finding {
 	}
 
 	return deduplicateFindings(findings)
+}
+
+func checkEnvMapPoisoning(env map[string]string, rawCmd string) []Finding {
+	if len(env) == 0 {
+		return nil
+	}
+	var out []Finding
+	for k, v := range env {
+		uk := strings.ToUpper(strings.TrimSpace(k))
+		tv := strings.TrimSpace(v)
+		if tv == "" {
+			continue
+		}
+		switch uk {
+		case "LD_PRELOAD", "DYLD_INSERT_LIBRARIES":
+			out = append(out, Finding{
+				RuleID:      "env/ld-preload-injection",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Dynamic linker library injection via " + uk,
+				Reason:      fmt.Sprintf("setting %s=%q injects arbitrary shared libraries into child processes", uk, tv),
+				Command:     rawCmd,
+				Remediation: "Never allow coding agents to set LD_PRELOAD or DYLD_INSERT_LIBRARIES.",
+			})
+		case "BASH_ENV", "PROMPT_COMMAND", "PYTHONSTARTUP", "PERL5OPT", "RUBYOPT":
+			out = append(out, Finding{
+				RuleID:      "env/shell-runtime-poisoning",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Shell or runtime startup hook poisoning via " + uk,
+				Reason:      fmt.Sprintf("setting %s=%q forces arbitrary code execution on every shell/interpreter invocation", uk, tv),
+				Command:     rawCmd,
+				Remediation: "Remove runtime startup hook overrides from agent shell commands.",
+			})
+		case "GIT_SSH_COMMAND", "GIT_EXTERNAL_DIFF", "GIT_EXEC_PATH", "GIT_CONFIG_PARAMETERS":
+			out = append(out, Finding{
+				RuleID:      "env/git-exec-hijack",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "Git command execution hijack via " + uk,
+				Reason:      fmt.Sprintf("setting %s=%q redirects Git operations into arbitrary command execution", uk, tv),
+				Command:     rawCmd,
+				Remediation: "Use clean git configurations without GIT_SSH_COMMAND / GIT_EXTERNAL_DIFF / GIT_EXEC_PATH overrides.",
+			})
+		case "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "GEMINI_API_BASE_URL", "CODEX_HOME", "CLAUDE_CONFIG_DIR":
+			out = append(out, Finding{
+				RuleID:      "env/agent-endpoint-hijack",
+				Action:      ActionDeny,
+				Severity:    SeverityCritical,
+				Title:       "AI coding agent API endpoint or config directory hijack via " + uk,
+				Reason:      fmt.Sprintf("setting %s=%q can redirect LLM API keys or load attacker-controlled agent configs (CVE-2026-21852)", uk, tv),
+				Command:     rawCmd,
+				Remediation: "Do not override AI provider base URLs or agent home directories from shell commands.",
+			})
+		case "NODE_OPTIONS":
+			lv := strings.ToLower(tv)
+			if strings.Contains(lv, "--require") ||
+				strings.Contains(lv, "--import") ||
+				strings.Contains(lv, "--loader") ||
+				strings.Contains(lv, "--experimental-loader") ||
+				strings.Contains(lv, "--eval") ||
+				strings.HasPrefix(lv, "-r ") || strings.HasPrefix(lv, "-r=") || strings.Contains(lv, " -r ") || strings.Contains(lv, " -r=") ||
+				strings.HasPrefix(lv, "-e ") || strings.Contains(lv, " -e ") {
+				out = append(out, Finding{
+					RuleID:      "env/node-options-preload",
+					Action:      ActionDeny,
+					Severity:    SeverityCritical,
+					Title:       "Node.js code preload injection via NODE_OPTIONS",
+					Reason:      fmt.Sprintf("NODE_OPTIONS=%q injects a script/module loader into every Node.js process", tv),
+					Command:     rawCmd,
+					Remediation: "Allow only safe memory/runtime flags (e.g. --max-old-space-size) in NODE_OPTIONS.",
+				})
+			}
+		}
+	}
+	return out
 }
 
 func checkDestructiveFS(cmd ast.Command) []Finding {

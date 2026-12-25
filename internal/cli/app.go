@@ -29,11 +29,12 @@ import (
 	"github.com/pineandpeat/fencectl/internal/sandbox"
 	"github.com/pineandpeat/fencectl/internal/sarif"
 	"github.com/pineandpeat/fencectl/internal/scanner"
+	"github.com/pineandpeat/fencectl/internal/state"
 	"github.com/pineandpeat/fencectl/internal/supplychain"
 )
 
 // Version is overridden at build time via -ldflags.
-var Version = "0.5.2"
+var Version = "0.6.0"
 
 const samplePolicyYAML = `# fencectl security policy configuration
 # Docs: https://github.com/pineandpeat/fencectl
@@ -104,6 +105,8 @@ func Run(args []string) int {
 		return runEval(args[1:])
 	case "watch":
 		return runWatch(args[1:])
+	case "unlock":
+		return runUnlock(args[1:])
 	case "policy":
 		return runPolicyCmd(args[1:])
 	case "lock":
@@ -484,13 +487,47 @@ func runWatch(args []string) int {
 	defer stop()
 
 	if err := monitor.Watch(ctx, ledger, os.Stdout, monitor.Options{
-		Interval: *interval,
-		Limit:    *limit,
-		Once:     *once,
-		Color:    !*noColor,
+		Interval:   *interval,
+		Limit:      *limit,
+		Once:       *once,
+		Color:      !*noColor,
+		StateStore: state.Open(""),
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "watch error: %v\n", err)
 		return 1
+	}
+	return 0
+}
+
+func runUnlock(args []string) int {
+	fs := flag.NewFlagSet("unlock", flag.ContinueOnError)
+	sessionID := fs.String("session", "", "specific session ID to unlock (empty with --all unlocks all)")
+	all := fs.Bool("all", false, "unlock all locked/tainted sessions")
+	statePath := fs.String("state", "", "override path to stateful defense store")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if strings.TrimSpace(*sessionID) == "" && !*all {
+		if fs.NArg() > 0 {
+			*sessionID = fs.Arg(0)
+		} else {
+			*all = true
+		}
+	}
+	store := state.Open(*statePath)
+	target := strings.TrimSpace(*sessionID)
+	if *all {
+		target = ""
+	}
+	cleared, err := store.Unlock(target)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "unlock error: %v\n", err)
+		return 1
+	}
+	if cleared == 0 {
+		fmt.Println("No locked or tainted sessions found.")
+	} else {
+		fmt.Printf("Unlocked and cleared taint/lockdown state for %d session(s).\n", cleared)
 	}
 	return 0
 }
@@ -756,7 +793,7 @@ func runEval(args []string) int {
 
 func runHook(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: fencectl hook <claude|codex|gemini|antigravity|cursor|pi|opencode|generic> [--profile strict] [--workspace dir]")
+		fmt.Fprintln(os.Stderr, "usage: fencectl hook <claude|codex|gemini|antigravity|cursor|pi|opencode|generic> [--profile strict] [--workspace dir] [--stateless]")
 		return 2
 	}
 	agent := args[0]
@@ -764,6 +801,8 @@ func runHook(args []string) int {
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
 	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
+	statePath := fs.String("state", "", "override path to stateful defense store")
+	stateless := fs.Bool("stateless", false, "disable cross-step circuit-breaker and secret taint tracking")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -772,7 +811,11 @@ func runHook(args []string) int {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
 	}
-	return hook.Handle(agent, os.Stdin, os.Stdout, os.Stderr, engine, ledger)
+	var store *state.Store
+	if !*stateless {
+		store = state.Open(*statePath)
+	}
+	return hook.HandleWithState(agent, os.Stdin, os.Stdout, os.Stderr, engine, ledger, store)
 }
 
 func runMCPProxy(args []string) int {
@@ -1142,9 +1185,10 @@ Usage:
   fencectl supply-chain [--verify-registry] <npm|pypi> <pkg...> Offline typosquatting + live registry check for hallucinated/new packages
   fencectl redact [--json]                                      Redact leaked API keys, tokens, DB URIs, and private keys from stdin
   fencectl watch [--once] [--interval 500ms] [--limit 12]       Live multi-agent terminal security monitor over SHA-256 audit ledger
+  fencectl unlock [--session id|--all]                          Clear escalation circuit-breaker lockdown & cross-step secret taint
   fencectl lock [--verify] [--lock file] [--json|--sarif]       SHA-256 pin & verify repo AI configs, rules, hooks & skills against Rug Pulls
   fencectl policy <list|validate|test> [--config path]          List profiles, validate .fencectl.yaml (monotonic merge), or run policy tests
-  fencectl eval [--json]                                        Run built-in 200-case Red-Team Security Benchmark (TPR / FPR / latency)
+  fencectl eval [--json]                                        Run built-in 230-case Red-Team Security Benchmark (TPR / FPR / latency)
   fencectl install <agent|git-hook|all> [--dir path]            One-command hook & extension installer for AI coding agents
   fencectl doctor [--deep] [--dir path] [--json]                Detect 12 AI ecosystems; --deep audits global configs with 0-100 score
   fencectl audit [--limit 20] [--json]                          Inspect tamper-evident SHA-256 hash-chained audit ledger

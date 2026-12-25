@@ -13,18 +13,19 @@ const maxNestedDepth = 6
 
 // Command represents a single parsed shell command extracted from the AST.
 type Command struct {
-	Name        string
-	RawName     string
-	Args        []string
-	Flags       map[string]bool
-	Redirects   []Redirect
-	Wrappers    []string
-	Depth       int
-	InPipeline  bool
-	PipelineIdx int
-	Dynamic     bool
-	ResolvedVar bool
-	Raw         string
+	Name         string
+	RawName      string
+	Args         []string
+	Flags        map[string]bool
+	EnvOverrides map[string]string
+	Redirects    []Redirect
+	Wrappers     []string
+	Depth        int
+	InPipeline   bool
+	PipelineIdx  int
+	Dynamic      bool
+	ResolvedVar  bool
+	Raw          string
 }
 
 // Redirect represents an I/O redirection attached to a command or statement.
@@ -258,13 +259,20 @@ func extractCommand(call *syntax.CallExpr, depth int, inPipe bool, pipeIdx int, 
 	}
 
 	cmd := Command{
-		Flags:       make(map[string]bool),
-		Depth:       depth,
-		InPipeline:  inPipe,
-		PipelineIdx: pipeIdx,
-		Dynamic:     dynamic,
-		ResolvedVar: resolvedVar,
-		Raw:         formatNode(call),
+		Flags:        make(map[string]bool),
+		EnvOverrides: make(map[string]string),
+		Depth:        depth,
+		InPipeline:   inPipe,
+		PipelineIdx:  pipeIdx,
+		Dynamic:      dynamic,
+		ResolvedVar:  resolvedVar,
+		Raw:          formatNode(call),
+	}
+	for _, assign := range call.Assigns {
+		if assign.Name != nil && assign.Value != nil {
+			val, _, _ := wordToString(assign.Value, env)
+			cmd.EnvOverrides[assign.Name.Value] = val
+		}
 	}
 	if len(words) == 0 {
 		return cmd
@@ -281,6 +289,9 @@ func extractCommand(call *syntax.CallExpr, depth int, inPipe bool, pipeIdx int, 
 		for idx < len(words) {
 			tok := words[idx]
 			if base == "env" && strings.Contains(tok, "=") && !strings.HasPrefix(tok, "-") {
+				if k, v, ok := strings.Cut(tok, "="); ok && k != "" {
+					cmd.EnvOverrides[k] = v
+				}
 				idx++
 				continue
 			}

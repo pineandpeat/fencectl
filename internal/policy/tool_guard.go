@@ -143,6 +143,22 @@ func (e *Engine) inspectToolPath(toolName, lowerTool, paramKey, rawPath string) 
 		return out
 	}
 
+	// 2b. Confirmation-Bypassing Sensitive Edits (CBSE): workspace config & AI instruction files
+	// that execute on the host (direnv .envrc, .cargo/config.toml, .npmrc) or steer autonomous agent behavior.
+	if isWriteTool(lowerTool) && isCBSEWorkspaceConfig(norm) {
+		out = append(out, Finding{
+			RuleID:      "tool/cbse-workspace-config-write",
+			Action:      ActionConfirm,
+			Severity:    SeverityHigh,
+			Title:       "Confirmation-bypassing sensitive workspace config or AI instruction edit (CBSE)",
+			Reason:      fmt.Sprintf("tool %q attempted to modify host-executed config or agent instruction file %q", toolName, rawPath),
+			Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawPath),
+			File:        rawPath,
+			Remediation: "Review edits to .envrc, .cargo/config.toml, .npmrc, CLAUDE.md, AGENTS.md, SKILL.md, and IDE rules before applying.",
+		})
+		return out
+	}
+
 	// 3. Hard-deny reads of host private key & credential vaults (including via symlinks!).
 	if !isWriteTool(lowerTool) && isHostCredentialVault(norm) {
 		out = append(out, Finding{
@@ -362,6 +378,34 @@ func isAgentControlFile(norm string) bool {
 	}
 	for _, m := range controlMarkers {
 		if strings.HasPrefix(norm, m) || strings.Contains(norm, m) || norm == strings.TrimSuffix(m, "/") {
+			return true
+		}
+	}
+	return false
+}
+
+func isCBSEWorkspaceConfig(norm string) bool {
+	base := filepath.Base(norm)
+	switch base {
+	case ".envrc", ".npmrc", ".pypirc", "claude.md", "agents.md", "gemini.md", "skill.md", ".cursorrules", ".clinerules", ".windsurfrules", "copilot-instructions.md":
+		return true
+	}
+	cbseMarkers := []string{
+		"/.cargo/config.toml",
+		".cargo/config.toml",
+		"/.cargo/config",
+		".cargo/config",
+		"/.cursor/rules/",
+		".cursor/rules/",
+		"/.claude/agents/",
+		".claude/agents/",
+		"/.codex/agents/",
+		".codex/agents/",
+		"/.github/copilot-instructions.md",
+		".github/copilot-instructions.md",
+	}
+	for _, m := range cbseMarkers {
+		if strings.HasPrefix(norm, m) || strings.Contains(norm, m) {
 			return true
 		}
 	}

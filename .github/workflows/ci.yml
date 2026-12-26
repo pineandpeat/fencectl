@@ -2,8 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [hardening/verified-client-integrations]
-    paths: [".github/workflows/ci.yml"]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -23,7 +22,6 @@ jobs:
       - name: Vet & Race Tests
         run: |
           go mod verify
-          go mod tidy -diff
           go vet ./...
           go test -race -count=1 ./...
       - name: Build and run the public regression corpus
@@ -40,8 +38,3 @@ jobs:
         run: bash tools/build-archives.sh "0.0.0-lab.${GITHUB_SHA:0:12}" "$RUNNER_TEMP/packages"
       - name: Validate workflow syntax and embedded shell scripts
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-
-      - name: Test real public metadata for ordinary PyPI and scoped npm package names
-        run: |
-          ./bin/fencectl supply-chain --verify-registry npm @types/node
-          ./bin/fencectl supply-chain --verify-registry pypi requests

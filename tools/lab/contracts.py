@@ -237,6 +237,61 @@ class Contracts(unittest.TestCase):
             with self.subTest(args=args):
                 self.call(*args,want=2)
 
+    def test_unsupported_isolation_is_explicit(self):
+        probes=[('exec','--no-net','--','echo','demo'),
+                ('exec','--secret-broker','--','echo','demo'),
+                ('exec','--secret','demo','--','echo','demo'),
+                ('sandbox','--no-localhost','--','echo','demo'),
+                ('mcp-proxy','--no-net','--',sys.executable,'-V')]
+        if sys.platform!='darwin':
+            probes.append(('sandbox','--print-profile'))
+        if sys.platform=='win32':
+            probes.append(('sandbox','--no-net','--','cmd','/c','echo','demo'))
+        for args in probes:
+            with self.subTest(args=args):
+                p=self.call(*args,want=2)
+                self.assertNotEqual(p.stdout.strip(),'demo')
+
+    def test_git_index_checked_independently_of_working_copy(self):
+        def git(*args):
+            subprocess.run(['git',*args],cwd=self.project,env=self.env,
+                           check=True,capture_output=True,timeout=15)
+        git('init','-q')
+        git('config','user.name','Acceptance')
+        git('config','user.email','acceptance@example.invalid')
+        git('config','core.autocrlf','false')
+        doc=self.project/'AGENTS.md'
+        doc.write_bytes(b'Approved.\n')
+        self.call('lock')
+        git('add','AGENTS.md','.fencectl.config.lock')
+        git('commit','-qm','Initial')
+        doc.write_bytes(b'Pending review.\n')
+        git('add','AGENTS.md')
+        doc.write_bytes(b'Approved.\n')
+        self.call('lock','--verify')
+        self.call('lock','--verify','--staged',want=10)
+        git('restore','--staged','AGENTS.md')
+        doc.write_bytes(b'Pending review.\n')
+        self.call('lock','--verify','--staged')
+        self.call('lock','--verify',want=10)
+        git('rm','-q','--cached','.fencectl.config.lock')
+        self.assertNotEqual(self.call('lock','--verify','--staged',want=None).returncode,0)
+
+    def test_git_directory_owned_by_hook_manager(self):
+        subprocess.run(['git','init','-q'],cwd=self.project,env=self.env,check=True)
+        subprocess.run(['git','config','core.hooksPath','.managed'],cwd=self.project,env=self.env,check=True)
+        self.assertNotEqual(self.call('install','git-hook',want=None).returncode,0)
+        self.assertFalse((self.project/'.git/hooks/pre-commit').exists())
+
+    @unittest.skipIf(os.name=='nt','creating links requires a Windows privilege')
+    def test_installer_refuses_symlinked_target_and_rolls_back_preflight(self):
+        outside=self.home/'outside'
+        outside.mkdir()
+        (self.project/'.codex').symlink_to(outside,target_is_directory=True)
+        self.assertNotEqual(self.call('install','all',want=None).returncode,0)
+        self.assertFalse((outside/'hooks.json').exists())
+        self.assertFalse((self.project/'.claude/settings.json').exists())
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

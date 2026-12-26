@@ -49,17 +49,20 @@ exports.verify = async (root,record) => {
     const start = await until(async () => {
       const lenses = await run('vscode.executeCodeLensProvider',doc,20)
       available = (lenses||[]).map(x=>x.command).filter(Boolean)
-      return available.find(x=>/\bStart\b/i.test(x.title) && /mcp/i.test(x.command))
+      return available.find(x=>/^(?:\$\([\w-]+\)\s*)?Start(?: Server)?$/i.test(x.title.trim()))
     },18)
     const signals = available.map(c=>c.title).join(' ').toLowerCase()
     record('editor MCP controls '+phase+' '+['start','stop','restart','tool','running','trust','disabled','error']
-      .filter(word=>signals.includes(word)).join(' ')+' lenses='+available.length)
+      .filter(word=>signals.includes(word)).join(' ')+' lenses='+available.length+' ready='+!!start)
+    record('editor MCP lens commands '+available.map(x=>/^[a-z0-9._-]+$/i.test(x.command)?x.command:'unknown').join(' '))
     if (start && !read(trace).includes('tools/list')) {
       // Only use the Start action attached by the editor to our own file.
       assert.deepEqual(JSON.parse(fs.readFileSync(doc.fsPath,'utf8')),config)
+      assert.equal(document.uri.fsPath,doc.fsPath)
       await run(start.command,...(start.arguments||[]))
+      record('editor MCP selected Start for '+label)
     }
-    const listed = await until(()=>read(trace).includes('tools/list'))
+    const listed = await until(()=>read(trace).includes('tools/list'),52)
     record('editor MCP discovery '+phase+' initialize='+read(trace).includes('initialize')+' listed='+!!listed)
     assert.ok(listed,'Editor did not list the isolated tool')
     const candidates = () => vscode.lm.tools.filter(t=>t.name.toLowerCase().includes('write_marker'))

@@ -36,7 +36,7 @@ jobs:
             *-desktop) bash tools/lab/extra_desktops.sh "${{ matrix.editor }}" ;;
             *) bash tools/lab/install.sh "${{ matrix.editor }}" ;;
           esac
-      - name: Exercise the VS Code MCP registry and Language Model Tools API
+      - name: Select the editor Start action on an isolated workspace MCP definition
         if: matrix.editor == 'vscode-mcp'
         run: bash tools/lab/editor.sh vscode-mcp
       - name: Use the editor Git API and verify commits independently

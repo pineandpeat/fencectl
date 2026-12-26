@@ -6,9 +6,12 @@ sudo apt-get update -qq
 sudo apt-get install -y x11-utils xvfb xauth
 case "$1" in
   vscode)
-    curl -fLsS --retry 3 'https://update.code.visualstudio.com/latest/linux-x64/stable' -o app.tgz
-    tar xzf app.tgz
-    app="$PWD/VSCode-linux-x64/bin/code"
+    curl -fsSL --retry 3 https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor >code.gpg
+    sudo install -m644 code.gpg /etc/apt/keyrings/code.gpg
+    echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/code.gpg] https://packages.microsoft.com/repos/code stable main" | sudo tee /etc/apt/sources.list.d/code.list
+    sudo apt-get update -qq
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y code
+    app="$(command -v code)"
     ;;
   windsurf)
     repo=https://windsurf-stable.codeiumdata.com/wVxQEIWkwPUEAGf3
@@ -26,7 +29,7 @@ mkdir sample
 if [[ "$1" == vscode ]]; then
   for ext in GitHub.copilot-chat saoudrizwan.claude-dev; do
     builtin=$(node - "$ext" <<'JS'
-const fs=require("fs"), base=process.cwd()+"/VSCode-linux-x64/resources/app/extensions/";
+const fs=require("fs"), base="/usr/share/code/resources/app/extensions/";
 for (const dir of fs.readdirSync(base)){
   const file=base+dir+"/package.json";
   if (!fs.existsSync(file)) continue;
@@ -49,7 +52,7 @@ JS
 fi
 xvfb-run -a bash -c '
   set -eu
-  "$1" --user-data-dir "$PWD/user" --extensions-dir "$PWD/ext" --disable-gpu --ozone-platform=x11 --skip-welcome --skip-release-notes --wait --new-window "$PWD/sample" >startup.log 2>&1 &
+  "$1" --verbose --user-data-dir "$PWD/user" --extensions-dir "$PWD/ext" --disable-gpu --ozone-platform=x11 --skip-welcome --skip-release-notes --wait --new-window "$PWD/sample" >startup.log 2>&1 &
   for i in {1..35}; do
     if xwininfo -root -tree | grep -Ei "(Code|Windsurf|Devin).*([4-9][0-9]{2}|[0-9]{4})x[0-9]+"; then
       echo "RESULT $2 launched real editor window"

@@ -35,7 +35,9 @@ for lf in (folder/'test-user/logs').rglob('*.log'):
         print('OBSERVED editor MCP log',[term for term in ['enoent','connection failed','authentication',
              'not authenticated','logged in','login','error','trust','denied','permission','unsupported',
              'missing','invalid','start','spawn','list','closed','disconnected','refused','timed out',
-             'not found','failed','disabled','requires','copilot','provider','agent host'] if term in specific])
+             'not found','failed','disabled','requires','copilot','provider','agent host','unknown',
+             'no trust prompt','unchanged','untrusted','starting','running','discovery','connection',
+             'updated','interaction','sandbox','enabled','allow','policy','no delegate','waiting'] if term in specific])
 for log in logs:
     if not log.is_file():
         continue

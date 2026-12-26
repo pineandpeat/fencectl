@@ -36,7 +36,7 @@ jobs:
             *-desktop) bash tools/lab/extra_desktops.sh "${{ matrix.editor }}" ;;
             *) bash tools/lab/install.sh "${{ matrix.editor }}" ;;
           esac
-      - name: Verify server discovery independently of the editor command completing
+      - name: Observe actual editor server startup and tool listing without other third-party extensions
         if: matrix.editor == 'vscode-mcp'
         run: bash tools/lab/editor.sh vscode-mcp
       - name: Use the editor Git API and verify commits independently

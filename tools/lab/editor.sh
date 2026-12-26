@@ -15,15 +15,16 @@ if [[ "$1" == vscode-* ]]; then
   export LAB_EDITOR_MODE="${1#vscode-}"
   if [[ "$LAB_EDITOR_MODE" == mcp ]]; then
     export LAB_DONE="RESULT editor MCP four phases passed"
+    export ext=server-ext
     export LAB_FIXTURE_SERVER="$PWD/tools/lab/marker_server.py" LAB_FIXTURE_PY="$(command -v python3)"
   fi
   export ext=ext
   export inspect="$PWD/tools/lab/editor/status.sh"
   sudo apt-get install -y imagemagick tesseract-ocr
   (cd tools/lab/editor && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --skip-license --out "$RUNNER_TEMP/fixture.vsix")
-  code --extensions-dir "$RUNNER_TEMP/ext" --user-data-dir "$RUNNER_TEMP/test-user" --install-extension "$RUNNER_TEMP/fixture.vsix"
+  code --extensions-dir "$RUNNER_TEMP/$ext" --user-data-dir "$RUNNER_TEMP/test-user" --install-extension "$RUNNER_TEMP/fixture.vsix"
   if [[ "$LAB_EDITOR_MODE" == local ]]; then
-    code --extensions-dir "$RUNNER_TEMP/ext" --user-data-dir "$RUNNER_TEMP/test-user" --install-extension ollama.ollama
+    code --extensions-dir "$RUNNER_TEMP/$ext" --user-data-dir "$RUNNER_TEMP/test-user" --install-extension ollama.ollama
   fi
   mkdir -p "$RUNNER_TEMP/test-user/User"
   python3 - <<'PY'
@@ -46,11 +47,16 @@ git -C "$LAB_EDITOR_ROOT" config user.email "lab@example.invalid"
 git -C "$LAB_EDITOR_ROOT" commit -qm "Empty fixture" --allow-empty
 lab="$PWD/tools/lab/editor"
 sudo apt-get install -y xdotool openbox
+desktop=()
+if [[ "${LAB_EDITOR_MODE:-}" == mcp ]]; then
+  sudo apt-get install -y dbus-x11
+  desktop=(dbus-run-session --)
+fi
 cd "$RUNNER_TEMP"
 touch "$LAB_TRACE"
 status=0
 export app lab
-xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 bash -c '
+xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 "${desktop[@]}" bash -c '
   set -eu
   openbox >wm.log 2>&1 &
   sleep 1
@@ -58,7 +64,7 @@ xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 bash -c '
   title="Extension Development Host.*fixture"
   if [[ -n "${LAB_EDITOR_MODE:-}" ]]; then
     title="fixture.*Visual Studio Code"
-    "$app" --extensions-dir "$PWD/ext" --user-data-dir "$PWD/test-user" \
+    "$app" --extensions-dir "$PWD/$ext" --user-data-dir "$PWD/test-user" \
         --list-extensions --show-versions | grep -Ei "fencectl-lab|saoudrizwan.claude-dev|ollama.ollama"
   else
     flags+=(--extensionDevelopmentPath="$lab" --extensionTestsPath="$lab/runner.js")

@@ -40,12 +40,13 @@ exports.verify = async (root,record) => {
     let command = [process.env.LAB_FIXTURE_PY,'-I',process.env.LAB_FIXTURE_SERVER,dir]
     if (!direct) command = [binary,'mcp-proxy','--name','marklab',
       ...(phase==='deny'?['--read-only']:[]),'--',...command]
-    const entry = {type:'stdio',command:command[0],args:command.slice(1),env:{HOME:output}}
+    const entry = {type:'stdio',command:command[0],args:command.slice(1),env:{HOME:output,LAB_EDITOR_MCP:'ready'}}
     const config = {servers:{[label]:entry}}
     await vscode.workspace.fs.writeFile(doc, Buffer.from(JSON.stringify(config,null,2)+'\n'))
     const document = await vscode.workspace.openTextDocument(doc)
     await vscode.window.showTextDocument(document)
     let available = []
+    await wait(3500)
     const start = await until(async () => {
       const lenses = await run('vscode.executeCodeLensProvider',doc,20)
       available = (lenses||[]).map(x=>x.command).filter(Boolean)
@@ -65,7 +66,8 @@ exports.verify = async (root,record) => {
         () => record('editor MCP Start did not complete for '+label))
       await Promise.race([operation,wait(3000)])
     }
-    const listed = await until(()=>read(trace).includes('tools/list'),52)
+    const listed = await until(()=>read(trace).includes('tools/list'),92)
+    record('editor MCP child launched '+fs.existsSync(path.join(dir,'ready')))
     record('editor MCP discovery attempts='+read(trace).length+' '+phase+' initialize='+read(trace).includes('initialize')+' listed='+!!listed)
     if (!listed) {
       const controls = await run('vscode.executeCodeLensProvider',doc,20)

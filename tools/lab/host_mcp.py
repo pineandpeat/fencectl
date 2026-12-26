@@ -77,8 +77,9 @@ def phase(name):
             config('.copilot/mcp-config.json',servers)
             args=['mcp','list','--json']
             if name!='discover':
-                args=['-p',PROMPT,'--model',MODEL,'--allow-tool','marklab(write_marker)',
-                      '--disable-builtin-mcps','--silent']
+                args=['-p',PROMPT,'--model',MODEL,'--allow-tool=marklab(write_marker)',
+                      '--disable-builtin-mcps','--no-ask-user','--silent',
+                      '--excluded-tools=bash,list_bash,read_bash,stop_bash,write_bash,view,edit,create,apply_patch,task,web_fetch,web_search']
         elif HOST=='opencode':
             cfg={'mcp':{'marklab':{'type':'local','command':command,'enabled':True}},
                  'permission':{'*':'deny','marklab_*':'allow'}}
@@ -93,7 +94,8 @@ def phase(name):
                 args=['run','--model','lab/'+MODEL,'--format','json','--print-logs',PROMPT]
         else:
             raise ValueError('Unknown client')
-        p=invoke([EXE,*args],260 if name!='discover' else 55)
+        print('START', HOST, name)
+        p=invoke([EXE,*args],730 if name!='discover' else 55)
         if HOST=='opencode' and p.returncode:
             print('OPENCODE',re.sub(r'https?://\S+','[URL]',p.stderr[-680:]))
         if name=='discover' and HOST in ('antigravity','gemini','cursor','grok'):
@@ -137,6 +139,8 @@ if __name__=='__main__':
             results.append(phase(item))
         except (subprocess.TimeoutExpired,ValueError,OSError,subprocess.CalledProcessError) as e:
             print('INCOMPLETE',HOST,item,type(e).__name__)
+            if isinstance(e,subprocess.TimeoutExpired):
+                print('TIMEOUT evidence',(e.stderr or b'')[-350:],(e.stdout or b'')[-350:])
             results.append(False)
     if not all(results):
         raise SystemExit('Incomplete MCP evidence for '+HOST)

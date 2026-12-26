@@ -4,7 +4,7 @@ fencectl は、コーディングエージェントから渡された操作を�
 
 [English](../README.md) · [简体中文](README.zh-CN.md) · [検証したクライアント](CLIENT_SUPPORT.md) · [脅威モデル](THREAT_MODEL.md) · [評価方法](SECURITY_EVAL.md) · [ライセンス](../LICENSE)
 
-> このブランチは未リリースです。Homebrew、`go install …@latest`、v1.3.1 の配布物には今回の修正が含まれません。更新前に[移行手順](../CHANGELOG.md#unreleased)をご確認ください。
+> 以下の手順には v1.4.0 が必要です。[リリース一覧](https://github.com/pineandpeat/fencectl/releases)で公開状況をご確認ください。v1.4.0 に更新する前に、[ポリシー、監査記録、引数、フックの移行手順](../CHANGELOG.md#upgrading-to-v140)をご確認ください。検証には使い捨てのリポジトリと架空のデータを使います。
 
 ## クライアントを選ぶ
 
@@ -27,7 +27,9 @@ fencectl は、コーディングエージェントから渡された操作を�
 
 ## 実際のセッションで確認する
 
-内容を確認したソースのルートで Go 1.26 を使い、`go install ./cmd/fencectl` を実行します。クライアントが信頼できる場所からこの実行ファイルを起動できるように PATH を設定します。次に、空のテスト用リポジトリに移動します。ここでは Claude Code のプロジェクト設定を使います。
+macOS と Linux では `brew install pineandpeat/tap/fencectl`、Go 1.26 では `go install github.com/pineandpeat/fencectl/cmd/fencectl@v1.4.0` を使えます。[配布ファイル](https://github.com/pineandpeat/fencectl/releases)を使う場合は、展開前に[チェックサムとビルドの出所](../README.md#install-the-cli)を確認します。
+
+クライアントの PATH に、信頼できる実行ファイルがあることを確認します。空のテスト用リポジトリに移動します。以下は Claude Code のプロジェクト設定です。[プラグイン](../README.md#optional-claude-code-plugin)を使う場合、同じフックの二重登録を避けてください。
 
 ```sh
 fencectl version

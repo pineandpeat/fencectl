@@ -4,7 +4,7 @@ fencectl 在本机检查 AI 编程工具交给它的操作。你可以先检查�
 
 [English](../README.md) · [日本語](README.ja.md) · [逐项实测记录](CLIENT_SUPPORT.md) · [安全边界](THREAT_MODEL.md) · [如何复测](SECURITY_EVAL.md) · [许可证](../LICENSE)
 
-> 本分支尚未发布。Homebrew、`go install …@latest` 和 v1.3.1 的安装包都不含本分支的修改。旧用户先读[迁移说明](../CHANGELOG.md#unreleased)。实际试用请用独立测试目录和虚构数据。
+> 以下步骤需要 v1.4.0，请以[发布列表](https://github.com/pineandpeat/fencectl/releases)为准。升级到 v1.4.0 前，请先查看[策略、审计记录、命令参数和挂钩的迁移说明](../CHANGELOG.md#upgrading-to-v140)。试用时请使用独立测试目录和虚构数据。
 
 ## 选择客户端
 
@@ -27,7 +27,9 @@ fencectl 在本机检查 AI 编程工具交给它的操作。你可以先检查�
 
 ## 怎样确认客户端真的在检查
 
-使用 Go 1.26，在审阅过的本分支源码目录执行 `go install ./cmd/fencectl`。确保客户端能在受信任的 PATH 中找到刚编译的程序。另开一个终端，进入空的测试仓库。以下以 Claude Code 为例，配置只作用于这个项目。
+任选一种安装方式。macOS 或 Linux 可用 `brew install pineandpeat/tap/fencectl`，Go 1.26 用户可用 `go install github.com/pineandpeat/fencectl/cmd/fencectl@v1.4.0`。也可以[下载安装包](https://github.com/pineandpeat/fencectl/releases)，解压前[核对校验和与构建来源](../README.md#install-the-cli)。
+
+确认客户端能在你控制的 PATH 中找到正确版本。另开一个终端，进入空的测试仓库。以下示例只给当前项目安装 Claude Code 挂钩。若选择[插件安装](../README.md#optional-claude-code-plugin)，请避免重复注册。
 
 ```sh
 fencectl version

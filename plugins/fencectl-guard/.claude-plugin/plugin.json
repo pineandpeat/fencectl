@@ -1,6 +1,6 @@
 {
   "name": "fencectl-guard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local-first AST shell guardrail and protected-path policy hook powered by fencectl.",
   "author": {
     "name": "pineandpeat",

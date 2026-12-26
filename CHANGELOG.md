@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## v1.4.0
 
-These changes apply to source builds. Existing releases and package-manager installations retain their previous behavior.
+[Release and downloads](https://github.com/pineandpeat/fencectl/releases) · 26 December 2026
 
-### Migration
+Use `doctor --live` with Claude Code, Codex CLI or Pi to check an allowed and a denied write in the same session. The client must load and trust the integration first. The Claude Code plugin is now at 0.2.0 and uses the same selected tools as the direct Claude hook. Choose one installation method. The plugin needs a separate CLI on PATH.
+
+The release workflow runs the archives on five native platforms and uses the Linux x64 package for real client sessions before staging a draft. Check [build provenance](README.md#install-the-cli) separately from client behavior. The Go installer now reports the selected module version.
+
+### Upgrading to v1.4.0
 
 - `unlock` now needs a single session ID or an explicit `--all`. A bare command no longer clears the store. Put flags before the single name in `secret rm`.
 - MCP proxy status omits the upstream URL and shows the effective read-only mode. New unnamed servers use an opaque lock key. A matching legacy pin migrates on the next verified catalog. A mismatch still blocks. Review old lock files and logs for sensitive values. Use a stable, public `--name` when connection arguments change.

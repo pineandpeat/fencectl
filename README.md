@@ -4,7 +4,7 @@ Local policy checks for coding agents. Review a repository before opening it, in
 
 [简体中文](docs/README.zh-CN.md) · [日本語](docs/README.ja.md) · [Client evidence](docs/CLIENT_SUPPORT.md) · [Threat model](docs/THREAT_MODEL.md) · [Evaluation](docs/SECURITY_EVAL.md) · [MIT](LICENSE)
 
-> This branch contains unreleased changes. Homebrew, `go install …@latest` and the published v1.3.1 archives do not contain this branch's fixes. Read the [migration notes](CHANGELOG.md#unreleased) before updating.
+> Check the [release list](https://github.com/pineandpeat/fencectl/releases) for availability. The instructions below require v1.4.0. Before upgrading to v1.4.0, review [changes to policy, audit retention, CLI flags and hooks](CHANGELOG.md#upgrading-to-v140). Test one integration in a disposable repository with synthetic data.
 
 ## Choose a client
 
@@ -25,15 +25,28 @@ Ten client groups share six installable adapters. Commands below follow `fencect
 
 [Runs and limits](docs/TESTING.md) · [Trial guide](docs/PILOT.md) · [Roadmap](ROADMAP.md) · [Project](https://github.com/users/pineandpeat/projects/6) · [Wiki](https://github.com/pineandpeat/fencectl/wiki)
 
-## Start with a disposable project
+## Install the CLI
 
-Build from a reviewed checkout with Go 1.26. Put the resulting executable on the **client's** PATH in a user-controlled directory. In a fresh shell, move to an empty test repository and use one client and one scope. The examples below use Claude Code.
+Choose one method. Check `fencectl version` from the environment that launches your client. The client must find the executable on a PATH you control.
+
+- Homebrew on macOS or Linux — `brew install pineandpeat/tap/fencectl`. For an existing installation, run `brew update` and `brew upgrade pineandpeat/tap/fencectl`.
+- Go 1.26 — `go install github.com/pineandpeat/fencectl/cmd/fencectl@v1.4.0`. Add your Go binary directory to PATH.
+- [Release archives](https://github.com/pineandpeat/fencectl/releases) — select your platform, compare its SHA-256 to `checksums.txt` and verify the build provenance before extracting it. For example, with an authenticated GitHub CLI and a downloaded Linux x64 archive, run the following command.
 
 ```sh
-# In the reviewed source checkout
-go install ./cmd/fencectl
+gh attestation verify fencectl_1.4.0_linux_amd64.tar.gz \
+  --repo pineandpeat/fencectl --source-ref refs/tags/v1.4.0 \
+  --signer-workflow pineandpeat/fencectl/.github/workflows/release.yml \
+  --deny-self-hosted-runners
+```
 
-# In a separate test repository
+The attestation identifies the build workflow and artifact digest. It does not provide Apple notarization or a Windows publisher certificate.
+
+## Start with a disposable project
+
+Open an empty test repository in a fresh shell. Use one client and one scope. The examples below use the direct Claude Code hook.
+
+```sh
 fencectl version
 fencectl scan --json .
 fencectl install claude --shadow --dry-run
@@ -63,6 +76,18 @@ fencectl uninstall claude --dry-run
 fencectl uninstall claude
 fencectl doctor
 ```
+
+### Optional Claude Code plugin
+
+For a plugin-managed installation, first install the CLI above. Skip the direct Claude hook for the same scope to avoid duplicate decisions. Inspect the [marketplace manifest](.claude-plugin/marketplace.json) and the [hook](plugins/fencectl-guard/hooks/hooks.json) before installing.
+
+```sh
+claude plugin marketplace add pineandpeat/fencectl
+claude plugin install fencectl-guard@fencectl-marketplace --scope user
+claude plugin list
+```
+
+Restart Claude Code and check the actual hook behavior. The plugin covers Bash, Read, Write, Edit, MultiEdit and WebFetch events that Claude delivers. To remove it, run `claude plugin uninstall fencectl-guard@fencectl-marketplace --scope user` and `claude plugin marketplace remove fencectl-marketplace`, then restart the client. The [agent skill](skills/fencectl-security/SKILL.md) provides review instructions only.
 
 ## How to interpret the evidence
 

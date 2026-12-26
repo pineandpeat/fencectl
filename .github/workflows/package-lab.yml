@@ -1,6 +1,16 @@
 name: Run the packaged CLI on every target
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+    outputs:
+      manifest:
+        value: ${{ jobs.package.outputs.manifest }}
+env:
+  LAB_VERSION: ${{ inputs.version }}
 permissions:
   contents: read
 jobs:
@@ -21,7 +31,7 @@ jobs:
         name: Stage the same archives as the release workflow without publishing
         run: |
           set -euo pipefail
-          bash tools/build-archives.sh "0.0.0-lab.${GITHUB_SHA:0:12}" "$RUNNER_TEMP/packages"
+          bash tools/build-archives.sh "${LAB_VERSION:-0.0.0-lab.${GITHUB_SHA:0:12}}" "$RUNNER_TEMP/packages"
           printf 'manifest=%s\n' "$(sha256sum "$RUNNER_TEMP/packages/checksums.txt" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

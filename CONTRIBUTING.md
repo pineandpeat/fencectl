@@ -29,4 +29,6 @@ CI also uses Node.js to syntax-check the editor and SDK drivers. It checks local
 
 Continuous integration uses a disposable version string to exercise the same five archives as the tag workflow. [The archive script](tools/build-archives.sh) requires a fresh output directory, a version such as `0.0.0-lab.1`, Bash, Go, zip, unzip, tar, cmp and GNU sha256sum. No publishing credentials are needed to check the files.
 
+For a stable release, run the Release workflow manually on the reviewed commit with a tag such as `v1.4.0`. A rehearsal has read-only repository access and creates no tag or release. Check CI, native tests and real client sessions before pushing the tag. A tag push repeats those checks on the actual archives. Only a separate job can attest the bytes and create a draft. Inspect the draft, verify the six files, add migration notes and publish it. Never move a tag or replace a published archive. Update the tap from the published checksums and confirm installation from the public channels.
+
 The client labs install external packages, launch real applications and may download large public models. Use the manual workflows in a reviewed branch, with fresh hosted runners and no personal accounts, secrets or production datasets. See [evaluation guidance](docs/SECURITY_EVAL.md).

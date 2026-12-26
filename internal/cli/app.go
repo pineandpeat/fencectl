@@ -6,14 +6,26 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 
 	"github.com/pineandpeat/fencectl/internal/audit"
 	"github.com/pineandpeat/fencectl/internal/policy"
 )
 
-// Version is overridden at build time via -ldflags.
-var Version = "1.3.1+dev"
+// Archive builds set Version with -ldflags. go install module@version
+// already records the selected module version in the executable.
+var Version string
+
+func init() {
+	if Version != "" {
+		return
+	}
+	Version = "dev"
+	if info, ok := debug.ReadBuildInfo(); ok && strings.HasPrefix(info.Main.Version, "v") {
+		Version = strings.TrimPrefix(info.Main.Version, "v")
+	}
+}
 
 type multiStringFlag []string
 

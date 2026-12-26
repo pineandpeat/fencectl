@@ -23,7 +23,10 @@ curl -fsSL --retry 3 "$key" | gpg --dearmor >lab-package.gpg
 sudo install -m644 lab-package.gpg /etc/apt/keyrings/lab-package.gpg
 echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/lab-package.gpg] $base" | sudo tee /etc/apt/sources.list.d/lab-package.list
 sudo apt-get update -qq
-sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "$package" xvfb x11-utils xauth openbox
+sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "$package" xvfb x11-utils xauth openbox xdotool
+# The installer may register its own signed source for future updates.
+# Remove only our temporary duplicate before running the editor Git test.
+sudo rm /etc/apt/sources.list.d/lab-package.list /etc/apt/keyrings/lab-package.gpg
 dpkg-query -W -f='VERSION ${Package} ${Version}\n' "$package"
 dpkg-query -L "$package" | grep -E '^/usr/bin/|/applications/.*\.desktop$' || true
 exe=$(command -v "$package" || true)

@@ -98,7 +98,12 @@ def exercise(version):
                     assert git('rev-parse','HEAD^{tree}')==before
                 else:
                     assert guarded and git('write-tree')==before
-                    assert 'lock' in (commit.stdout+commit.stderr).lower(),path
+                    assert path in commit.stdout+commit.stderr,path
+                    opts=['--staged'] if version=='fencectl' else []
+                    verification=run('fencectl','lock','--verify','--json',*opts,check=False)
+                    assert verification.returncode in (10,11),path
+                    items=json.loads(verification.stdout)['drifts']
+                    assert [(item['path'],item['status']) for item in items]==[(path,'added')],path
                     run('fencectl','lock')
                     git('add','.fencectl.config.lock')
                     revised=git('write-tree')

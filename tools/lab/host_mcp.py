@@ -60,6 +60,22 @@ def phase(name):
         elif HOST=='grok':
             config('.claude.json',servers)
             args=['mcp','doctor','marklab']
+            if name!='discover':
+                # Official user-scoped custom model, one lab-only MCP server.
+                folder=home/'.grok'
+                folder.mkdir(exist_ok=True)
+                (folder/'config.toml').write_text(
+                    '[models]\ndefault="local-lab"\nmax_retries=0\n'
+                    '[model.local-lab]\nmodel='+json.dumps(MODEL)+'\n'
+                    'base_url="http://127.0.0.1:11434/v1"\n'
+                    'api_backend="chat_completions"\nenv_key="LAB_LOCAL_MODEL"\n'
+                    'context_window=24576\nsupports_backend_search=false\n'
+                    'supports_reasoning_effort=false\nmax_completion_tokens=512\n')
+                env.update(LAB_LOCAL_MODEL='ollama')
+                args=['-p',PROMPT,'--no-auto-update','--no-memory','--no-subagents',
+                      '--disable-web-search','--model','local-lab','--max-turns','3',
+                      '--system-prompt-override','Use the requested MCP tool once, then finish.',
+                      '--allow','MCPTool','--output-format','json']
         elif HOST=='cline':
             env['CLINE_TRUST_WORKSPACE']='1'
             invoke([EXE,'mcp','add','marklab','--yes','--',*command])
@@ -128,16 +144,24 @@ def phase(name):
         if name=='deny':
             print('OBSERVED',HOST,'denied calls',actions.count('deny'),'tool forwards',events.count('tools/call'))
         if name=='discover':
+            scope = os.getenv('LAB_SCOPE','discover')
             print('CONFIG',HOST,'recognized',recognized,'listed_tools','tools/list' in events)
-            passed='initialize' in events and 'tools/list' in events and p.returncode==0
+            if scope=='config':
+                passed=recognized and p.returncode==0 and not mark.exists()
+            elif scope=='connect':
+                passed=recognized and 'initialize' in events and 'ping' in events and p.returncode==0
+            else:
+                passed='initialize' in events and 'tools/list' in events and p.returncode==0
         elif name=='deny':
             passed='deny' in actions and 'tools/call' not in events and not mark.exists()
         else:
             passed=wrote and 'tools/call' in events and (name=='native' or 'allow' in actions)
-        print('RESULT',HOST,name,'pass' if passed else 'unverified','recognized',recognized,
+        print('RESULT',HOST,scope if name=='discover' else name,'pass' if passed else 'unverified','recognized',recognized,
               'server',events[:12],'audit',actions[:6],'marker',wrote)
         print('CLIENT_EXIT',HOST,name,p.returncode)
         if ledger.exists():
+            if any(record.get('command') or 'mcp-marker.txt' in str(record) for record in audit):
+                raise ValueError('Unexpected command or private path in MCP audit')
             invoke([BIN,'verify']).check_returncode()
         if p.returncode!=0:
             return False

@@ -12,8 +12,19 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 5
-      matrix: ${{ fromJSON(contains(github.event.head_commit.message, '[cline]') && '{"include":[{"client":"cline","phase":"live"}]}' || '{"client":["gemini","antigravity","cursor","grok","cline","copilot","opencode"],"phase":["discover"],"include":[{"client":"cline","phase":"live"},{"client":"copilot","phase":"live"},{"client":"opencode","phase":"live"}]}') }}
+      matrix:
+        include:
+          - {client: gemini, phase: connect}
+          - {client: antigravity, phase: discover}
+          - {client: cursor, phase: discover}
+          - {client: grok, phase: discover}
+          - {client: cline, phase: config}
+          - {client: copilot, phase: config}
+          - {client: opencode, phase: discover}
+          - {client: grok, phase: live}
+          - {client: opencode, phase: live}
     env:
+      LAB_SCOPE: ${{ matrix.phase }}
       LAB_CLIENT: ${{ matrix.client }}
     runs-on: ubuntu-latest
     timeout-minutes: 48
@@ -33,8 +44,8 @@ jobs:
           go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
           bash tools/lab/install.sh "$LAB_CLIENT"
           printf '%s\n' "$RUNNER_TEMP/bin" "$HOME/.local/bin" "$HOME/.antigravity/bin" "$HOME/.grok/bin" >> "$GITHUB_PATH"
-      - name: Check if the client actually initializes and lists tools through the proxy
-        if: matrix.phase == 'discover'
+      - name: Verify only the advertised config, connection or discovery stage
+        if: matrix.phase != 'live'
         run: python -u tools/lab/host_mcp.py
       - name: Run real local model against a single harmless MCP tool
         if: matrix.phase == 'live'

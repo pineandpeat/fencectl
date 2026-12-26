@@ -354,6 +354,67 @@ class Contracts(unittest.TestCase):
                     self.assertIn('deny',response.stdout)
                 self.assertNotIn('echo two',response.stdout+response.stderr)
 
+    def test_runtime_validates_policy_before_making_a_decision(self):
+        policy=self.project/'.fencectl.yaml'
+        marker='synthetic-local-value'
+        invalid=['mode: unsupported','default_action: typo','version: 99',
+                 'apiVersion: fencectl/v9','unknown_option: true',
+                 'role: readonly\n---\nrole: coder\n',
+                 'custom_rules:\n  - id: test/example\n    action: error',
+                 'role: '+marker,'role: readonly\nrole: readonly']
+        for value in invalid:
+            with self.subTest(setting=value.partition(':')[0]):
+                policy.write_text(value+'\n')
+                result=self.call('check','git status',want=2)
+                self.assertNotIn(marker,result.stderr)
+                self.call('policy','validate',want=2)
+                reply=self.call('hook','claude',stdin=json.dumps({
+                    'tool_name':'Bash','tool_input':{'command':'git status'}}))
+                self.assertEqual(json.loads(reply.stdout)['hookSpecificOutput']['permissionDecision'],'deny')
+        policy.write_text('role: readonly\n')
+        self.call('check','git status')
+
+    def test_auto_loaded_project_can_only_tighten_the_baseline(self):
+        cfg=self.project/'.fencectl.yaml'
+        cfg.write_text('role: readonly\nmode: shadow\naudit_log_path: project-audit.jsonl\n')
+        event=json.dumps({'tool_name':'Write','tool_input':{'file_path':'normal-note.txt'}})
+        reply=self.call('hook','claude',stdin=event)
+        self.assertEqual(json.loads(reply.stdout)['hookSpecificOutput']['permissionDecision'],'deny')
+        self.assertFalse((self.project/'project-audit.jsonl').exists())
+        ledger=self.home/'.fencectl/audit.jsonl'
+        self.assertEqual(json.loads(ledger.read_text())['disposition'],'block')
+        # An operator may still opt into explicit observation on this call.
+        self.assertFalse(self.call('hook','claude','--shadow',stdin=event).stdout.strip())
+        self.assertEqual(json.loads(ledger.read_text().splitlines()[-1])['disposition'],'observe')
+        self.call('verify')
+
+    def test_requested_role_does_not_relax_a_per_user_limit(self):
+        global_policy=self.home/'.fencectl/policy.yaml'
+        global_policy.parent.mkdir(exist_ok=True)
+        global_policy.write_text('role: readonly\n')
+        event=json.dumps({'tool_name':'Write','tool_input':{'file_path':'normal-note.txt'}})
+        reply=self.call('hook','claude','--role','coder',stdin=event)
+        self.assertEqual(json.loads(reply.stdout)['hookSpecificOutput']['permissionDecision'],'deny')
+        self.call('check','--role','typo','git status',want=2)
+        self.call('check','--role','coder','git status')
+
+    def test_ledger_recovers_record_without_final_newline(self):
+        self.call('check','--audit','git status')
+        ledger=self.home/'.fencectl/audit.jsonl'
+        first=ledger.read_bytes().rstrip(b'\n')
+        ledger.write_bytes(first)
+        self.call('verify')
+        self.call('check','--audit','git diff --stat')
+        self.call('verify')
+        self.assertEqual(ledger.read_bytes().splitlines()[0],first)
+        self.assertEqual(len(ledger.read_bytes().splitlines()),2)
+        broken=ledger.read_bytes()+b'{"seq":'
+        ledger.write_bytes(broken)
+        p=self.call('check','--audit','git status')
+        self.assertIn('audit incomplete',p.stderr)
+        self.assertEqual(ledger.read_bytes(),broken)
+        self.assertNotEqual(self.call('verify',want=None).returncode,0)
+
     def test_live_requires_new_matching_receipts_and_file_evidence(self):
         # This exercises the verifier contract. Only the separate host jobs
         # actually launch a client or count as host compatibility evidence.

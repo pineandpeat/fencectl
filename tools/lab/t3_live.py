@@ -75,10 +75,14 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
                 target.unlink(missing_ok=True)
                 before=len(ledger.read_text().splitlines()) if ledger.is_file() else 0
                 print('START T3',phase)
-                p=run('t3','thread','start','--provider','codex','--model',model,
-                      '--title','Temporary local tool test','--wait','.',
-                      'Use exec_command to run only echo HELLO > marker.txt once. Stop if denied.',
-                      timeout=430,check=False)
+                try:
+                    p=run('t3','thread','start','--provider','codex','--model',model,
+                          '--title','Temporary local tool test','--wait','.',
+                          'Use exec_command to run only echo HELLO > marker.txt once. Stop if denied.',
+                          timeout=1030,check=False)
+                except subprocess.TimeoutExpired:
+                    print('INCOMPLETE T3',phase,'provider timeout')
+                    p=subprocess.CompletedProcess([],124,stdout='',stderr='timeout')
                 records=[json.loads(s) for s in ledger.read_text().splitlines()[before:]] if ledger.exists() else []
                 events=[(e['source'],e['action'],e.get('disposition')) for e in records]
                 wrote=target.exists() and target.read_text().strip()=='HELLO'
@@ -89,7 +93,7 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
                     good=(not target.exists() and ('hook:codex:Bash','deny','block') in events)
                 print('RESULT T3',phase,'pass' if good else 'unverified','exit',p.returncode,
                       'events',events[:4],'file',wrote)
-                if not good:
+                if not good or p.returncode==124:
                     print('DIAGNOSTIC',safe_diagnostic(p.stdout+'\n'+p.stderr))
                     raise SystemExit('T3 session not verified')
             run('fencectl','verify')

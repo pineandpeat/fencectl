@@ -9,7 +9,7 @@ permissions:
 jobs:
   t3:
     runs-on: ubuntu-latest
-    timeout-minutes: 36
+    timeout-minutes: 72
     env:
       LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
     steps:

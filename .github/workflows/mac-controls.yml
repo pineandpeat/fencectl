@@ -1,8 +1,5 @@
 name: Hosted Apple security and package controls
 on:
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: [".github/workflows/mac-controls.yml"]
   workflow_dispatch:
 permissions:
   contents: read

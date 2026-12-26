@@ -95,26 +95,28 @@ func LoadEffectiveConfigAt(dir, globalPath, repoPath string) (*Config, []Downgra
 // Constrain applies flags only after validating them. A narrower workspace
 // is relative to the invocation directory, just like the sandbox argument.
 func (c *Config) Constrain(workspace, profile, role string) error {
+	next := *c
 	if strings.TrimSpace(role) != "" {
 		normalized, err := NormalizeRole(role)
 		if err != nil {
 			return err
 		}
-		c.Role = stricterRole(c.Role, normalized)
+		next.Role = stricterRole(c.Role, normalized)
 	}
 	if strings.TrimSpace(profile) != "" {
 		requested := Config{Profile: profile}
 		if err := requested.ApplyProfile(); err != nil {
 			return err
 		}
-		c.Profile = stricterProfile(c.Profile, requested.Profile)
+		next.Profile = stricterProfile(c.Profile, requested.Profile)
 	}
 	if strings.TrimSpace(workspace) != "" {
 		if c.WorkspaceRoot != "" && !withinRoot(workspace, c.WorkspaceRoot) {
 			return fmt.Errorf("requested workspace must be inside the configured root")
 		}
-		c.WorkspaceRoot = workspace
+		next.WorkspaceRoot = workspace
 	}
+	*c = next
 	return nil
 }
 

@@ -2,6 +2,7 @@ package ast
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -106,43 +107,60 @@ func analyzeRecursive(script string, depth int, a *Analysis, env map[string]stri
 		return
 	}
 
-	// Pass 1: Collect simple static variable assignments (`a=rm`, `export CMD="rm -rf"`)
-	// and record pipeline topologies & redirects by exact AST node pointer.
-	type pipeSlot struct {
-		pipeIdx int
-		cmdIdx  int
-	}
+	// Walk commands in source order. The same Command instance supplies
+	// both the flat list and its pipeline slot, including redirects.
+	type pipeSlot struct{ pipeIdx, cmdIdx int }
 	pipelineMap := make(map[*syntax.CallExpr]pipeSlot)
-
+	// Nested shell execution can see outer values. Its assignments must not
+	// modify the values used to analyze subsequent commands in its parent.
+	var parents []map[string]string
+	bind := func(assigns []*syntax.Assign) {
+		for _, assign := range assigns {
+			if assign.Name == nil || assign.Naked {
+				continue
+			}
+			name := assign.Name.Value
+			value := ""
+			if assign.Value != nil {
+				var dynamic bool
+				value, dynamic, _ = wordToString(assign.Value, env)
+				if dynamic {
+					delete(env, name)
+					continue
+				}
+			}
+			if assign.Append {
+				env[name] += value
+			} else {
+				env[name] = value
+			}
+		}
+	}
 	syntax.Walk(file, func(node syntax.Node) bool {
+		if node == nil {
+			i := len(parents) - 1
+			env = parents[i]
+			parents = parents[:i]
+			return true
+		}
+		parents = append(parents, env)
 		switch n := node.(type) {
-		case *syntax.Assign:
-			if n.Name != nil && n.Value != nil {
-				val, _, _ := wordToString(n.Value, env)
-				if n.Append {
-					env[n.Name.Value] += val
-				} else {
-					env[n.Name.Value] = val
-				}
-			}
-		case *syntax.DeclClause:
-			for _, assign := range n.Args {
-				if assign.Name != nil && assign.Value != nil {
-					val, _, _ := wordToString(assign.Value, env)
-					env[assign.Name.Value] = val
-				}
-			}
 		case *syntax.Subshell:
 			a.HasSubshell = true
+			env = maps.Clone(env)
 		case *syntax.CmdSubst:
 			a.HasCmdSubst = true
+			env = maps.Clone(env)
+		case *syntax.FuncDecl:
+			env = maps.Clone(env)
 		case *syntax.ProcSubst:
+			env = maps.Clone(env)
 			if n.Op == syntax.CmdIn {
 				syntax.Walk(n, func(inner syntax.Node) bool {
 					if c, ok := inner.(*syntax.CallExpr); ok && len(c.Args) > 0 {
 						lit, _, _ := wordToString(c.Args[0], env)
-						base := strings.ToLower(normalizeCmdName(lit))
-						if base == "curl" || base == "wget" {
+						switch strings.ToLower(normalizeCmdName(lit)) {
+						case "curl", "wget":
 							a.HasProcSubstDownload = true
 							return false
 						}
@@ -151,76 +169,58 @@ func analyzeRecursive(script string, depth int, a *Analysis, env map[string]stri
 				})
 			}
 		case *syntax.BinaryCmd:
-			if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
-				// Skip nested pipe nodes already collected from their enclosing maximal pipeline root.
-				if first := leftmostPipelineCall(n); first != nil {
-					if _, seen := pipelineMap[first]; seen {
-						return true
-					}
+			if n.Op != syntax.Pipe && n.Op != syntax.PipeAll {
+				return true
+			}
+			if first := leftmostPipelineCall(n); first != nil {
+				if _, seen := pipelineMap[first]; seen {
+					return true
 				}
-				calls := collectPipelineCalls(n)
-				if len(calls) > 1 {
-					pIdx := len(a.Pipelines)
-					cmds := make([]Command, 0, len(calls))
-					for _, c := range calls {
-						if _, seen := pipelineMap[c]; !seen {
-							pipelineMap[c] = pipeSlot{pipeIdx: pIdx, cmdIdx: len(cmds)}
-							cmds = append(cmds, extractCommand(c, depth, true, pIdx, env))
-						}
-					}
-					if len(cmds) > 0 {
-						a.Pipelines = append(a.Pipelines, Pipeline{Commands: cmds})
-					}
+			}
+			calls := collectPipelineCalls(n)
+			if len(calls) > 1 {
+				pIdx := len(a.Pipelines)
+				a.Pipelines = append(a.Pipelines, Pipeline{Commands: make([]Command, len(calls))})
+				for i, c := range calls {
+					pipelineMap[c] = pipeSlot{pIdx, i}
 				}
 			}
 		case *syntax.Stmt:
-			if len(n.Redirs) > 0 {
-				a.Redirects = append(a.Redirects, extractRedirs(n.Redirs, env)...)
-			}
-		}
-		return true
-	})
-
-	// Pass 2: Extract commands with constant propagation & recursive nested script parsing.
-	syntax.Walk(file, func(node syntax.Node) bool {
-		stmt, ok := node.(*syntax.Stmt)
-		if !ok {
-			return true
-		}
-		call, ok := stmt.Cmd.(*syntax.CallExpr)
-		if !ok {
-			return true
-		}
-
-		if len(call.Args) == 0 {
-			for _, assign := range call.Assigns {
-				if assign.Name != nil && assign.Value != nil {
-					val, _, _ := wordToString(assign.Value, env)
-					env[assign.Name.Value] = val
+			redirs := extractRedirs(n.Redirs, env)
+			a.Redirects = append(a.Redirects, redirs...)
+			switch call := n.Cmd.(type) {
+			case *syntax.DeclClause:
+				bind(call.Args)
+			case *syntax.CallExpr:
+				slot, inPipe := pipelineMap[call]
+				if len(call.Args) == 0 {
+					if !inPipe {
+						bind(call.Assigns)
+					}
+					return true
+				}
+				cmd := extractCommand(call, depth, inPipe, slot.pipeIdx, env)
+				if cmd.Dynamic && isIndirectOrSlicedParamWord(call.Args[0]) {
+					a.HasDynamicExec = true
+				}
+				cmd.Redirects = redirs
+				a.Commands = append(a.Commands, cmd)
+				if inPipe {
+					a.Pipelines[slot.pipeIdx].Commands[slot.cmdIdx] = cmd
+				}
+				nested := extractNestedScripts(cmd)
+				for _, sub := range nested {
+					a.NestedScripts = append(a.NestedScripts, sub)
+					scope := env
+					if cmd.Name != "eval" {
+						scope = maps.Clone(env)
+					}
+					analyzeRecursive(sub, depth+1, a, scope)
+				}
+				if cmd.Name == "eval" || (shellInterpreters[cmd.Name] && cmd.Flags["c"] && len(nested) == 0) {
+					a.HasDynamicExec = true
 				}
 			}
-			return true
-		}
-
-		slot, inPipe := pipelineMap[call]
-		cmd := extractCommand(call, depth, inPipe, slot.pipeIdx, env)
-		if cmd.Dynamic && isIndirectOrSlicedParamWord(call.Args[0]) {
-			a.HasDynamicExec = true
-		}
-		cmd.Redirects = extractRedirs(stmt.Redirs, env)
-		a.Commands = append(a.Commands, cmd)
-
-		if inPipe && slot.pipeIdx < len(a.Pipelines) && slot.cmdIdx < len(a.Pipelines[slot.pipeIdx].Commands) {
-			a.Pipelines[slot.pipeIdx].Commands[slot.cmdIdx].Redirects = cmd.Redirects
-		}
-
-		nested := extractNestedScripts(cmd)
-		for _, sub := range nested {
-			a.NestedScripts = append(a.NestedScripts, sub)
-			analyzeRecursive(sub, depth+1, a, env)
-		}
-		if cmd.Name == "eval" || (shellInterpreters[cmd.Name] && cmd.Flags["c"] && len(nested) == 0) {
-			a.HasDynamicExec = true
 		}
 		return true
 	})

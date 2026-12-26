@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/pineandpeat/fencectl/internal/ast"
+	"github.com/pineandpeat/fencectl/internal/fsutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -116,25 +117,9 @@ func DefaultConfig() *Config {
 // can contain a private scalar, so only return structural diagnostics.
 func loadDocument(path string, value any) error {
 	const maxSize = 1 << 20
-	st, err := os.Lstat(path)
+	data, err := fsutil.ReadRegular(path, maxSize)
 	if err != nil {
-		return fmt.Errorf("inspect policy: %w", err)
-	}
-	if !st.Mode().IsRegular() || st.Size() > maxSize {
-		return fmt.Errorf("expected a regular policy file up to 1 MiB")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("read policy: %w", err)
-	}
-	defer f.Close()
-	current, err := f.Stat()
-	if err != nil || !os.SameFile(st, current) {
-		return fmt.Errorf("policy changed while opening")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxSize+1))
-	if err != nil || len(data) > maxSize {
-		return fmt.Errorf("cannot read policy within the 1 MiB limit")
+		return fmt.Errorf("read policy (1 MiB limit): %w", err)
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)

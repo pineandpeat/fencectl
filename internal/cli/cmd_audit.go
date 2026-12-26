@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/pineandpeat/fencectl/internal/audit"
+	"github.com/pineandpeat/fencectl/internal/fsutil"
 	"github.com/pineandpeat/fencectl/internal/monitor"
 	"github.com/pineandpeat/fencectl/internal/state"
+	"github.com/pineandpeat/fencectl/internal/strictjson"
 )
 
 func runWatch(args []string) int {
@@ -150,7 +152,7 @@ func runAttest(args []string) int {
 	fs := flag.NewFlagSet("attest", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	keyDir := fs.String("key-dir", "", "directory storing Ed25519 signing.key/signing.pub (default ~/.fencectl/keys)")
-	outPath := fs.String("out", "", "write signed attestation JSON to file (defaults to stdout)")
+	outPath := fs.String("out", "", "write signed attestation to a new file (defaults to stdout, no overwrite)")
 	verifyPath := fs.String("verify", "", "verify an existing signed attestation JSON file offline")
 	pubKeyPath := fs.String("pubkey", "", "trusted Ed25519 public key file (signing.pub) to pin verification against")
 	if !parseOptions(fs, args) {
@@ -172,9 +174,13 @@ func runAttest(args []string) int {
 		return 2
 	}
 	if verify {
-		raw, err := os.ReadFile(*verifyPath)
+		raw, err := fsutil.ReadRegular(*verifyPath, 1<<20)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "read attestation %q: %v\n", *verifyPath, err)
+			return 2
+		}
+		if _, err := strictjson.Decode(raw); err != nil {
+			fmt.Fprintln(os.Stderr, "expected one unambiguous attestation JSON object")
 			return 2
 		}
 		var att audit.Attestation
@@ -226,14 +232,17 @@ func runAttest(args []string) int {
 	}
 	encoded = append(encoded, '\n')
 	if strings.TrimSpace(*outPath) != "" {
-		if err := os.WriteFile(*outPath, encoded, 0o644); err != nil {
+		if err := fsutil.WriteNew(*outPath, encoded, 0o600); err != nil {
 			fmt.Fprintf(os.Stderr, "write attestation: %v\n", err)
 			return 1
 		}
 		fmt.Printf("Wrote Ed25519 signed audit attestation (%d entries) to %s\n", att.Payload.EntriesCount, *outPath)
 		return 0
 	}
-	_, _ = os.Stdout.Write(encoded)
+	if _, err := os.Stdout.Write(encoded); err != nil {
+		fmt.Fprintf(os.Stderr, "write attestation: %v\n", err)
+		return 1
+	}
 	return 0
 }
 

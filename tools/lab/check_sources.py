@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlsplit
 
 
 def check_sources(files):
-    counts={'Python':0,'shell':0,'JSON':0,'pinned actions':0,'local links':0}
+    counts={'Python':0,'shell':0,'JavaScript':0,'JSON':0,'pinned actions':0,'local links':0}
     for file in files:
         if file.suffix=='.py':
             ast.parse(file.read_text(),filename=str(file))
@@ -19,6 +19,10 @@ def check_sources(files):
         if file.suffix=='.sh':
             subprocess.run(['bash','-n',str(file)],check=True)
             counts['shell']+=1
+        if file.suffix in ('.js','.mjs') and file.is_relative_to('tools/lab'):
+            # Parse the hosted test drivers without installing or activating clients.
+            subprocess.run(['node','--check',str(file)],check=True)
+            counts['JavaScript']+=1
         if file.suffix=='.json':
             json.loads(file.read_text())
             counts['JSON']+=1

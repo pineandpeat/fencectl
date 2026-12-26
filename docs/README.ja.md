@@ -50,6 +50,8 @@ fencectl doctor
 
 ## 制限の範囲とプライバシー
 
+[同じ操作を 3 種類のクライアントで確認しました](CLIENT_SUPPORT.md#same-changes-through-three-different-clients)。`confirm` の場合、Claude ではホストに承認を求めます。Codex と Pi の連携では処理を止めます。機密情報を含まない `.env.example` も、既定のポリシーで拒否される場合があります。
+
 読み取り専用のレビューを試すには、リポジトリ直下の `.fencectl.yaml` に次の設定を置き、`fencectl policy validate` で確認します。自動検出したプロジェクト設定はユーザー設定や既定の制限を強化する場合にのみ適用されます。`--config` には内容を確認したファイルだけを指定してください。
 
 `fencectl init` は設定例を作成します。既存の設定を意図的に置き換える場合に限り `--force` を使います。`doctor --deep` と `doctor --verify` は `--dir` で指定したプロジェクトのポリシーを探します。
@@ -65,6 +67,8 @@ role: readonly
 OS による制限には `sandbox` または `--sandbox` を使います。macOS Seatbelt、Linux bubblewrap、Landlock の対応範囲は異なります。Windows Job Object はプロセスとリソースを管理します。ファイルとネットワークにはアクセスできます。Windows で `--no-net` を指定すると、子プロセスの起動前にエラーになります。[各 OS での検証内容](THREAT_MODEL.md#platform-controls)をご確認ください。
 
 Git のフックは `fencectl install git-hook --dry-run` で事前に確認できます。通常のリポジトリでは既存の pre-commit を保存して順番に実行し、アンインストール時に復元します。フック管理ツールを使用中の場合は、既存の処理に `fencectl diff-gate --staged` を追加します。承認済みの設定ロックがある場合は `fencectl lock --verify --staged` も実行します。サーバー側での確認には [GitHub Action の例](../README.md#github-actions)を参照してください。
+
+`fencectl watch --once --no-color` または `fencectl audit --json --limit 3` でポリシーの判定と処理指示を確認できます。`deny` と `observe` の組み合わせは監視モードで処理の続行を許可したことを表します。`block` は停止の指示です。実際のファイルやコミットも確認してください。ツールが拒否されてもクライアントが終了コード 0 を返す場合があります。`--limit` で表示件数を制限しても、集計と整合性の確認には全履歴を使います。
 
 既定の監査ログ `~/.fencectl/audit.jsonl` には判定、ルール識別子、処理方法などを記録し、コマンド本文は省きます。書き込みに失敗した場合は警告を表示し、ポリシーの判定はそのまま適用します。状態ファイルにはセッション ID が残る場合があります。以前のログはそのまま残ります。
 

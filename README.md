@@ -78,9 +78,13 @@ version: 1
 role: readonly
 ```
 
+Use `fencectl watch --once --no-color` or `fencectl audit --json --limit 3` to compare decisions with recorded instructions. For example, `deny` with `observe` means the guard let the request continue in shadow mode. `block` describes the guard's instruction. Check the actual result independently. The display limit only affects recent rows. Earlier records are still included in the counts and integrity check.
+
 The audit ledger at `~/.fencectl/audit.jsonl` normally stores decision metadata, rule identifiers and an execution disposition. A hook record describes the response sent to the host. It cannot prove a file changed. A storage error emits a warning and the policy decision still applies. The state file can contain session identifiers. Protect both files and exclude them from source control.
 
 `FENCECTL_AUDIT_COMMANDS=redacted` explicitly enables command retention for later `policy replay`. Unrecognized formats may contain secrets. Redaction and truncation make some replay decisions estimates. Replay reports skipped records, checks ledger integrity and never executes a historical command. Earlier logs are left untouched. Review their retention before sharing any data.
+
+Check the [approval behavior for your client](docs/CLIENT_SUPPORT.md#same-changes-through-three-different-clients). If a policy returns `confirm`, the Claude hook can ask the host to collect approval. The Codex and Pi integrations stop the operation. A program can return zero even though a tool request was refused.
 
 The default policy can interrupt legitimate tasks. In a [controlled comparison](docs/SECURITY_EVAL.md#comparison-with-other-tools) it blocked a harmless `.env.example` write and asked before writing `AGENTS.md`. A [document test](docs/SECURITY_EVAL.md#a-controlled-document-task) also showed that ordinary writes can succeed even when the user asked only for a summary. Use the least privilege needed for the task and keep host permissions in force.
 

@@ -66,6 +66,10 @@ Git 钩子使用 `fencectl install git-hook --dry-run` 预览。在普通仓库�
 
 ## 数据与隐私
 
+运行 `fencectl watch --once --no-color` 或 `fencectl audit --json --limit 3`，对照规则判断和处理指令。`deny` 配合 `observe` 表示观察模式允许继续，`block` 表示守卫发出了阻止指令。最终文件是否写入、提交是否成功，需要另行核对。`--limit` 只控制最近显示的记录数，校验和汇总仍涵盖全部历史。
+
+[同一条需要确认的规则](CLIENT_SUPPORT.md#same-changes-through-three-different-clients)在不同客户端中有不同结果。Claude 会向宿主请求审批，Codex 和 Pi 的适配器直接阻止。三者都可能在工具被拒绝后正常退出。无害的 `.env.example` 也可能被默认策略拦截。
+
 默认审计路径为 `~/.fencectl/audit.jsonl`，保留决定、规则标识和处理方式等元数据，省略命令正文。写入失败时程序会告警，并继续执行当前策略决定。会话状态可能含有本地会话标识。旧日志原样保留。
 
 只有显式设置 `FENCECTL_AUDIT_COMMANDS=redacted` 才会保留经过部分遮盖的命令，用于 `policy replay`。未识别的敏感内容可能留在日志中。回放会报告跳过的记录，遮盖和截断会影响判断。请勿公开原始日志、客户端会话或真实凭据。

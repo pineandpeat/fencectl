@@ -6,14 +6,20 @@
 
 Use `doctor --live` with Claude Code, Codex CLI or Pi to check an allowed and a denied write in the same session. The client must load and trust the integration first. The Claude Code plugin is now at 0.2.0 and uses the same selected tools as the direct Claude hook. Choose one installation method. The plugin needs a separate CLI on PATH.
 
-The release workflow runs the archives on five native platforms and uses the Linux x64 package for real client sessions before staging a draft. Check [build provenance](README.md#install-the-cli) separately from client behavior. The Go installer now reports the selected module version.
+The release workflow runs the archives on five native platforms and uses the Linux x64 package for real client sessions before staging a draft. Check [build provenance](docs/GUIDE.md#verify-a-download) separately from client behavior. The Go installer now reports the selected module version.
 
 ### Upgrading to v1.4.0
+
+Start with a [clean project](docs/GUIDE.md#start-with-a-disposable-project). If you already use a hook, record its scope, review the installation preview and check the host's trust decision after updating. Keep older audit records private.
+
+#### Command-line changes
 
 - `unlock` now needs a single session ID or an explicit `--all`. A bare command no longer clears the store. Put flags before the single name in `secret rm`.
 - MCP proxy status omits the upstream URL and shows the effective read-only mode. New unnamed servers use an opaque lock key. A matching legacy pin migrates on the next verified catalog. A mismatch still blocks. Review old lock files and logs for sensitive values. Use a stable, public `--name` when connection arguments change.
 - Verification commands reject unused positional inputs. Use `policy validate --config path`, `policy replay --audit path`, or `verify --config path`. Keep attestation creation flags separate from `attest --verify`.
 - `supply-chain --verify-registry` accepts public names only, including scoped npm names. Omit version tags, private paths and URLs. A missing publication date, redirect or unreadable response returns exit 2. PyPI age uses [Simple Index file upload times](https://docs.pypi.org/api/index-api/) and [normalized project names](https://packaging.python.org/en/latest/specifications/name-normalization/).
+#### Project files and stored state
+
 - The supported client list now has ten groups. A configuration lock can report `untracked` entries for paths that are outside the new scope. Review the difference and any controls you still need before refreshing the lock.
 - `attest --out` now requires a new path. Existing keys and bundles are preserved. Verification rejects ambiguous metadata and a mismatched trusted key.
 - A complete native write of a new root `.env.example` under `balanced` may contain empty placeholders and selected typed defaults such as `LOG_LEVEL=info`. Existing templates, partial edits and arbitrary values stay subject to the ordinary checks.
@@ -22,6 +28,8 @@ The release workflow runs the archives on five native platforms and uses the Lin
 - Review newly reported configuration issues in JSON, JSONC, TOML and YAML. The shared settings catalog covers local overrides and profile locations. Missing and unknown MCP endpoints can make a scan incomplete.
 - Staged checks preserve Git-quoted filenames and lines that begin with `++`. SARIF encodes spaces, Unicode and reserved URI characters so GitHub can locate the affected line.
 - A client tool with a session lock must still be permitted by the current policy. The MCP proxy checks bounded HTTP and event stream messages and terminates when the upstream process exits.
+
+#### Client upgrades and enforcement
 
 - Preview one client with `install <client> --dry-run`. A global profile honors absolute `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `PI_CODING_AGENT_DIR`. Pi now uses `~/.pi/agent/extensions` by default. Antigravity uses `~/.gemini/config/hooks.json` for a global definition. Reinstall to migrate exact known legacy definitions. A customized hook needs review.
 - Codex tracks `Bash|apply_patch` for `PreToolUse`. Review changed entries in `/hooks`. Configuration alone is never sufficient for a live claim. `doctor --verify` is limited to protocol examples. `doctor --live` requires two fresh operator-directed tests.

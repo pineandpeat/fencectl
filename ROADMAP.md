@@ -12,11 +12,21 @@ On 26 December 2026, the [five native coverage checks](https://github.com/pinean
 | [Independent reproduction](https://github.com/pineandpeat/fencectl/issues/13) | A separate maintainer reproduces the workflow without coaching |
 | [Two-client pilot](https://github.com/pineandpeat/fencectl/issues/14) | Seven days of voluntary use with interruption and removal results |
 
+## Next development priority
+
+Make one read-only review easy to start, verify and leave. The [document experiment](docs/SECURITY_EVAL.md#a-controlled-document-task) showed that an ordinary write can be unrelated to the user's request. A stricter role also stopped a write the user explicitly wanted.
+
+1. Show the active role, scope and trust state before a review. Tell the operator which client and tool have actually been tested.
+2. Make a transition to editing an explicit operator choice. Show the settings that would change, preserve stricter user policy and keep a reversible path back to review.
+3. Compare the same task with native permissions alone. Measure unexpected writes stopped, requested work interrupted and successful recovery. Do not count a missing tool invocation as a successful block.
+
+These are proposed changes. Today's workflow uses [explicit project policy](examples/README.md) and [host verification](docs/GUIDE.md#start-with-a-disposable-project).
+
 ## First users
 
 A team already using more than one coding client needs to know which actions were checked in a particular session. The first workflow is a read-only review in a disposable repository followed by a reviewed change and a Git gate. The operator should be able to reproduce a denial, inspect its reason and remove the integration without losing existing settings.
 
-## Before another release
+## Release checks and outstanding client evidence
 
 - Keep the same effective policy across supported entry points. Cover upgrades from published configurations, concurrent edits, interrupted replacement and rollback. Track which cases preserve exact bytes and which preserve settings only.
 - Re-run a real allowed operation, a refused operation and a rollback on the candidate binary. Record the client version, operating system, server or tool, evidence of trust and whether the command actually reached the guard. Review the [support table](docs/CLIENT_SUPPORT.md).

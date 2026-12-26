@@ -13,8 +13,8 @@ import (
 	"github.com/pineandpeat/fencectl/internal/policy"
 )
 
-// Archive builds set Version with -ldflags. go install module@version
-// already records the selected module version in the executable.
+// Version identifies the CLI in reports and command output. Archives set
+// it at link time. Go installs carry the module version in the binary.
 var Version string
 
 func init() {
@@ -40,7 +40,7 @@ func (m *multiStringFlag) Set(v string) error {
 }
 
 const samplePolicyYAML = `# fencectl security policy configuration
-# Docs: https://github.com/pineandpeat/fencectl
+# Examples: https://github.com/pineandpeat/fencectl/tree/main/examples
 apiVersion: fencectl/v1
 version: 1
 profile: balanced # balanced | strict | ci
@@ -235,9 +235,14 @@ func confirmPrompt(in io.Reader, out io.Writer) bool {
 func printUsage(w io.Writer) {
 	fmt.Fprintf(w, `fencectl %s — local checks for coding agent tools, Git changes and MCP calls
 
+Try a decision without running the quoted command
+  fencectl check --role readonly "git status"
+  fencectl check --role readonly "touch notes.md"
+  Built-in enforcing policy: allow (0), then deny (10). No file is created.
+
 Inspect a project
   scan [--json|--sarif] [dir]                    Check selected files and report coverage
-  check [--role r] [--profile p] [--audit] cmd   Evaluate command text without running it
+  check [--role r] [--json] [--audit] cmd        Evaluate command text without running it
   init [--force]                                 Create a sample .fencectl.yaml
   policy <list|validate|test|replay>              Validate policy or replay retained commands
   supply-chain [--verify-registry] npm|pypi pkg Check package names, optionally query a registry
@@ -273,6 +278,7 @@ Review local records
   version
 
 Roles and tool checks cover recognized operations. They do not isolate processes.
-Use a verified host session before relying on a hook. See docs/CLIENT_SUPPORT.md.
+Verify a live session before relying on a hook. Shadow mode permits actions.
+Guide and recovery: https://github.com/pineandpeat/fencectl/blob/main/docs/GUIDE.md
 `, Version)
 }

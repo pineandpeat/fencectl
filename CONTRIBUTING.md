@@ -2,6 +2,16 @@
 
 Use a fresh test repository and synthetic data. Report sensitive issues privately through the [security policy](SECURITY.md). For ordinary bugs include the host and version, whether a hook was delivered and the observed effect. A false positive on a routine task is especially useful.
 
+## Find the right place
+
+| Change | Start here | What to include |
+| --- | --- | --- |
+| A setup failure | [Installation report](https://github.com/pineandpeat/fencectl/issues/new?template=bug_report.yml) | CLI and host versions, scope and first failing step |
+| A normal operation was blocked | [False positive report](https://github.com/pineandpeat/fencectl/issues/new?template=false_positive.yml) | A synthetic example, rule ID and expected result |
+| An agent wrote something it should not have | [Private report](https://github.com/pineandpeat/fencectl/security/advisories/new) | A minimal reproduction without credentials, personal paths or logs |
+| A change to the CLI or an adapter | [Source map](docs/ARCHITECTURE.md) | The entry point, affected clients and a control case |
+| An example or translation | [Documentation index](docs/README.md) | Matching commands, outcomes and limits in all three introductions |
+
 ## Review checklist
 
 - Start with a failing case on the previous build. Keep the comparison input unchanged. Add a clean control and state what would count as an inconclusive result.
@@ -20,12 +30,16 @@ go test -count=1 ./...
 go test -race -count=1 ./...
 go build -o bin/fencectl ./cmd/fencectl
 bin/fencectl eval
+bin/fencectl policy test --config examples/readonly.yaml examples/readonly.tests.yaml
+python3 -I tools/lab/check_sources.py bin/fencectl
 python3 tools/lab/contracts.py bin/fencectl
 ```
 
 The [coverage checks and recovery tests](docs/TESTING.md) give the exact commands, minimum counts and client-testing limits. Attach a failing control and its corrected result to a bug fix. Keep private projects and credentials out of test logs.
 
 CI also uses Node.js to syntax-check the editor and SDK drivers. It checks local links in the operator documentation and exercises the quick start in a fresh profile before running the archive rehearsal.
+
+## Packaging and release checks
 
 Continuous integration uses a disposable version string to exercise the same five archives as the tag workflow. [The archive script](tools/build-archives.sh) requires a fresh output directory, a version such as `0.0.0-lab.1`, Bash, Go, zip, unzip, tar, cmp and GNU sha256sum. No publishing credentials are needed to check the files.
 

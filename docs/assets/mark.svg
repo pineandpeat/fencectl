@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="name">
+  <title id="name">fencectl</title>
+  <rect width="64" height="64" rx="15" fill="#102436"/>
+  <path fill="#6fe7c0" d="M12 21l5-5 5 5v29H12zm15-7 5-5 5 5v20l-10-6zm15 7 5-5 5 5v8H42z"/>
+  <path fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" d="m30 42 8 8 15-15"/>
+</svg>

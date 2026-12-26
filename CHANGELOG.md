@@ -18,6 +18,7 @@ Start with a [clean project](docs/GUIDE.md#start-with-a-disposable-project). If 
 - MCP proxy status omits the upstream URL and shows the effective read-only mode. New unnamed servers use an opaque lock key. A matching legacy pin migrates on the next verified catalog. A mismatch still blocks. Review old lock files and logs for sensitive values. Use a stable, public `--name` when connection arguments change.
 - Verification commands reject unused positional inputs. Use `policy validate --config path`, `policy replay --audit path`, or `verify --config path`. Keep attestation creation flags separate from `attest --verify`.
 - `supply-chain --verify-registry` accepts public names only, including scoped npm names. Omit version tags, private paths and URLs. A missing publication date, redirect or unreadable response returns exit 2. PyPI age uses [Simple Index file upload times](https://docs.pypi.org/api/index-api/) and [normalized project names](https://packaging.python.org/en/latest/specifications/name-normalization/).
+
 #### Project files and stored state
 
 - The supported client list now has ten groups. A configuration lock can report `untracked` entries for paths that are outside the new scope. Review the difference and any controls you still need before refreshing the lock.

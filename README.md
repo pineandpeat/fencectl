@@ -1,6 +1,6 @@
 <h1 align="center"><img src="docs/assets/mark.svg" alt="" width="34" height="34" align="absmiddle"> fencectl</h1>
 
-<p align="center"><strong>Check what an AI coding agent is about to do, locally.</strong></p>
+<p align="center"><strong>Local policy checks for AI coding agents</strong></p>
 
 <p align="center">
   <a href="https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -8,15 +8,17 @@
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-516782"></a>
 </p>
 
-<p align="center">English · <a href="docs/README.zh-CN.md">简体中文</a> · <a href="docs/README.ja.md">日本語</a> &nbsp;·&nbsp; <a href="docs/README.md">Docs</a> &nbsp;·&nbsp; <a href="docs/CLIENT_SUPPORT.md">Client tests</a> &nbsp;·&nbsp; <a href="https://github.com/pineandpeat/fencectl/discussions">Discussions</a></p>
+<p align="center">English · <a href="docs/README.zh-CN.md">简体中文</a> · <a href="docs/README.ja.md">日本語</a> &nbsp;·&nbsp; <a href="docs/README.md">Docs</a> · <a href="docs/CLIENT_SUPPORT.md">Client tests</a></p>
 
-You ask an agent for a document title. It tries to create a file. In [a real Claude Code session](docs/SECURITY_EVAL.md#a-controlled-document-task), the default policy allowed an unexpected write. With `readonly`, fencectl refused the same kind of write.
+In [a Claude Code test](docs/SECURITY_EVAL.md#a-controlled-document-task), we asked for a document title. The agent also created a file. A read-only policy stopped the write when we repeated the task.
 
-fencectl is a Go CLI. It can check command text, receive tool calls from a trusted hook, inspect a configured MCP connection and review the staged Git diff. You choose where to connect it.
+Use fencectl to check tool calls before execution, inspect a repository before opening it, or review staged changes before a commit. Checks run locally.
 
 <p align="center"><img src="docs/assets/readonly.svg" width="640" alt="With the readonly role, git status is allowed and touch notes.md is denied by role/readonly-write-blocked."></p>
 
 ## Install the CLI
+
+This guide targets v1.4.0. Check `fencectl version` in the environment that launches your client.
 
 **Homebrew** on macOS or Linux
 
@@ -114,8 +116,33 @@ Hooks depend on the client delivering the event and honoring the response. Roles
 
 Use the [pinned workflow example](docs/CI.md#pull-request-check) to scan a repository and check a pull request together. Fetch both revisions. By default, a missing comparison base fails the combined check. [View the Action on GitHub Marketplace](https://github.com/marketplace/actions/fencectl-ai-agent-security-gate).
 
+<details>
+<summary>Show the pull request workflow</summary>
+
+```yaml
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: guard
+        uses: pineandpeat/fencectl@f9e8db5d6763a2f68dcc6a9cc96f9ae3f0d95e5e
+        with:
+          mode: both
+          base-ref: ${{ github.event.pull_request.base.sha }}
+          sarif-file: fencectl.sarif
+```
+
+</details>
+
 ## Help and development
 
-[Operator guide](docs/GUIDE.md) · [Test results](docs/TESTING.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Report a security issue privately](SECURITY.md)
+[Discussions](https://github.com/pineandpeat/fencectl/discussions) · [Operator guide](docs/GUIDE.md) · [Test results](docs/TESTING.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Report a security issue privately](SECURITY.md)
 
 Maintained by [pineandpeat](https://github.com/pineandpeat) and [contributors](https://github.com/pineandpeat/fencectl/graphs/contributors). Released under the [MIT license](LICENSE).

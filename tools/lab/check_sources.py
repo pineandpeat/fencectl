@@ -104,6 +104,9 @@ def check_documented_examples(run):
     for token in ('git status','touch notes.md','role/readonly-write-blocked','exit 0','exit 10'):
         assert token in figure,token
     workflow = Path('docs/CI.md').read_text()
+    example, = re.findall(r'```yaml\n(on: pull_request\n.*?)```',workflow,flags=re.S)
+    for filename in introduction:
+        assert example in Path(filename).read_text(),filename
     consumer = Path('.github/workflows/consumer.yml').read_text()
     refs = set(re.findall(r'pineandpeat/fencectl@([a-f0-9]{40})',workflow))
     assert len(refs)==1 and refs==set(re.findall(r'pineandpeat/fencectl@([a-f0-9]{40})',consumer))

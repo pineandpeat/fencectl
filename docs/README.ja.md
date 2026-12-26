@@ -1,6 +1,6 @@
 <h1 align="center"><img src="assets/mark.svg" alt="" width="34" height="34" align="absmiddle"> fencectl</h1>
 
-<p align="center"><strong>AI コーディングエージェントの操作を、実行前に手元のルールで確認します。</strong></p>
+<p align="center"><strong>AI のツール呼び出しを実行前にローカルで確認</strong></p>
 
 <p align="center">
   <a href="https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -8,15 +8,17 @@
   <a href="../LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-516782"></a>
 </p>
 
-<p align="center"><a href="../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · 日本語 &nbsp;·&nbsp; <a href="README.md">ドキュメント</a> &nbsp;·&nbsp; <a href="CLIENT_SUPPORT.md">検証結果</a> &nbsp;·&nbsp; <a href="https://github.com/pineandpeat/fencectl/discussions">ディスカッション</a></p>
+<p align="center"><a href="../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · 日本語 &nbsp;·&nbsp; <a href="README.md">ガイド</a> · <a href="CLIENT_SUPPORT.md">検証記録</a></p>
 
-レビューだけを頼んだのに、エージェントがファイルを作ろうとしたらどうなるでしょうか。[Claude Code で文書のタイトルを尋ねた検証](SECURITY_EVAL.md#a-controlled-document-task)では、既定のポリシーが意図しない書き込みを許可しました。`readonly` に切り替えると、同じ種類の書き込みを拒否できました。
+[Claude Code で文書のタイトルを尋ねた検証](SECURITY_EVAL.md#a-controlled-document-task)では、回答に加えてファイルも作成されました。読み取り専用のポリシーで同じ依頼をすると、書き込みは拒否されました。
 
-fencectl は Go 製の CLI です。コマンドの事前判定、クライアントのフックから届くツール呼び出し、指定した MCP 接続、Git のステージ済み差分をそれぞれ検査できます。
+fencectl は、リポジトリを開く前の設定、実行前のツール呼び出し、コミット前の Git 差分をローカルで検査します。
 
 <p align="center"><img src="assets/readonly.svg" width="640" alt="readonly では git status を許可し、touch notes.md を role/readonly-write-blocked で拒否します。"></p>
 
 ## CLI をインストールする
+
+このガイドは v1.4.0 向けです。インストール後、クライアントの起動環境で `fencectl version` を確認してください。
 
 **macOS と Linux** では Homebrew が使えます。
 
@@ -65,7 +67,7 @@ fencectl doctor --live claude
 
 **3. 元に戻します。** `fencectl uninstall claude --dry-run` で確認し、`fencectl uninstall claude` を実行します。クライアントを再起動し、既存の設定を確認します。インストール時に `--global` を使った場合、削除時も同じ範囲を指定します。
 
-**Codex** は `claude` を `codex` に置き換え、`/hooks` で実際のコマンドを確認します。**Pi** は `pi` を指定し、拡張が信頼されて読み込まれているかを確認します。詳しくは[操作ガイド](GUIDE.md)をご覧ください。
+**Codex** は `claude` を `codex` に置き換え、`/hooks` で実際のコマンドを確認します。**Pi** は `pi` を指定し、拡張が信頼されて読み込まれているかを確認します。詳しくは[相談する](https://github.com/pineandpeat/fencectl/discussions) · [操作ガイド](GUIDE.md)をご覧ください。
 
 ### Claude Code プラグインとスキル
 
@@ -113,6 +115,31 @@ role: readonly
 ## GitHub Actions
 
 [コミットを固定したワークフロー例](CI.md#pull-request-check)でリポジトリとプルリクエストの差分をまとめて確認できます。比較する両方のコミットを取得してください。既定の複合チェックでは比較元がない場合は失敗します。[GitHub Marketplace で見る](https://github.com/marketplace/actions/fencectl-ai-agent-security-gate)。
+
+<details>
+<summary>プルリクエスト用のワークフローを表示</summary>
+
+```yaml
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: guard
+        uses: pineandpeat/fencectl@f9e8db5d6763a2f68dcc6a9cc96f9ae3f0d95e5e
+        with:
+          mode: both
+          base-ref: ${{ github.event.pull_request.base.sha }}
+          sarif-file: fencectl.sarif
+```
+
+</details>
 
 ## サポートと開発
 

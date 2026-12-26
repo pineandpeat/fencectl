@@ -1,6 +1,6 @@
 <h1 align="center"><img src="assets/mark.svg" alt="" width="34" height="34" align="absmiddle"> fencectl</h1>
 
-<p align="center"><strong>在 AI 编程助手动手之前，先用本地规则检查它要做的操作。</strong></p>
+<p align="center"><strong>在本地检查 AI 编程助手的工具调用</strong></p>
 
 <p align="center">
   <a href="https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -8,15 +8,17 @@
   <a href="../LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-516782"></a>
 </p>
 
-<p align="center"><a href="../README.md">English</a> · 简体中文 · <a href="README.ja.md">日本語</a> &nbsp;·&nbsp; <a href="README.md">使用文档</a> &nbsp;·&nbsp; <a href="CLIENT_SUPPORT.md">实测记录</a> &nbsp;·&nbsp; <a href="https://github.com/pineandpeat/fencectl/discussions">讨论</a></p>
+<p align="center"><a href="../README.md">English</a> · 简体中文 · <a href="README.ja.md">日本語</a> &nbsp;·&nbsp; <a href="README.md">文档</a> · <a href="CLIENT_SUPPORT.md">实测记录</a></p>
 
-你只让编程助手读一份文档，它却想顺手写个文件。在[一次真实的 Claude Code 会话](SECURITY_EVAL.md#a-controlled-document-task)里，默认策略允许了这次写入。改用 `readonly` 角色后，同类写入被拦下了。
+[一次 Claude Code 实测](SECURITY_EVAL.md#a-controlled-document-task)中，我们只问了文档标题，助手却顺手创建了文件。换成只读策略再试，写入被拦下了。
 
-fencectl 是一个 Go 命令行工具。你可以用它预判一条命令，通过客户端挂钩检查工具调用，给指定的 MCP 连接加规则，或在提交前检查 Git 暂存区。
+fencectl 可以在打开仓库前扫描配置，在工具执行前检查请求，也可以在提交前检查 Git 暂存区。
 
 <p align="center"><img src="assets/readonly.svg" width="640" alt="只读角色允许 git status，拒绝 touch notes.md。命中规则为 role/readonly-write-blocked。"></p>
 
 ## 安装命令行工具
+
+以下说明适用于 v1.4.0。安装后，请在启动编程助手的环境中运行 `fencectl version` 核对版本。
 
 **macOS 或 Linux** 可以用 Homebrew 安装。
 
@@ -114,8 +116,33 @@ role: readonly
 
 使用[固定提交版本的工作流示例](CI.md#pull-request-check)检查仓库与拉取请求的差异。需要拉取比较双方的提交。默认的联合检查在缺少比较基准时会失败。[在 GitHub Marketplace 查看](https://github.com/marketplace/actions/fencectl-ai-agent-security-gate)。
 
+<details>
+<summary>展开拉取请求检查的完整配置</summary>
+
+```yaml
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: guard
+        uses: pineandpeat/fencectl@f9e8db5d6763a2f68dcc6a9cc96f9ae3f0d95e5e
+        with:
+          mode: both
+          base-ref: ${{ github.event.pull_request.base.sha }}
+          sarif-file: fencectl.sarif
+```
+
+</details>
+
 ## 使用与参与
 
-[操作指南](GUIDE.md) · [测试结果](TESTING.md) · [下一步计划](../ROADMAP.md) · [如何贡献](../CONTRIBUTING.md) · [私下报告安全问题](../SECURITY.md)
+[参与讨论](https://github.com/pineandpeat/fencectl/discussions) · [操作指南](GUIDE.md) · [测试结果](TESTING.md) · [下一步计划](../ROADMAP.md) · [如何贡献](../CONTRIBUTING.md) · [私下报告安全问题](../SECURITY.md)
 
 由 [pineandpeat](https://github.com/pineandpeat) 和[贡献者](https://github.com/pineandpeat/fencectl/graphs/contributors)维护，采用 [MIT 许可证](../LICENSE)。

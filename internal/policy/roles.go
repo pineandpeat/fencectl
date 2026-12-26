@@ -112,7 +112,7 @@ func (e *Engine) evaluateRoleCommand(a *ast.Analysis) []Finding {
 					RuleID:      "role/" + role + "-write-blocked",
 					Action:      ActionDeny,
 					Severity:    SeverityHigh,
-					Title:       fmt.Sprintf("Role %q forbids mutating command %q", role, cmd.Name),
+					Title:       fmt.Sprintf("Role %q forbids mutating commands", role),
 					Reason:      fmt.Sprintf("command %q modifies workspace or repository state under --role %s", cmd.Raw, role),
 					Command:     cmd.Raw,
 					Remediation: fmt.Sprintf("Use read-only inspection commands under --role %s.", role),

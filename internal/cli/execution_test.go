@@ -35,7 +35,10 @@ func TestCommandLifecycleWithRealGit(t *testing.T) {
 	callCLI(t, 1, "", "exec", "--", "git", "config", "--get", "test.absent")
 	callCLI(t, 1, "", "exec", "--", "fencectl-no-such-program")
 	callCLI(t, 10, "", "exec", "--role", "readonly", "--", "mkdir", "unwanted")
-	callCLI(t, 10, "", "check", "--role", "readonly", "--", "mkdir", "unwanted")
+	blocked, _ := callCLI(t, 10, "", "check", "--json", "--role", "readonly", "--", "mkdir", "unwanted")
+	if strings.Contains(blocked, "unwanted") {
+		t.Fatal("input in reason")
+	}
 	out, diag = callCLI(t, 0, "", "check", "--shadow", "--audit", "--role", "readonly", "--", "mkdir", "unwanted")
 	if !strings.Contains(diag, "SHADOW") {
 		t.Fatal("no shadow explanation")

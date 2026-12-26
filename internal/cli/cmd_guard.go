@@ -1,14 +1,12 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"sort"
 	"strings"
@@ -18,7 +16,6 @@ import (
 	"github.com/pineandpeat/fencectl/internal/hook"
 	"github.com/pineandpeat/fencectl/internal/mcpguard"
 	"github.com/pineandpeat/fencectl/internal/policy"
-	"github.com/pineandpeat/fencectl/internal/redact"
 	"github.com/pineandpeat/fencectl/internal/sandbox"
 	"github.com/pineandpeat/fencectl/internal/sarif"
 	"github.com/pineandpeat/fencectl/internal/scanner"
@@ -116,7 +113,7 @@ func runCheck(args []string) int {
 		return 2
 	}
 
-	cmdStr := strings.Join(fs.Args(), " ")
+	cmdStr := analysisText(fs.Args(), true)
 	if strings.TrimSpace(cmdStr) == "" {
 		b, err := io.ReadAll(os.Stdin)
 		if err != nil {
@@ -196,7 +193,7 @@ func runExec(args []string) int {
 		return 2
 	}
 
-	cmdStr := strings.Join(rest, " ")
+	cmdStr := analysisText(rest, true)
 	engine, ledger, err := loadRuntimeWithRole(*cfgPath, *workspace, *profile, *role)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -207,77 +204,17 @@ func runExec(args []string) int {
 	if code := authorizeExecution(ledger, "cli:exec", dec, *nonInteractive); code != 0 {
 		return code
 	}
-	start := time.Now()
-	var outBuf, errBuf bytes.Buffer
-	var stdoutW io.Writer = os.Stdout
-	var stderrW io.Writer = os.Stderr
-	if *redactOut {
-		stdoutW = &outBuf
-		stderrW = &errBuf
-	}
-
-	exitCode := 0
 	execArgv := rest
 	if len(rest) == 1 && strings.ContainsAny(rest[0], " \t|&;<>()$`\"'") {
 		execArgv = []string{"sh", "-c", rest[0]}
 	}
-	if isolation.enable {
-		ws := engine.Config().WorkspaceRoot
-		if strings.TrimSpace(*workspace) != "" {
-			ws = *workspace
-		}
-		brokerSess, bErr := loadBrokerSession(isolation.broker, isolation.vault, isolation.secrets)
-		if bErr != nil {
-			fmt.Fprintf(os.Stderr, "fencectl secret-broker error: %v\n", bErr)
-			return 2
-		}
-		sbRes, sbErr := sandbox.Run(context.Background(), sandbox.Options{
-			WorkspaceRoot: ws,
-			NoNet:         isolation.noNet,
-			NoLocalhost:   isolation.noLocalhost,
-			AllowHosts:    isolation.allowHosts,
-			SecretBroker:  brokerSess,
-		}, execArgv, os.Stdin, stdoutW, stderrW)
-		if sbErr != nil {
-			fmt.Fprintf(os.Stderr, "fencectl sandbox error: %v\n", sbErr)
-			exitCode = sbRes.ExitCode
-			if exitCode == 0 {
-				exitCode = 2
-			}
-		} else {
-			exitCode = sbRes.ExitCode
-		}
-	} else {
-		c := exec.Command(execArgv[0], execArgv[1:]...)
-		c.Stdin = os.Stdin
-		c.Stdout = stdoutW
-		c.Stderr = stderrW
-		if runErr := c.Run(); runErr != nil {
-			if ee, ok := runErr.(*exec.ExitError); ok {
-				exitCode = ee.ExitCode()
-			} else {
-				exitCode = 1
-			}
-		}
-	}
-	elapsedMs := time.Since(start).Milliseconds()
 
-	if *redactOut {
-		outRes := redact.Text(outBuf.String())
-		errRes := redact.Text(errBuf.String())
-		_, _ = io.WriteString(os.Stdout, outRes.Text)
-		_, _ = io.WriteString(os.Stderr, errRes.Text)
-		if outRes.Total+errRes.Total > 0 {
-			fmt.Fprintf(os.Stderr, "fencectl: redacted %d secret(s) from command output\n", outRes.Total+errRes.Total)
-		}
+	opts, err := isolation.options(engine.Config().WorkspaceRoot)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fencectl secret-broker error: %v\n", err)
+		return 2
 	}
-
-	source := "cli:exec"
-	if isolation.enable {
-		source = "cli:exec:sandbox"
-	}
-	ledger.Record(os.Stderr, source, dec, elapsedMs, &exitCode, policy.Proceed)
-	return exitCode
+	return launchChild(execArgv, opts, "cli:exec", dec, ledger, *redactOut)
 }
 
 func runSandbox(args []string) int {
@@ -305,23 +242,11 @@ func runSandbox(args []string) int {
 		return 2
 	}
 
-	ws := engine.Config().WorkspaceRoot
-	if strings.TrimSpace(*workspace) != "" {
-		ws = *workspace
-	}
-	brokerSess, bErr := loadBrokerSession(isolation.broker, isolation.vault, isolation.secrets)
-	if bErr != nil {
-		fmt.Fprintf(os.Stderr, "fencectl secret-broker error: %v\n", bErr)
+	opts, err := isolation.options(engine.Config().WorkspaceRoot)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fencectl secret-broker error: %v\n", err)
 		return 2
 	}
-	opts := sandbox.Options{
-		WorkspaceRoot: ws,
-		NoNet:         isolation.noNet,
-		NoLocalhost:   isolation.noLocalhost,
-		AllowHosts:    isolation.allowHosts,
-		SecretBroker:  brokerSess,
-	}
-
 	if *printProf {
 		if sandbox.BackendName() != "macos-seatbelt" {
 			fmt.Fprintln(os.Stderr, "--print-profile emits macOS Seatbelt profiles only, current backend:", sandbox.BackendName())
@@ -330,7 +255,7 @@ func runSandbox(args []string) int {
 		if len(opts.AllowHosts) > 0 || opts.SecretBroker != nil {
 			opts.NoNet = true
 		}
-		norm, err := sandbox.Normalize(opts)
+		norm, err := sandbox.Normalize(*opts)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "sandbox profile error: %v\n", err)
 			return 2
@@ -346,7 +271,7 @@ func runSandbox(args []string) int {
 		return 2
 	}
 
-	cmdStr := strings.Join(argv, " ")
+	cmdStr := analysisText(argv, false)
 	var dec policy.Decision
 	if *skipAST {
 		dec = policy.Decision{Action: policy.ActionAllow, Command: cmdStr}
@@ -357,34 +282,7 @@ func runSandbox(args []string) int {
 		}
 	}
 
-	start := time.Now()
-	var outBuf, errBuf bytes.Buffer
-	var stdoutW io.Writer = os.Stdout
-	var stderrW io.Writer = os.Stderr
-	if *redactOut {
-		stdoutW = &outBuf
-		stderrW = &errBuf
-	}
-
-	res, sbErr := sandbox.Run(context.Background(), opts, argv, os.Stdin, stdoutW, stderrW)
-	elapsedMs := time.Since(start).Milliseconds()
-
-	if *redactOut {
-		outRes := redact.Text(outBuf.String())
-		errRes := redact.Text(errBuf.String())
-		_, _ = io.WriteString(os.Stdout, outRes.Text)
-		_, _ = io.WriteString(os.Stderr, errRes.Text)
-		if outRes.Total+errRes.Total > 0 {
-			fmt.Fprintf(os.Stderr, "fencectl: redacted %d secret(s) from sandboxed output\n", outRes.Total+errRes.Total)
-		}
-	}
-
-	if sbErr != nil {
-		fmt.Fprintf(os.Stderr, "fencectl sandbox error (%s): %v\n", res.Backend, sbErr)
-	}
-	exitCode := res.ExitCode
-	ledger.Record(os.Stderr, "cli:sandbox:"+res.Backend, dec, elapsedMs, &exitCode, policy.Proceed)
-	return exitCode
+	return launchChild(argv, opts, "cli:sandbox", dec, ledger, *redactOut)
 }
 
 func runLandlockChild(args []string) int {

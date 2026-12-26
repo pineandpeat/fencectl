@@ -75,7 +75,17 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 	isApplyPatch := toolLower == "apply_patch" || toolLower == "apply_diff"
 	switch {
 	case isShell:
-		cmdStr = extractFirstString(args, "command", "CommandLine", "cmd", "script", "input")
+		// Never choose between two competing descriptions of a shell command.
+		for key, value := range args {
+			switch strings.ToLower(key) {
+			case "command", "commandline", "cmd", "script", "input":
+				str, ok := value.(string)
+				if !ok || strings.TrimSpace(str) == "" || cmdStr != "" {
+					return reject("ambiguous or invalid shell command")
+				}
+				cmdStr = str
+			}
+		}
 		if strings.TrimSpace(cmdStr) == "" {
 			return reject("missing shell command")
 		}
@@ -265,8 +275,15 @@ func extractApplyPatchPaths(patchText string) []string {
 				addPath(strings.TrimPrefix(trimmed, prefix))
 			}
 		}
-		if strings.HasPrefix(trimmed, "+++ ") {
-			addPath(strings.TrimPrefix(strings.TrimPrefix(trimmed, "+++ "), "b/"))
+		// Unified diffs carry both names, including pure deletions. Git
+		// separates an optional timestamp with a tab. Keep embedded spaces.
+		if strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "+++ ") {
+			path, _, _ := strings.Cut(line[4:], "\t")
+			prefix := "a/"
+			if line[0] == '+' {
+				prefix = "b/"
+			}
+			addPath(strings.TrimPrefix(path, prefix))
 		}
 	}
 	return out

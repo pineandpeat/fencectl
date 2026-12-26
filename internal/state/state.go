@@ -169,7 +169,7 @@ func (s *Store) checkSession(sess *SessionState, sessionID string, isMutating, i
 			Severity:    policy.SeverityCritical,
 			Title:       "Session locked down by escalation circuit-breaker",
 			Reason:      fmt.Sprintf("session %q is in lockdown (%s); mutating and network actions are denied until unlocked", sessionID, sess.LockReason),
-			Remediation: fmt.Sprintf("Inspect recent denials with `fencectl audit`, then run `fencectl unlock --session %s` to resume.", sessionID),
+			Remediation: "Inspect recent denials with `fencectl audit`, then unlock only the intended session.",
 		})
 	}
 

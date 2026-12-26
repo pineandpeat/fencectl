@@ -33,6 +33,12 @@ func (d Decision) ForOutput() Decision {
 	// A redactor cannot recognize every token format. Do not echo the input.
 	d.Command = ""
 	d.Findings = PublicFindings(d.Findings)
+	// Runtime reasons can embed entire commands or arbitrary tool arguments.
+	// Keep rule titles and remediation. File-based scan reports use PublicFindings directly.
+	for i := range d.Findings {
+		d.Findings[i].Reason = ""
+		d.Findings[i].File = ""
+	}
 	return d
 }
 

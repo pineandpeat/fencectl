@@ -203,7 +203,7 @@ func printDecision(w io.Writer, dec policy.Decision, elapsedMs int64) {
 	safe := sanitizeDecisionForOutput(dec)
 	fmt.Fprintf(w, "[%s] parsed=%d commands (%dms)\n", strings.ToUpper(string(safe.Action)), safe.Parsed, elapsedMs)
 	for _, f := range safe.Findings {
-		fmt.Fprintf(w, "  - (%s/%s) %s: %s\n", f.RuleID, f.Severity, f.Title, f.Reason)
+		fmt.Fprintf(w, "  - (%s/%s) %s\n", f.RuleID, f.Severity, f.Title)
 		if f.Remediation != "" {
 			fmt.Fprintf(w, "    fix: %s\n", f.Remediation)
 		}

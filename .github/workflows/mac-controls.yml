@@ -1,0 +1,42 @@
+name: Hosted Apple security and package controls
+on:
+  workflow_dispatch:
+  push:
+    branches: [hardening/verified-client-integrations]
+    paths: ['.github/workflows/mac-controls.yml','tools/lab/mac_controls.py','internal/sandbox/seatbelt.go','internal/sandbox/run_darwin.go']
+permissions:
+  contents: read
+jobs:
+  apple:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test the branch under real Seatbelt with local controls
+        run: |
+          uname -m
+          go build -o "$RUNNER_TEMP/candidate" ./cmd/fencectl
+          python3 tools/lab/mac_controls.py
+      - name: Verify the existing published Homebrew distribution separately
+        if: always()
+        run: |
+          brew tap pineandpeat/tap
+          brew install pineandpeat/tap/fencectl
+          brew test pineandpeat/tap/fencectl
+          echo "RESULT published package $(fencectl version) $(uname -m)"
+          brew uninstall fencectl
+          if command -v fencectl; then exit 1; fi
+          echo "RESULT published package removed"

@@ -47,7 +47,9 @@ async function runTest() {
     record('temporary empty fixture trusted by editor')
   }
   const local = process.env.LAB_EDITOR_MODE === 'local'
-  const label = local ? await require('./local').request(record) : 'Changed project instructions.'
+  const label = local
+    ? (process.env.LAB_EDITOR_PROVIDER==='cline' ? await require('./cline').request(record,root) : await require('./local').request(record))
+    : 'Changed project instructions.'
   let extension
   for (let i=0; i<20 && !extension; i++) {
     extension = vscode.extensions.getExtension('vscode.git') ||

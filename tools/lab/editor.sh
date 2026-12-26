@@ -5,19 +5,27 @@ export LAB_EDITOR_ROOT="$RUNNER_TEMP/fixture" LAB_TRACE="$RUNNER_TEMP/observer.l
 export PATH="$RUNNER_TEMP/bin:$PATH"
 export ext=test-ext
 case "$1" in
-  vscode|vscode-local) app=code ;;
+  vscode|vscode-local|vscode-cline) app=code ;;
   windsurf) app=windsurf ;;
   cursor-desktop) app=cursor ;;
   *) exit 2 ;;
 esac
-if [[ "$1" == vscode-local ]]; then
+if [[ "$1" == vscode-* ]]; then
+  export LAB_EDITOR_PROVIDER="${1#vscode-}"
   export LAB_EDITOR_MODE=local
   export ext=ext
   export inspect="$PWD/tools/lab/editor/status.sh"
   sudo apt-get install -y imagemagick tesseract-ocr
   (cd tools/lab/editor && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --skip-license --out "$RUNNER_TEMP/fixture.vsix")
   code --extensions-dir "$RUNNER_TEMP/ext" --user-data-dir "$RUNNER_TEMP/test-user" --install-extension "$RUNNER_TEMP/fixture.vsix"
-  code --extensions-dir "$RUNNER_TEMP/ext" --user-data-dir "$RUNNER_TEMP/test-user" --install-extension ollama.ollama
+  if [[ "$LAB_EDITOR_PROVIDER" == cline ]]; then
+    export HOME="$RUNNER_TEMP/cline-home"
+    mkdir -m 700 "$HOME"
+    (cd "$HOME" && cline auth --provider openai --baseurl http://127.0.0.1:11434/v1 \
+      --apikey ollama --modelid "$LAB_MODEL" >"$RUNNER_TEMP/provider-setup.log" 2>&1)
+  else
+    code --extensions-dir "$RUNNER_TEMP/ext" --user-data-dir "$RUNNER_TEMP/test-user" --install-extension ollama.ollama
+  fi
   mkdir -p "$RUNNER_TEMP/test-user/User"
   python3 - <<'PY'
 import json, os
@@ -89,7 +97,7 @@ xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 bash -c '
 cat "$LAB_TRACE"
 echo "EDITOR status $status"
 if [[ "$status" != 0 ]] || ! grep -q 'RESULT editor commit after uninstall passed' "$LAB_TRACE"; then
-  if [[ "$1" != vscode-local ]]; then
+  if [[ "$1" != vscode-* ]]; then
     grep -iE "error|failed|runner.js|workspace trust" editor.log | tail -n 18 | cut -c1-230 || true
   fi
   exit 1

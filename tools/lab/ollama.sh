@@ -30,8 +30,8 @@ fi
 [[ "$1" == run ]]
 ollama list
 status=0
-if [[ "$2" == vscode-local ]]; then
-  bash tools/lab/editor.sh vscode-local || status=$?
+if [[ "$2" == vscode-local || "$2" == vscode-cline ]]; then
+  bash tools/lab/editor.sh "$2" || status=$?
   grep -E '\[GIN\].* 200 .*POST.*"/(api/chat|v1/chat/completions)"' "$RUNNER_TEMP/server.log" >/dev/null || status=1
 elif [[ "$2" == claude_approval.mjs ]]; then
   env -i PATH="$PATH" RUNNER_TEMP="$RUNNER_TEMP" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \

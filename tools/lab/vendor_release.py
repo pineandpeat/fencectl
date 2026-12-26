@@ -1,0 +1,69 @@
+"""Download the official release artifact into this VM only and record provenance."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import urllib.request
+import zipfile
+
+assert os.environ.get('GITHUB_ACTIONS')=='true'
+project=sys.argv[1]
+repo={'dcg':'Dicklesworthstone/destructive_command_guard',
+      'openmoat':'crocodile-labs/openmoat','roo':'RooCodeInc/Roo-Code'}[project]
+dest=Path(os.environ['RUNNER_TEMP'])
+with urllib.request.urlopen('https://api.github.com/repos/'+repo+'/releases/latest',timeout=40) as res:
+    release=json.load(res)
+print('RELEASE',repo,release['tag_name'],flush=True)
+assets=release['assets']
+if project=='roo':
+    choices=[a for a in assets if a['name'].endswith('.vsix')]
+else:
+    choices=[a for a in assets if re.search('linux',a['name'],re.I) and
+             re.search('amd64|x86_64|x64',a['name'],re.I) and
+             not re.search('gui|desktop|musl|server|aarch',a['name'],re.I) and
+             (a['name'].endswith(('.tar.gz','.tgz','.tar.xz','.zip')) or '.' not in a['name'])]
+if len(choices)!=1:
+    print('ASSETS', [a['name'] for a in assets if project=='roo' or 'linux' in a['name'].lower()][:36])
+    raise SystemExit('No unambiguous release asset')
+asset=choices[0]
+if not asset['browser_download_url'].startswith('https://github.com/'+repo+'/releases/download/'):
+    raise SystemExit('Unexpected release origin')
+out=dest/('archive.vsix' if project=='roo' else 'artifact')
+print('ASSET',asset['name'],asset.get('digest'))
+subprocess.run(['curl','-fsSL','--retry','2','--max-time','220','--proto','=https',
+                '-o',str(out),asset['browser_download_url']],check=True)
+with out.open('rb') as f:
+    digest='sha256:'+hashlib.file_digest(f,'sha256').hexdigest()
+if not asset.get('digest') or asset['digest']!=digest:
+    raise SystemExit('Cannot validate release digest')
+if project=='roo':
+    with zipfile.ZipFile(out) as z:
+        pkg=json.loads(z.read('extension/package.json'))
+        print('VERIFIED',pkg['publisher'],pkg['name'],pkg['version'])
+    sys.exit(0)
+
+exe=dest / project
+if tarfile.is_tarfile(out):
+    with tarfile.open(out) as tar:
+        candidates=[m for m in tar.getmembers() if m.isfile() and Path(m.name).name==project]
+        if len(candidates)!=1:
+            print('FILES',tar.getnames()[:20])
+            raise SystemExit('Ambiguous binary path')
+        with tar.extractfile(candidates[0]) as src, exe.open('wb') as f:
+            shutil.copyfileobj(src,f)
+elif zipfile.is_zipfile(out):
+    with zipfile.ZipFile(out) as z:
+        members=[i for i in z.namelist() if Path(i).name==project]
+        if len(members)!=1: raise SystemExit('Ambiguous binary path')
+        exe.write_bytes(z.read(members[0]))
+else:
+    out.rename(exe)
+exe.chmod(0o700)
+for arg in (['--version'],['--help'],['hook','--help'],['install','--help']):
+    result=subprocess.run([str(exe),*arg],cwd=dest,text=True,input='',capture_output=True,timeout=25)
+    print('PROBE',project,arg,result.returncode,(result.stdout+result.stderr)[:2200])

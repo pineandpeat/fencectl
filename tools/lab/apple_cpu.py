@@ -48,11 +48,14 @@ def run(root,model):
     subprocess.run(['tar','-xzf',str(archive),'-C',str(directory)],check=True)
     server=next(directory.rglob('llama-server'))
     env=dict(os.environ,LAB_APPLE_CPU='1')
+    # Hold sampler defaults fixed for Codex's literal patch-copying tasks.
+    sampling=['--temp','0','--seed','42'] if os.getenv('LAB_CLIENT')=='codex' else []
+    print('CONFIG Apple server sampler',sampling or 'default')
     output=root/'cpu-server.log'
     with output.open('w') as log:
         proc=subprocess.Popen([str(server),'--host','127.0.0.1','--port','11435',
                     '--model',str(blob),'--alias',model,'--ctx-size',context,
-                    '--threads','3','--parallel','1','--n-gpu-layers','0','--jinja'],
+                    '--threads','3','--parallel','1','--n-gpu-layers','0','--jinja',*sampling],
                     env=env,cwd=server.parent,stdin=subprocess.DEVNULL,
                     stdout=log,stderr=subprocess.STDOUT)
         try:

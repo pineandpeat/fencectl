@@ -255,6 +255,20 @@ def run(client):
                 # No raw vendor response, prompts or environment in the CI log.
                 print('DIAGNOSTIC',client,phase,'stdout_size',len(p.stdout),'stderr_size',len(p.stderr))
                 if client=='codex':
+                    if os.name=='posix':
+                        for line in p.stdout.splitlines():
+                            if not line.startswith('{'):
+                                continue
+                            item=json.loads(line).get('item',{})
+                            if item.get('type')!='command_execution':
+                                continue
+                            command=item.get('command','')
+                            output=item.get('aggregated_output','').lower()
+                            print('OBSERVED Codex command',phase,'patch requested','apply_patch' in command,
+                                  'file requested',target.name in command,
+                                  'exit',item.get('exit_code'),'errors',[x for x in ('not found',
+                                   'not permitted','no such file','permission denied','invalid patch',
+                                   'failed to create','createprocess','sandbox','timed out') if x in output])
                     if os.name=='nt':
                         from windows_client import diagnostic, observe_execution
                         diagnostic(p.stderr)

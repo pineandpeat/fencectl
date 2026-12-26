@@ -19,8 +19,12 @@ permissions:
   contents: read
 jobs:
   session:
-    name: ${{ inputs.client || 'codex-patch' }} on ${{ inputs.platform || 'macos-15' }}
-    runs-on: ${{ github.event_name == 'push' && 'macos-15' || inputs.platform == 'macos-15' && 'macos-15' || inputs.platform == 'windows-latest' && 'windows-latest' || 'macos-15-intel' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(github.event_name == 'push' && '["macos-15","macos-15-intel"]' || format('["{0}"]',inputs.platform)) }}
+    name: ${{ inputs.client || 'codex-patch' }} on ${{ matrix.platform }}
+    runs-on: ${{ matrix.platform == 'macos-15' && 'macos-15' || matrix.platform == 'windows-latest' && 'windows-latest' || 'macos-15-intel' }}
     timeout-minutes: 70
     env:
       PYTHONUTF8: '1'

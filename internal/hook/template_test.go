@@ -65,6 +65,7 @@ func TestOnlyReviewedTemplateShapesCanBeCreated(t *testing.T) {
 	fields := func(path, body string) map[string]any { return map[string]any{"file_path": path, "content": body} }
 	for _, args := range []map[string]any{
 		fields(".env", "PORT=3000"), fields(".env.local", "PORT=3000"), fields("nested/.env.example", "PORT=3000"), fields(".env.example ", "PORT=3000"),
+		fields(name, "PIN=1234"), fields(name, "PWD=default"), fields(name, "WEBHOOK=local"), fields(name, "LOGIN=admin"), fields(name, "SEED=hello"), fields(name, "SIGNING=quick"), fields(name, "IDENTITY=admin"), fields(name, "DSN=local"), fields(name, "DEPLOY_RANDOM=abcd"), fields(name, "LOG_LEVEL=private"), fields(name, "PORT=99999"), fields(name, "DEBUG=unusual"),
 		fields(name, "API_TOKEN=PRIVATE_SAMPLE"), fields(name, "KEY=PRIVATE_SAMPLE"), fields(name, "PASSWORD=demo"),
 		fields(name, "PORT=3000\nPASSWORD=PRIVATE_SAMPLE"), fields(name, "DB_URL=https://example.invalid"),
 		fields(name, "source local-config"), fields(name, "PORT=3000\nPORT=3100"), fields(name, "VALUE=$HOME"),

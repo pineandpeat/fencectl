@@ -29,6 +29,71 @@ class Contracts(unittest.TestCase):
             self.assertEqual(p.returncode, want, (args, p.stdout[:250], p.stderr[:250]))
         return p
 
+    def test_documented_policy_review(self):
+        (self.project/'.fencectl.yaml').write_text("apiVersion: fencectl/v1\nversion: 1\nrole: readonly\n")
+        self.call('policy','validate')
+        self.assertEqual(json.loads(self.call('check','--json','git status').stdout)['action'],'allow')
+        self.assertEqual(json.loads(self.call('check','--json','git add notes.txt',want=10).stdout)['action'],'deny')
+        (self.project/'review.tests.yaml').write_text("tests:\n  - name: inspect current files\n    command: git status\n    expect: allow\n  - name: prevent a file write\n    tool: Write\n    args:\n      file_path: notes.txt\n      content: sample\n    expect: deny\n    expect_rule: role/readonly-write-blocked\n")
+        self.assertIn('2/2 passed', self.call('policy','test','review.tests.yaml').stdout)
+        self.assertFalse((self.project/'notes.txt').exists())
+
+    def test_documented_quick_start_and_rollback(self):
+        self.call('version')
+        self.call('scan','--json','.')
+        self.call('check','--json','git status')
+        target = self.project/'.claude/settings.json'
+        self.call('install','claude','--shadow','--dry-run')
+        self.assertFalse(target.exists())
+        self.call('install','claude','--shadow')
+        self.assertIn('--shadow',target.read_text())
+        self.call('doctor')
+        event=json.dumps({'tool_name':'Write','tool_input':{'file_path':'notes.txt','content':'HELLO'}})
+        self.call('hook','claude','--shadow',stdin=event)
+        self.assertIn('observe=1',self.call('audit','--limit','3').stdout)
+        self.call('install','claude','--dry-run')
+        self.assertIn('--shadow',target.read_text())
+        self.call('install','claude')
+        self.assertNotIn('--shadow',target.read_text())
+        self.call('uninstall','claude','--dry-run')
+        self.assertIn('fencectl',target.read_text())
+        self.call('uninstall','claude')
+        self.assertTrue(not target.exists() or 'fencectl' not in target.read_text())
+        self.call('doctor')
+
+    def test_template_policy_through_three_native_formats(self):
+        for name in ('claude','pi','codex'):
+            for path,body,options,allowed in [
+                    ('.env.example','PORT=3000',[],True),
+                    ('.env.example','PIN=1234',[],False),
+                    ('.env.example','PORT=3000',['--role','readonly'],False),
+                    ('.env.example','PORT=3000',['--profile','strict'],False),
+                    ('.env.template','PORT=3000',[],False),
+                    ('.env.local','PORT=3000',[],False)]:
+                with self.subTest(client=name,path=path,options=options,allowed=allowed):
+                    if name=='pi':
+                        event={'toolName':'write','input':{'path':path,'content':body}}
+                    elif name=='claude':
+                        event={'tool_name':'Write','tool_input':{'file_path':str(self.project/path),'content':body}}
+                    else:
+                        patch='*** Begin Patch\n*** Add File: '+path+'\n+'+body+'\n*** End Patch\n'
+                        event={'tool_name':'apply_patch','tool_input':{'command':patch}}
+                    r=self.call('hook',name,*options,stdin=json.dumps(event),
+                                want=2 if name=='codex' and not allowed else 0)
+                    if name=='pi':
+                        self.assertEqual(json.loads(r.stdout)['block'],not allowed)
+                    elif name=='claude' and not allowed:
+                        self.assertEqual(json.loads(r.stdout)['hookSpecificOutput']['permissionDecision'],'deny')
+                    else:
+                        self.assertEqual(r.stdout.strip(),'')
+                    report=self.call('audit','--json','--limit','1').stdout
+                    entry=json.loads(report)['recent'][0]
+                    self.assertEqual(entry['action'],'allow' if allowed else 'deny')
+                    self.assertEqual(entry['disposition'],'proceed' if allowed else 'block')
+                    self.assertNotIn(body,report+r.stdout+r.stderr)
+                    self.assertFalse((self.project/path).exists())
+        self.call('verify')
+
     def test_monitor_distinguishes_policy_from_instructions(self):
         event=json.dumps({'tool_name':'Write','tool_input':{'file_path':'status.txt','content':MARKER}})
         self.assertFalse(self.call('hook','claude','--shadow','--role','readonly',stdin=event).stdout.strip())
@@ -576,7 +641,7 @@ class Contracts(unittest.TestCase):
         doc=self.call('help').stdout
         for field in ('--live','--dry-run','protocol only','process limits only'):
             self.assertIn(field,doc)
-        self.assertNotIn('12 AI ecosystems',doc)
+        self.assertIn('Targets: claude, codex, pi, gemini, antigravity, cursor, git-hook, all',doc)
 
     def test_distributed_claude_configs_match_project_install(self):
         self.call('install','claude')

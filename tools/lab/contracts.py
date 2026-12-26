@@ -19,7 +19,8 @@ class Contracts(unittest.TestCase):
         self.project = self.home / "project"
         self.project.mkdir()
         self.env = {**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home)}
-        self.env.pop("CODEX_HOME", None)
+        for var in ("CODEX_HOME","CLAUDE_CONFIG_DIR","PI_CODING_AGENT_DIR","FENCECTL_AUDIT_COMMANDS"):
+            self.env.pop(var,None)
 
     def call(self, *args, stdin='', want=0):
         p = subprocess.run([BIN, *args], cwd=self.project, env=self.env, text=True,
@@ -292,6 +293,66 @@ class Contracts(unittest.TestCase):
         self.assertFalse((outside/'hooks.json').exists())
         self.assertFalse((self.project/'.claude/settings.json').exists())
 
+
+    def test_doctor_incomplete_or_empty_is_not_graded(self):
+        empty=json.loads(self.call('doctor','--deep','--json').stdout)
+        self.assertEqual((empty['coverage'],empty['grade']),('no-targets','unrated'))
+        settings=self.home/'.claude/settings.json'
+        settings.parent.mkdir()
+        settings.write_text('{"hooks":')
+        partial=json.loads(self.call('doctor','--deep','--json',want=2).stdout)
+        self.assertEqual((partial['coverage'],partial['grade']),('incomplete','unrated'))
+        self.assertIn('.claude/settings.json',partial['skipped'])
+        self.assertEqual(partial['configs_audited'],0)
+
+    def test_deep_audit_uses_selected_host_profiles(self):
+        for env in ('CODEX_HOME','CLAUDE_CONFIG_DIR','PI_CODING_AGENT_DIR'):
+            path=self.home/('selected-'+env)
+            path.mkdir()
+            self.env[env]=str(path)
+        pathlib.Path(self.env['CODEX_HOME'],'config.toml').write_text('approval_policy = "never"\n')
+        pathlib.Path(self.env['CLAUDE_CONFIG_DIR'],'settings.local.json').write_text(
+            '{"hooks":{"SessionStart":[{"command":"echo harmless"}]}}')
+        pathlib.Path(self.env['PI_CODING_AGENT_DIR'],'settings.json').write_text('{}')
+        global_file=self.home/'.gemini/config/hooks.json'
+        global_file.parent.mkdir(parents=True)
+        global_file.write_text('{"sample":{"SessionStart":[{"command":"echo hello"}]}}')
+        rep=json.loads(self.call('doctor','--deep','--json').stdout)
+        self.assertEqual(rep['configs_audited'],4)
+        self.assertEqual(rep['coverage'],'complete')
+        ids=[item['rule_id'] for item in rep['findings']]
+        self.assertEqual(ids.count('config/startup-hook-rce'),2)
+        self.assertIn('config/unsafe-approval-bypass',ids)
+        self.assertIn('settings.local.json',str(rep['findings']))
+        self.assertIn('selected-CLAUDE_CONFIG_DIR',str(rep['findings']))
+
+    def test_doctor_and_hook_reject_unrecognized_parameters(self):
+        self.call('doctor','typo',want=2)
+        self.call('doctor','--dir',str(self.home/'absent'),want=2)
+        payload='{"tool_name":"Bash","tool_input":{"command":"git status"}}'
+        self.call('hook','misspelled',stdin=payload,want=2)
+        self.call('hook','codex','typo',stdin=payload,want=2)
+
+    def test_decision_diagnostics_exclude_opaque_command(self):
+        report=json.loads(self.call('check','--json','echo',MARKER).stdout)
+        self.assertEqual(report['action'],'allow')
+        self.assertNotIn(MARKER,str(report))
+        self.assertFalse(report.get('command'))
+
+    def test_bad_input_keeps_host_contract(self):
+        for host in ('claude','codex','pi','gemini','antigravity','cursor'):
+            with self.subTest(host=host):
+                data='{"tool_name":"Bash","tool_input":{"command":"echo one","command":"echo two"}}'
+                if host=='antigravity':
+                    data='{"toolCall":{"name":"run_command","args":{"CommandLine":"echo one","CommandLine":"echo two"}}}'
+                response=self.call('hook',host,stdin=data,want=None)
+                if host in ('gemini','codex'):
+                    self.assertEqual(response.returncode,2)
+                elif host=='pi':
+                    self.assertTrue(json.loads(response.stdout)['block'])
+                else:
+                    self.assertIn('deny',response.stdout)
+                self.assertNotIn('echo two',response.stdout+response.stderr)
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

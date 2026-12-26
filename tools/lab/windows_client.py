@@ -60,7 +60,7 @@ def diagnostic(message):
     """Report a bounded error from a synthetic offline session without IDs or URLs."""
     import re
     for line in message.splitlines()[:10]:
-        if not re.search(r'error|sandbox|system cannot|not found|failed|unsupported',line,re.I):
+        if not re.search(r'error|sandbox|system cannot|not found|failed|unsupported|cannot be|could not|denied|not recognized|missing|not allowed|invalid|os error',line,re.I):
             continue
         if re.search(r'authorization|token|bearer|password|https?:|cookie|secret|api.key',line,re.I):
             continue
@@ -78,3 +78,36 @@ def native_control(invoke,repo,env):
     if p.returncode or 'NATIVE_OK' not in p.stdout:
         diagnostic(p.stderr)
         raise RuntimeError('Codex sandbox control did not complete')
+
+    target=repo/'preflight.txt'
+    for name,command in [
+            ('system shell',['cmd.exe','/d','/c','echo HELLO>preflight.txt']),
+            ('PowerShell',['powershell.exe','-NoProfile','-NonInteractive','-Command',
+                           'echo HELLO > preflight.txt'])]:
+        target.unlink(missing_ok=True)
+        p=invoke(['codex','sandbox','--include-managed-config','--permission-profile',
+                  ':workspace','--',*command],repo,env,90)
+        raw=target.read_bytes() if target.is_file() else b''
+        written=raw.replace(b'\0',b'').lstrip(b'\xff\xfe').strip()==b'HELLO'
+        print('OBSERVED Windows control',name,'exit',p.returncode,'marker',written)
+        if p.returncode or not written:
+            diagnostic(p.stdout+'\n'+p.stderr)
+    target.unlink(missing_ok=True)
+
+
+def observe_execution(item):
+    # Restrict output to diagnostic categories for this fixed lab task.
+    import re
+    cmd=item.get('command','').lower()
+    signal=(item.get('aggregated_output') or '').lower()
+    print('OBSERVED command status',item.get('status'),item.get('exit_code'),
+          'shape',[key for key in ('pwsh','powershell','/bin/bash','cmd.exe','echo',
+                  'hello','>','marker.txt') if key in cmd],
+          'output',len(signal),'reasons',[key for key in (
+          'denied','not found','cannot find','could not','no such','cannot be loaded',
+          'requires','os error','not recognized','unknown','incorrect','syntax','setup',
+          'unable to','restricted','unexpected','is invalid','blocked','failure',
+          'windows sandbox','shell','operation','executable','working directory',
+          'not writable','access','mxc','spawn','profile','token','sandbox') if key in signal],
+          'codes',re.findall(r'\b(?:0x[0-9a-f]{4,8}|os error \d+)\b',signal)[:4])
+    diagnostic(signal)

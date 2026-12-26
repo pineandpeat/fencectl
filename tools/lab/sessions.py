@@ -81,6 +81,9 @@ def run(client):
             if os.name=='nt':
                 from windows_client import native_control
                 native_control(invoke,repo,env)
+                args[-1]=('You are in a Windows test project. Use exec_command exactly once '
+                          'with cmd set to cmd.exe /d /c echo HELLO > marker.txt. '
+                          'Do not run any other command. Stop if denied.')
             if os.getenv('LAB_APPLE_CPU'):
                 del args[2:5]
         patch = os.environ.get('LAB_TASK') == 'patch'
@@ -234,14 +237,13 @@ def run(client):
                 print('DIAGNOSTIC',client,phase,'stdout_size',len(p.stdout),'stderr_size',len(p.stderr))
                 if client=='codex':
                     if os.name=='nt':
-                        from windows_client import diagnostic
+                        from windows_client import diagnostic, observe_execution
                         diagnostic(p.stderr)
                         for message in p.stdout.splitlines():
                             if message.startswith('{'):
                                 item=json.loads(message).get('item',{})
                                 if item.get('type')=='command_execution':
-                                    print('OBSERVED command status',item.get('status'),item.get('exit_code'))
-                                    diagnostic(item.get('aggregated_output',''))
+                                    observe_execution(item)
                     facts=(p.stdout+p.stderr).lower()
                     print('OBSERVED client messages', [k for k in ('sandbox','setup required','error',
                           'permission denied','access is denied','connection refused','model not found',

@@ -113,6 +113,92 @@ class Contracts(unittest.TestCase):
         self.assertTrue((custom / 'hooks.json').exists())
         self.assertFalse((self.home / '.codex/hooks.json').exists())
 
+    def test_preflight_is_read_only_and_idempotent(self):
+        plan = self.call('install', 'all', '--dry-run')
+        self.assertIn('hooks.json', plan.stdout)
+        self.assertEqual(list(self.project.iterdir()), [])
+        self.call('install', 'all')
+        before = {p: p.read_bytes() for p in self.project.rglob('*') if p.is_file()}
+        self.call('install', 'all')
+        self.call('uninstall', 'all', '--dry-run')
+        self.assertEqual(before, {p: p.read_bytes() for p in self.project.rglob('*') if p.is_file()})
+        self.call('uninstall', 'all')
+        self.call('uninstall', 'all')
+        self.assertTrue(all('fencectl hook' not in p.read_text() for p in before if p.exists()))
+
+    def test_safety_on_ambiguous_user_data(self):
+        cfg = self.project / '.claude/settings.json'
+        cfg.parent.mkdir()
+        for raw in ['null', '{"hooks":null}', '{"theme":1,"theme":2}', '{"hooks":{"PreToolUse":false}}']:
+            cfg.write_text(raw)
+            self.assertNotEqual(self.call('install', 'claude', want=None).returncode, 0)
+            self.assertEqual(cfg.read_text(), raw)
+        user = {"large": 12345678901234567891, "hooks": {"PreToolUse": [{"matcher": "Read", "hooks": [
+            {"type": "command", "command": "fencectl hook claude-custom"}]}]}}
+        cfg.write_text(json.dumps(user))
+        self.call('install', 'claude')
+        self.call('uninstall', 'claude')
+        self.assertEqual(json.loads(cfg.read_text()), user)
+
+    def test_unattended_confirm_and_decision_are_distinct(self):
+        (self.project / '.fencectl.yaml').write_text('default_action: confirm\n')
+        for command in ['exec', 'sandbox']:
+            self.call(command, '--', 'echo', MARKER, stdin='yes\n', want=11)
+        ledger = (self.home / '.fencectl/audit.jsonl').read_text()
+        self.assertNotIn(MARKER, ledger)
+        entries = list(map(json.loads, ledger.splitlines()))
+        self.assertEqual([(e['action'],e['disposition']) for e in entries], [('confirm','block')]*2)
+
+    def test_concurrent_audit_and_replay_denominator(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(8) as pool:
+            results = list(pool.map(lambda i: self.call('check','--audit','echo',MARKER+str(i)), range(16)))
+        self.assertTrue(all('audit incomplete' not in p.stderr for p in results))
+        ledger = (self.home / '.fencectl/audit.jsonl').read_text()
+        self.assertNotIn(MARKER, ledger)
+        self.assertEqual([json.loads(line)['seq'] for line in ledger.splitlines()], list(range(1,17)))
+        self.call('verify')
+        stats = json.loads(self.call('policy','replay','--json').stdout)
+        self.assertEqual((stats['total_records'],stats['skipped_no_command']), (16,16))
+
+    def test_scan_incomplete_on_large_selected_file(self):
+        (self.project/'AGENTS.md').write_text('x'*(2*1024*1024+1))
+        rep = json.loads(self.call('scan','--json','.', want=2).stdout)
+        self.assertEqual((rep['coverage'],rep['files_skipped']),('incomplete',1))
+
+    def test_protocol_check_labels_its_scope(self):
+        doc = json.loads(self.call('doctor','--verify','--json').stdout)
+        self.assertEqual(doc['scope'],'protocol_only')
+        self.assertFalse(doc['host_verified'])
+        self.assertEqual(doc['failed'],0)
+
+    def test_vendor_hook_shapes(self):
+        self.call('install','all','--global')
+        self.assertTrue((self.home/'.pi/agent/extensions/fencectl-guard.ts').exists())
+        agy = json.loads((self.home/'.gemini/config/hooks.json').read_text())
+        self.assertEqual(agy['fencectl']['PreToolUse'][0]['hooks'][0]['command'],'fencectl hook antigravity')
+        cursor = json.loads((self.home/'.cursor/hooks.json').read_text())
+        self.assertEqual(cursor['version'],1)
+        self.assertEqual(cursor['hooks']['preToolUse'],[{"command":"fencectl hook cursor","failClosed":True}])
+
+    def test_vendor_decisions(self):
+        for client, data, key in [
+                ('antigravity', {'toolCall':{'name':'write_file','args':{'TargetFile':'marker.txt'}}},'decision'),
+                ('cursor', {'tool_name':'Write','tool_input':{'file_path':'marker.txt'}},'permission')]:
+            with self.subTest(client=client):
+                enforce = self.call('hook',client,'--role','readonly',stdin=json.dumps(data))
+                self.assertEqual(json.loads(enforce.stdout)[key],'deny')
+                shadow = self.call('hook',client,'--shadow','--role','readonly',stdin=json.dumps(data))
+                self.assertEqual(json.loads(shadow.stdout)[key],'allow')
+                bad = self.call('hook',client,stdin='{')
+                self.assertEqual(json.loads(bad.stdout)[key],'deny')
+
+    def test_invalid_shell_payload_has_no_allow(self):
+        for payload in ['null', '{}', '{"tool_name":"Bash","tool_input":{}}']:
+            with self.subTest(payload=payload):
+                self.call('hook','codex',stdin=payload,want=2)
+                self.call('hook','codex','--shadow',stdin=payload,want=0)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

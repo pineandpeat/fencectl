@@ -2,7 +2,13 @@ name: Client and CLI acceptance
 on:
   push:
     branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/acceptance.yml', 'internal/**', 'cmd/**', 'go.*', 'action.yml', 'tools/lab/contracts.py']
+    paths:
+      - '.github/workflows/acceptance.yml'
+      - 'internal/**'
+      - 'cmd/**'
+      - 'go.*'
+      - 'action.yml'
+      - 'tools/lab/contracts.py'
   workflow_dispatch:
 permissions:
   contents: read

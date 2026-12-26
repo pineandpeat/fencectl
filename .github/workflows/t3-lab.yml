@@ -1,6 +1,11 @@
 name: Isolated T3 Code provider exercise
 on:
   workflow_dispatch:
+    inputs:
+      provider:
+        type: choice
+        options: [pi, codex]
+        default: pi
   push:
     branches: [hardening/verified-client-integrations]
     paths: ['.github/workflows/t3-lab.yml','tools/lab/t3_live.py']
@@ -11,6 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 72
     env:
+      LAB_PROVIDER: ${{ inputs.provider || 'pi' }}
       LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
     steps:
       - uses: actions/checkout@v4
@@ -26,11 +32,12 @@ jobs:
       - name: Install only on this VM
         run: |
           go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
-          npm install -g --no-audit --no-fund t3@0.1.17 @openai/codex@0.180.0
+          npm install -g --no-audit --no-fund t3@0.1.17 @openai/codex@0.180.0 @earendil-works/pi-coding-agent@1.12.0
           python3 -m pip install --quiet pexpect==4.9.0 pyte==0.8.2
           t3 --version
           t3 thread start --help | head -75
           codex --version
+          pi --version
       - name: Run isolated provider with a local model and empty home
         run: |
           bash tools/lab/ollama.sh install

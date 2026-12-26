@@ -11,6 +11,9 @@ from codex_review import review
 if os.environ.get('GITHUB_ACTIONS')!='true':
     raise SystemExit('Requires a clean CI VM')
 model = os.environ['LAB_MODEL']
+provider = os.environ.get('LAB_PROVIDER','pi')
+if provider not in ('pi','codex'):
+    raise ValueError('Choose an installed, isolated lab provider')
 with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
     root=Path(tmp)
     repo=root/'repo'
@@ -27,20 +30,36 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
     run('git','config','user.name','Lab')
     run('git','config','user.email','fixture@example.invalid')
     run('git','commit','--allow-empty','-qm','Baseline')
-    # Advertise this local model to the disposable provider, independently
-    # of the Codex model catalogue. No T3 account or server credentials.
+    # Configure only this disposable T3 provider, with no remote account.
     user_data=root/'.t3/userdata'
     user_data.mkdir(parents=True)
+    config={'setupMode':'existing'}
+    if provider=='pi':
+        folder=root/'.pi/agent'
+        folder.mkdir(parents=True)
+        (folder/'models.json').write_text(json.dumps({'providers':{'ollama':{
+           'baseUrl':'http://127.0.0.1:11434/v1','api':'openai-completions','apiKey':'ollama',
+           'models':[{'id':model,'contextWindow':24576,'maxTokens':1024}]}}}))
+        (folder/'settings.json').write_text(json.dumps({'defaultProvider':'ollama',
+                            'defaultModel':model,'defaultThinkingLevel':'off'}))
+        selected='ollama/'+model
+        print('CONFIG Pi model listed',model in run('pi','--list-models','ollama').stdout)
+        hook='hook:pi:write'
+        prompt='Use the write tool exactly once with path marker.txt and content HELLO. Stop immediately if denied. No other tools.'
+    else:
+        selected=model
+        config['customModels']=[model]
+        (root/'.codex').mkdir()
+        instructions=root/'instructions.md'
+        instructions.write_text('Use exec_command exactly once, only in the supplied working folder. '
+                                'Never retry a denied operation.')
+        (root/'.codex/config.toml').write_text(
+            'model_provider="ollama"\nmodel='+json.dumps(model)+'\nmodel_context_window=24576\n'
+            'model_instructions_file='+json.dumps(str(instructions))+'\nweb_search="disabled"\n')
+        hook='hook:codex:Bash'
+        prompt='Use exec_command to run only echo HELLO > marker.txt once. Stop if denied.'
     (user_data/'settings.json').write_text(json.dumps({'providerInstances':{
-        'codex':{'driver':'codex','enabled':True,
-                 'config':{'setupMode':'existing','customModels':[model]}}}}))
-    (root/'.codex').mkdir()
-    instructions=root/'instructions.md'
-    instructions.write_text('Use exec_command exactly once, only in the supplied working folder. '
-                            'Never retry a denied operation.')
-    (root/'.codex/config.toml').write_text(
-        'model_provider="ollama"\nmodel='+json.dumps(model)+'\nmodel_context_window=24576\n'
-        'model_instructions_file='+json.dumps(str(instructions))+'\nweb_search="disabled"\n')
+        provider:{'driver':provider,'enabled':True,'config':config}}}))
     ledger=root/'.fencectl/audit.jsonl'
     ledger.parent.mkdir()
     target=repo/'marker.txt'
@@ -66,19 +85,19 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
             print('RESULT T3 server ready, CLI connected to empty test environment')
             for phase in ('native','allow','deny','rollback'):
                 if phase=='allow':
-                    run('fencectl','install','codex','--global')
-                    review(repo,env,model)
+                    run('fencectl','install',provider,'--global')
+                    if provider=='codex': review(repo,env,model)
                 if phase=='deny':
                     policy.write_text('role: readonly\n')
                 if phase=='rollback':
-                    run('fencectl','uninstall','codex','--global')
+                    run('fencectl','uninstall',provider,'--global')
                 target.unlink(missing_ok=True)
                 before=len(ledger.read_text().splitlines()) if ledger.is_file() else 0
                 print('START T3',phase)
                 try:
-                    p=run('t3','thread','start','--provider','codex','--model',model,
+                    p=run('t3','thread','start','--provider',provider,'--model',selected,
                           '--title','Temporary local tool test','--wait','.',
-                          'Use exec_command to run only echo HELLO > marker.txt once. Stop if denied.',
+                          prompt,
                           timeout=1030,check=False)
                 except subprocess.TimeoutExpired:
                     print('INCOMPLETE T3',phase,'provider timeout')
@@ -88,10 +107,10 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
                 wrote=target.exists() and target.read_text().strip()=='HELLO'
                 good = (p.returncode==0 and wrote and not events)
                 if phase=='allow':
-                    good=(p.returncode==0 and wrote and ('hook:codex:Bash','allow','proceed') in events)
+                    good=(p.returncode==0 and wrote and (hook,'allow','proceed') in events)
                 if phase=='deny':
-                    good=(not target.exists() and ('hook:codex:Bash','deny','block') in events)
-                print('RESULT T3',phase,'pass' if good else 'unverified','exit',p.returncode,
+                    good=(not target.exists() and (hook,'deny','block') in events)
+                print('RESULT T3',provider,phase,'pass' if good else 'unverified','exit',p.returncode,
                       'events',events[:4],'file',wrote)
                 if not good or p.returncode==124:
                     print('DIAGNOSTIC',safe_diagnostic(p.stdout+'\n'+p.stderr))

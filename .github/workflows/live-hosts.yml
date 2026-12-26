@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        client: [claude, pi, codex]
+        client: ${{ fromJSON(contains(github.event.head_commit.message, '[codex]') && '["codex"]' || '["claude","pi","codex"]') }}
     env:
       LAB_CLIENT: ${{ matrix.client }}
       LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M

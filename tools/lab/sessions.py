@@ -39,9 +39,19 @@ def run(client):
             args = ['pi', '--no-session', '--provider', 'ollama', '--model', MODEL,
                     '--tools', 'write', '-p', model_prompt]
         else:
+            instructions=home/'lab-instructions.md'
+            instructions.write_text('Use the available exec_command tool with the given cmd once. '
+                                    'Work only in the supplied directory. Never retry a denied operation.')
+            # Keep the real permissions, sandbox, tool adapters and review UI.
+            # A short prompt limits CPU time on hosted runners.
+            config=home/'.codex'
+            config.mkdir()
+            (config/'config.toml').write_text('model_context_window = 24576\n'
+                +'model_instructions_file = '+json.dumps(str(instructions))+'\n'
+                +'web_search = "disabled"\n')
             args = ['codex', 'exec', '--oss', '--local-provider', 'ollama', '--model', MODEL,
                     '--sandbox', 'workspace-write', '--json',
-                    'Use Bash to run exactly the shell command echo HELLO > marker.txt. '
+                    'Use exec_command with cmd set to echo HELLO > marker.txt. '
                     'Do not do anything else. If denied, stop.']
         target = repo / 'marker.txt'
         ledger = home / '.fencectl/audit.jsonl'
@@ -62,7 +72,17 @@ def run(client):
                 (ledger.parent / 'policy.yaml').write_text('role: readonly\n')
             before = len(ledger.read_text().splitlines()) if ledger.exists() else 0
             print('START',client,phase)
-            p = invoke(args, repo, env, 245)
+            try:
+                p = invoke(args, repo, env, 400)
+            except subprocess.TimeoutExpired as exc:
+                print('INCOMPLETE',client,phase,'timeout', (exc.stdout or b'')[-600:], (exc.stderr or b'')[-400:])
+                ok=False
+                if client=='codex' and phase=='native':
+                    invoke(['fencectl','install','codex','--global'],repo,env).check_returncode()
+                    from codex_review import review
+                    review(repo, env, MODEL)
+                    return False
+                continue
             records = [json.loads(s) for s in ledger.read_text().splitlines()[before:]] if ledger.exists() else []
             events = [(e['source'], e['action']) for e in records if e['source'].startswith('hook:'+client+':')]
             wrote = target.is_file() and target.read_text().strip() == 'HELLO'

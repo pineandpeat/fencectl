@@ -30,6 +30,7 @@ fi
 ollama list
 status=0
 python -u "tools/lab/$2" || status=$?
-echo "Model calls accepted on this VM"
+echo "Local model request status"
+grep -Ei 'level=(ERROR|WARN)|msg="(truncating|.*timeout)' "$RUNNER_TEMP/server.log" | tail -n 8 | cut -c1-220 || true
 grep -E '\[GIN\].*POST.*(api/chat|/v1/|generate)' "$RUNNER_TEMP/server.log" | tail -n 25 || true
 exit "$status"

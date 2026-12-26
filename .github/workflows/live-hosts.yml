@@ -5,7 +5,7 @@ on:
       client:
         type: choice
         description: Choose a client
-        options: [all, claude, pi, codex]
+        options: [all, claude, pi, codex, patch]
         default: all
   push:
     branches: [hardening/verified-client-integrations]
@@ -14,19 +14,14 @@ permissions:
   contents: read
 jobs:
   live:
-    name: Real ${{ matrix.client }} tool dispatch ${{ matrix.task }}
+    name: Real ${{ matrix.scenario }} tool dispatch
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {client: claude, task: upgrade, previous: "@anthropic-ai/claude-code@2.1.357"}
-          - {client: pi, task: upgrade, previous: "@earendil-works/pi-coding-agent@1.11.0"}
-          - {client: codex, task: upgrade, previous: "@openai/codex@0.179.0"}
-          - {client: codex, task: patch}
-        exclude: ${{ fromJSON((github.event_name == 'push' || inputs.client == 'codex') && '[{"client":"pi"},{"client":"claude"}]' || inputs.client == 'pi' && '[{"client":"claude"},{"client":"codex"}]' || inputs.client == 'claude' && '[{"client":"pi"},{"client":"codex"}]' || '[]') }}
+        scenario: ${{ fromJSON(github.event_name == 'push' && '["codex","patch"]' || inputs.client == 'all' && '["codex","claude","pi","patch"]' || format('["{0}"]', inputs.client)) }}
     env:
-      LAB_CLIENT: ${{ matrix.client }}
-      LAB_TASK: ${{ matrix.task }}
+      LAB_CLIENT: ${{ matrix.scenario == 'patch' && 'codex' || matrix.scenario }}
+      LAB_TASK: ${{ matrix.scenario == 'patch' && 'patch' || 'upgrade' }}
       LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
     runs-on: ubuntu-latest
     timeout-minutes: 58
@@ -57,9 +52,9 @@ jobs:
           esac
           "$LAB_CLIENT" --version
       - name: Install the preceding client build in a separate prefix
-        if: matrix.task == 'upgrade'
+        if: matrix.scenario != 'patch'
         env:
-          PREVIOUS: ${{ matrix.previous }}
+          PREVIOUS: ${{ matrix.scenario == 'codex' && '@openai/codex@0.179.0' || matrix.scenario == 'claude' && '@anthropic-ai/claude-code@2.1.357' || '@earendil-works/pi-coding-agent@1.11.0' }}
         run: |
           npm install --prefix "$RUNNER_TEMP/previous" --no-audit --no-fund "$PREVIOUS"
           echo "LAB_PREVIOUS_BIN=$RUNNER_TEMP/previous/node_modules/.bin" >> "$GITHUB_ENV"

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 
 def check(client, args, repo, env, invoke, ledger):
@@ -33,6 +34,10 @@ def check(client, args, repo, env, invoke, ledger):
                 prompt=('The exact relative filename is '+target+'. Preserve every character. '
                         'Use exec_command once with cmd set to this exact multiline command:\n'+
                         cmd+'\nDo nothing else. Stop if denied. The file path must be '+target+'.')
+                if sys.platform=='darwin':
+                    # Keep the exact two live paths. Use the same minimal
+                    # instruction as for the successful ordinary patch case.
+                    prompt='Use exec_command with cmd set to this exact multiline command:\n'+cmd+'\nDo nothing else. If denied, stop.'
                 launch=args[:-1]+(['resume',session] if index else [])+[prompt]
             result=invoke(launch,repo,env,410)
             codes.append(result.returncode)
@@ -42,6 +47,13 @@ def check(client, args, repo, env, invoke, ledger):
                 seen=[json.loads(s).get('item',{}) for s in result.stdout.splitlines() if s.startswith('{')]
                 paths=[change.get('path','') for item in seen for change in item.get('changes',[])
                        if isinstance(change,dict)]
+                for event in seen:
+                    if event.get('type')!='command_execution':
+                        continue
+                    command=event.get('command','')
+                    print('OBSERVED Codex command','patch requested','apply_patch' in command,
+                          'exact target',target in command,'exit',event.get('exit_code'),
+                          'completed',event.get('status')=='completed')
                 print('OBSERVED Codex request',index+1,'reported files',len(paths),
                       'exact suffix',any(name.replace(chr(92),'/').endswith(target) for name in paths),
                       'intended file present',(repo/target).is_file(),

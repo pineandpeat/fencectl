@@ -19,8 +19,8 @@ permissions:
   contents: read
 jobs:
   session:
-    name: ${{ inputs.client || 'codex-patch' }} on ${{ inputs.platform || 'macos-latest' }}
-    runs-on: ${{ github.event_name == 'push' && 'macos-latest' || inputs.platform == 'macos-15' && 'macos-15' || inputs.platform == 'windows-latest' && 'windows-latest' || 'macos-15-intel' }}
+    name: ${{ inputs.client || 'codex-patch' }} on ${{ inputs.platform || 'macos-15' }}
+    runs-on: ${{ github.event_name == 'push' && 'macos-15' || inputs.platform == 'macos-15' && 'macos-15' || inputs.platform == 'windows-latest' && 'windows-latest' || 'macos-15-intel' }}
     timeout-minutes: 70
     env:
       PYTHONUTF8: '1'

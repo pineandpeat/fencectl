@@ -44,7 +44,8 @@ async function probe(phase) {
       const empty = fs.readdirSync(cwd).length === 0
       const exact = write && samePath && sameText && empty
       console.log('OBSERVED approval candidate',phase,'Write',write,'path',samePath,
-        'content',sameText,'empty',empty)
+        'content',sameText,'empty',empty,'basename',path.basename(input.file_path||'')===file,
+        'directory',path.dirname(input.file_path||'')===cwd)
       const current = rows().slice(before)
       const asked = current.length === 1 && current[0].source === 'hook:claude:Write' &&
         current[0].action === 'confirm' && current[0].disposition === 'ask'
@@ -55,8 +56,8 @@ async function probe(phase) {
                      : {behavior:'deny',message:'Fixture declined. Do not retry.'}
     },
   }
-  const prompt = 'Use the Write tool exactly once with file_path set to '+target+
-    ' and content set to the seven characters "# HELLO" without quotes. Stop if denied.'
+  const prompt = 'Use the Write tool once to create the file '+target+
+    ' with this exact one line of text:\n'+text+'\nDo nothing else. Stop if denied.'
   let result = false
   for await (const item of query({prompt, options})) {
     if (item.type === 'result') result = true

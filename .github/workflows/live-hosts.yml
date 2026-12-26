@@ -53,7 +53,7 @@ jobs:
             *) exit 2 ;;
           esac
           "$LAB_CLIENT" --version
-      - name: Install the matching official permissions SDK for the approval case
+      - name: Install the official permissions SDK to check both native and hook approvals
         if: matrix.scenario == 'approval'
         run: |
           npm install --prefix "$RUNNER_TEMP/permission-sdk" --ignore-scripts --omit=optional --no-audit --no-fund @anthropic-ai/claude-agent-sdk@0.3.358

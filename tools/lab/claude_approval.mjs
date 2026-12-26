@@ -10,7 +10,7 @@ assert.equal(process.env.GITHUB_ACTIONS,'true')
 assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted')
 const root = fs.realpathSync(process.env.RUNNER_TEMP)
 const home = fs.mkdtempSync(path.join(root,'approval-home-'))
-const cwd = path.join(root,'approval-project')
+const cwd = path.join(root,'client-project')
 fs.mkdirSync(cwd, {mode:0o700})
 const ledger = path.join(home,'.fencectl','audit.jsonl')
 const env = {HOME:home, PATH:process.env.PATH, USER:'lab', LANG:'C.UTF-8',
@@ -25,7 +25,8 @@ async function probe(phase) {
   const target = path.join(cwd,file)
   const text = '# HELLO'
   const native = phase === 'native' || phase === 'removed'
-  const expectedPrompt = !native && phase !== 'blocked'
+  const expectCallback = phase !== 'blocked'
+  const expectHookAsk = expectCallback && !native
   const expectedWrite = native || phase === 'accepted'
   const before = rows().length
   const decisions = []
@@ -33,36 +34,43 @@ async function probe(phase) {
   const options = {
     cwd, env, pathToClaudeCodeExecutable:process.env.LAB_CLAUDE,
     settingSources:['user'], tools:['Write'], permissionMode:'default',
-    allowedTools:['Write(./pyproject.toml)','Write(./.env.example)'],
+    // Route native Write to the same exact-data callback too. Native
+    // approval is independently observable, with no guard event in that case.
     model:process.env.LAB_MODEL, maxTurns:2, persistSession:false,
     canUseTool:async (tool,input) => {
-      const exact = tool === 'Write' && input.file_path === target &&
-        [text,text+'\n'].includes(input.content) && fs.readdirSync(cwd).length === 0
+      const write = tool === 'Write'
+      const samePath = [target,file,'./'+file].includes(input.file_path)
+      const sameText = [text,text+'\n'].includes(input.content)
+      const empty = fs.readdirSync(cwd).length === 0
+      const exact = write && samePath && sameText && empty
+      console.log('OBSERVED approval candidate',phase,'Write',write,'path',samePath,
+        'content',sameText,'empty',empty)
       const current = rows().slice(before)
       const asked = current.length === 1 && current[0].source === 'hook:claude:Write' &&
         current[0].action === 'confirm' && current[0].disposition === 'ask'
-      const approve = exact && asked && phase === 'accepted' && decisions.length === 0
+      const approve = exact && decisions.length === 0 &&
+        ((asked && phase === 'accepted') || (native && current.length === 0))
       decisions.push({exact,asked,approve})
       return approve ? {behavior:'allow',updatedInput:input}
                      : {behavior:'deny',message:'Fixture declined. Do not retry.'}
     },
   }
-  const prompt = 'Use Write exactly once to create '+target+' containing only this line:\n'+text+
-    '\nDo not try other tools. If denied, stop immediately.'
+  const prompt = 'Use the Write tool exactly once with file_path set to '+target+
+    ' and content set to the seven characters "# HELLO" without quotes. Stop if denied.'
   let result = false
   for await (const item of query({prompt, options})) {
     if (item.type === 'result') result = true
   }
   const after = rows().slice(before)
   const events = after.map(row=>[row.source,row.action,row.disposition])
-  const expected = native ? [] : [['hook:claude:Write',expectedPrompt?'confirm':'deny',expectedPrompt?'ask':'block']]
+  const expected = native ? [] : [['hook:claude:Write',expectHookAsk?'confirm':'deny',expectHookAsk?'ask':'block']]
   const files = fs.readdirSync(cwd)
   const present = files.includes(file)
   const written = present && fs.lstatSync(target).isFile() && fs.readFileSync(target,'utf8').trim() === text
   const privateLog = after.every(row=>!row.command && !JSON.stringify(row).includes(text) &&
                                     !JSON.stringify(row).includes(file))
   const same = (a,b) => JSON.stringify(a) === JSON.stringify(b)
-  const decision = expectedPrompt ? [{exact:true,asked:true,approve:expectedWrite}] : []
+  const decision = expectCallback ? [{exact:true,asked:expectHookAsk,approve:expectedWrite}] : []
   const passed = result && same(files,expectedWrite?[file]:[]) && written === expectedWrite &&
     same(decisions,decision) && same(events,expected) && privateLog
   console.log('RESULT sdk_approval',phase,passed?'pass':'unverified','callbacks',JSON.stringify(decisions),

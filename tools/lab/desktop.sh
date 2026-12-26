@@ -25,9 +25,14 @@ esac
 mkdir sample
 if [[ "$1" == vscode ]]; then
   for ext in GitHub.copilot-chat saoudrizwan.claude-dev; do
-    "$app" --extensions-dir "$PWD/ext" --install-extension "$ext"
-    "$app" --extensions-dir "$PWD/ext" --list-extensions --show-versions | grep -i "^$ext@"
-    echo "RESULT $ext installed; authentication untested"
+    builtin="$PWD/VSCode-linux-x64/resources/app/extensions/${ext,,}/package.json"
+    if [[ -e "$builtin" ]]; then
+      node -e 'let pkg=require(process.argv[1]);console.log("RESULT bundled",pkg.publisher+"."+pkg.name,pkg.version)' "$builtin"
+    else
+      "$app" --extensions-dir "$PWD/ext" --install-extension "$ext" --force
+      "$app" --extensions-dir "$PWD/ext" --list-extensions --show-versions | grep -Fi "$ext@"
+      echo "RESULT $ext installed; authentication untested"
+    fi
   done
 fi
 xvfb-run -a bash -c '

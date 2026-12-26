@@ -15,13 +15,7 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        client: [codex, claude, gemini, pi, t3, copilot, cline, opencode, aider, antigravity, grok, cursor, vscode, windsurf]
-        os: [ubuntu-latest]
-        include:
-          - {client: claude, os: windows-latest}
-          - {client: codex, os: windows-latest}
-          - {client: claude, os: macos-latest}
-          - {client: codex, os: macos-latest}
+        include: ${{ fromJSON( (github.event_name == 'push' && contains(github.event.head_commit.message, '[editors]')) && '[{"os":"ubuntu-latest","client":"vscode"},{"os":"ubuntu-latest","client":"windsurf"}]' || '[{"client":"codex","os":"ubuntu-latest"},{"client":"claude","os":"ubuntu-latest"},{"client":"gemini","os":"ubuntu-latest"},{"client":"pi","os":"ubuntu-latest"},{"client":"t3","os":"ubuntu-latest"},{"client":"copilot","os":"ubuntu-latest"},{"client":"cline","os":"ubuntu-latest"},{"client":"opencode","os":"ubuntu-latest"},{"client":"aider","os":"ubuntu-latest"},{"client":"antigravity","os":"ubuntu-latest"},{"client":"grok","os":"ubuntu-latest"},{"client":"cursor","os":"ubuntu-latest"},{"client":"vscode","os":"ubuntu-latest"},{"client":"windsurf","os":"ubuntu-latest"},{"client":"claude","os":"macos-latest"},{"client":"claude","os":"windows-latest"},{"client":"codex","os":"macos-latest"},{"client":"codex","os":"windows-latest"}]') }}
     steps:
       - uses: actions/checkout@v4
         with:

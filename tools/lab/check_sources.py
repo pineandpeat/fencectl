@@ -97,6 +97,14 @@ def quick_start(binary):
         assert 'fencectl' in run('version')
         assert json.loads(run('scan','--json','.'))['coverage']=='no-targets'
         assert json.loads(run('check','--json','git status'))['action']=='allow'
+        for command,action,code in [('git status','allow',0),('touch notes.md','deny',10)]:
+            args=[binary,'check','--role','readonly',command]
+            result=subprocess.run(args,cwd=project,env=env,text=True,capture_output=True,timeout=15)
+            print('RESULT read-only example',command,result.returncode,result.stdout.strip())
+            assert result.returncode==code and result.stdout.startswith('['+action.upper()+']')
+            if code:
+                assert 'role/readonly-write-blocked' in result.stdout
+            assert not (project/'notes.md').exists()
         check_client_tables(run)
         config=project/'.claude/settings.json'
         config.parent.mkdir()

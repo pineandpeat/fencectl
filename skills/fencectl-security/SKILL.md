@@ -1,30 +1,33 @@
 ---
 name: fencectl-security
-description: >-
-  Inspect selected repository settings, review coding-agent hook status, and
-  check a staged change with fencectl. Use when the user wants a local policy
-  or integration check. Separate static configuration from observed behavior.
+description: Use when asked to inspect a repository before opening it, verify a coding agent hook, or review staged changes with fencectl.
 ---
 
-# Check an agent integration with fencectl
+# Check a repository or agent integration
 
-Match the commands to the installed release. Run `fencectl version` and `fencectl help` first. Older versions may have different flags, scopes and audit behavior.
+Use this skill when a developer wants to know what fencectl checked and what actually happened. It provides instructions. It does not enable hooks or grant permission to run project code.
 
-## Inspect without changing settings
+## Before you start
 
-1. Use `fencectl scan --json .` in the intended project and report the selected, inspected and skipped counts. If the target is untrusted, use an isolated environment. Do not execute project setup code to complete a scan.
-2. Check `fencectl doctor --json` for a detected program, matching configuration, scope and remaining trust requirements. `doctor --deep` inspects selected user settings. Only inspect those settings if that is part of the task.
-3. Use `fencectl policy validate` to check the effective policy. Treat explicitly selected configuration files as trusted input.
-4. Use `fencectl check --json 'git status'` for a command decision without running it. `fencectl diff-gate --staged` checks pending changes. Use `fencectl lock --verify --staged` when the project maintains a reviewed configuration lock. Report an invalid base or incomplete scan as incomplete.
+Check `fencectl version` and `fencectl help`. Use the [installation guide](https://github.com/pineandpeat/fencectl#install-the-cli) if the CLI is missing. Confirm the intended project root and avoid running setup scripts from an untrusted checkout. Use an isolated environment for an unfamiliar project.
 
-## If installation or verification is requested
+## Choose the question
 
-- Start with a disposable project, an explicit client and a preview such as `fencectl install codex --shadow --dry-run`. Apply only the requested scope. Shadow mode lets actions proceed. Do not use global settings as a default.
-- Review the exact installed command with the client. Codex requires review via `/hooks`. Leave trust and permission decisions to the operator. Recheck after changing a command or upgrading the client.
-- `doctor --verify` checks protocol examples inside the binary. For a real check on a supported enforcing configuration, use `doctor --live claude`, `doctor --live codex` or `doctor --live pi` at the same project root. Ask for the specified two separate tool calls in one session. Record the observed files and paired events. Never report static configuration, a simulated input or a historical event as current protection.
-- Remove a managed integration with `fencectl uninstall <client> --dry-run` and the matching uninstall command in the original scope. Preserve existing user settings. For a manual MCP wrapper, restore the operator's original server entry.
-- Keep real credentials out of tests, transcripts and examples. Read `fencectl audit` and `fencectl verify` for decision metadata and local ledger consistency. Report storage warnings. Command retention is optional and carries privacy risk.
+- **Is this repository ready to open?** Run `fencectl scan --json .`. Report selected, inspected and skipped files. A result of `no-targets` means there was nothing in scope. Treat `incomplete` as unfinished. Do not print file contents or secrets.
+- **What would a command do under this policy?** Use `fencectl policy validate` and `fencectl check --json "git status"`. Pass the proposed operation as a single literal argument. Never interpolate command substitutions. A check evaluates text without running it.
+- **Will this hook run?** Run `fencectl doctor --json`. Distinguish the executable, configuration, mode, scope and trust. The `--verify` flag uses examples. For an authorized live test of Claude Code, Codex CLI or Pi, use `fencectl doctor --live <client>` in a disposable project. Request the two separate writes it prints in a single session. Record the observed file effects and paired events.
+- **What will be committed?** Run `fencectl diff-gate --staged`. If the team maintains a reviewed lock, use `fencectl lock --verify --staged`. Explain any incomplete comparison.
 
-## Report limits
+## Example
 
-Name the executable version, operating system, host, exact tool or proxied server, policy, observed effect and gaps. Windows Job Objects provide process controls only. Local roles classify known actions. Installed hooks depend on delivery by the host. The bundled `eval` corpus measures its own examples. Consult [client evidence](../../docs/CLIENT_SUPPORT.md) and the [threat model](../../docs/THREAT_MODEL.md) for scope.
+A developer asks whether a review agent can create a scratch file. Run `fencectl check --role readonly "touch notes.md"`. With the built-in enforcing policy, expect a denial and exit 10. The command text has not run. A real editor might use a file tool instead, so verify that integration separately.
+
+## Make changes only on request
+
+Preview a single target such as `fencectl install codex --shadow --dry-run`. Shadow permits actions. Leave the host's trust decision to the operator. For Codex, review the exact command in `/hooks`. Check again after changing the policy or upgrading a client. Confirm the requested scope before modifying settings, and ask before overwriting or removing any user data.
+
+To remove a managed hook, preview `fencectl uninstall <client> --dry-run`, use the original scope and restart the client. For a manual MCP wrapper, restore the previous server entry. Keep private data out of reports. Never upload raw logs.
+
+## Report
+
+Give the CLI and host versions, policy, checked operation, observed outcome and remaining uncertainty. Distinguish an observed decision from an enforced one. See the [client evidence](https://github.com/pineandpeat/fencectl/blob/main/docs/CLIENT_SUPPORT.md) and [threat model](https://github.com/pineandpeat/fencectl/blob/main/docs/THREAT_MODEL.md).

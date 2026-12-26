@@ -1,0 +1,25 @@
+name: Public plugin and skill installation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  plugin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install published clients and the skill installer in a fresh prefix
+        run: |
+          npm install --prefix "$RUNNER_TEMP/catalog" --no-fund --no-audit \
+            @anthropic-ai/claude-code@2.1.358 @anthropic-ai/claude-agent-sdk@0.3.358 \
+            @openai/codex@0.180.0 @google/gemini-cli@0.74.1 skills@1.12.2
+          cp tools/lab/catalog.mjs "$RUNNER_TEMP/catalog/"
+      - name: Read the public repository from outside the checkout
+        run: timeout 360 node "$RUNNER_TEMP/catalog/catalog.mjs"

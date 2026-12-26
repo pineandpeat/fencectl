@@ -13,6 +13,7 @@ on:
       - 'tools/lab/contracts.py'
       - 'tools/lab/migrate.py'
       - 'tools/lab/terminal.py'
+      - 'tools/lab/landlock.py'
   pull_request:
   workflow_dispatch:
 permissions:
@@ -48,6 +49,9 @@ jobs:
       - name: Check behavior using the compiled binary
         shell: bash
         run: python tools/lab/contracts.py "$RUNNER_TEMP/fencectl.exe"
+      - name: Run the actual CLI with a Landlock-constrained MCP responder
+        if: runner.os == 'Linux'
+        run: python3 -u tools/lab/landlock.py "$RUNNER_TEMP/fencectl.exe"
       - name: Check approvals with independent Git and ledger observations
         if: runner.os != 'Windows'
         run: python3 -u tools/lab/terminal.py "$RUNNER_TEMP/fencectl.exe"

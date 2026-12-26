@@ -20,7 +20,7 @@ jobs:
       max-parallel: 5
       matrix:
         include: >-
-          ${{ fromJSON(github.event_name == 'push' && '[{"client":"copilot","phase":"live"},{"client":"opencode","phase":"live"}]' ||
+          ${{ fromJSON(github.event_name == 'push' && '[{"client":"cline","phase":"live"},{"client":"grok","phase":"live"}]' ||
           inputs.stage == 'startup' && '[{"client":"gemini","phase":"connect"},{"client":"antigravity","phase":"discover"},{"client":"cursor","phase":"discover"},{"client":"grok","phase":"discover"},{"client":"cline","phase":"config"},{"client":"copilot","phase":"config"},{"client":"opencode","phase":"discover"}]' ||
           inputs.stage == 'sessions' && '[{"client":"cline","phase":"live"},{"client":"copilot","phase":"live"},{"client":"opencode","phase":"live"},{"client":"grok","phase":"live"}]' ||
           format('[{{"client":"{0}","phase":"live"}}]', inputs.stage)) }}

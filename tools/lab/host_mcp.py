@@ -80,7 +80,9 @@ def phase(name, shared=None):
                       '--allow','MCPTool','--output-format','json']
         elif HOST=='cline':
             env['CLINE_TRUST_WORKSPACE']='1'
-            invoke([EXE,'mcp','add','marklab','--yes','--',*command])
+            if shared and name!='native':
+                invoke([EXE,'mcp','remove','marklab']).check_returncode()
+            invoke([EXE,'mcp','add','marklab','--yes','--',*command]).check_returncode()
             args=['config','mcp']
             if name!='discover':
                 configure=invoke([EXE,'auth','--provider','openai','--baseurl',SERVER+'/v1',
@@ -194,9 +196,10 @@ def phase(name, shared=None):
 
 
 if __name__=='__main__':
-    # Only these two clients have a directly restorable file in this lab.
-    # Execute the same server without the proxy again in the original profile.
-    restore=MODEL and HOST in ('copilot','opencode')
+    # Reinstall the direct command and verify the same tool in the original profile.
+    restore=MODEL and HOST in ('copilot','opencode','grok','cline')
+    if os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('RUNNER_ENVIRONMENT')!='github-hosted':
+        raise SystemExit('Requires a fresh hosted VM')
     stages=['discover'] if not MODEL else ['native','allow','deny']
     if restore:
         stages.append('rollback')

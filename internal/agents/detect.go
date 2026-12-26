@@ -5,7 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 // DetectAll is deliberately static. A matching configuration, a binary on
@@ -101,52 +102,80 @@ func (s spec) inspect(info *AgentInfo, homeDir, projectDir string) {
 			info.StatusDetail += " Also check the global extension."
 		}
 	}
-	if s.id == "codex" && info.Configured {
+	if !info.Configured {
+		return
+	}
+	var disabled bool
+	switch s.id {
+	case "codex":
 		info.Trusted = "requires-trust"
 		info.StatusDetail = "Review exact hook and trust in Codex /hooks. Activation is unverified."
-		if codexHooksDisabled(global, projectDir) {
-			info.Status = "misconfigured"
-			info.Configured = false
+		disabled, err = codexHooksDisabled(global, projectDir)
+	case "claude":
+		disabled, err = claudeHooksDisabled(global, local)
+	}
+	if err != nil || disabled {
+		info.Status = "misconfigured"
+		info.Configured = false
+		info.StatusDetail = "Could not inspect the client's hook settings. Check syntax, permissions and file type."
+		if disabled {
 			info.Trusted = "disabled"
-			info.StatusDetail = "Codex hooks disabled in config.toml"
+			info.StatusDetail = "Hooks disabled in client settings"
 		}
 	}
 }
 
-func codexHooksDisabled(globalPath, projectDir string) bool {
-	candidates := []string{
-		filepath.Join(filepath.Dir(globalPath), "config.toml"),
-		filepath.Join(projectDir, ".codex", "config.toml"),
-	}
-	for _, p := range candidates {
-		raw, err := os.ReadFile(p)
+// Read the same bounded regular files as the installer. A static check
+// cannot see the host's actual session, CLI flags or managed settings.
+func claudeHooksDisabled(global, local string) (bool, error) {
+	disabled := false
+	for _, path := range []string{global, local, filepath.Join(filepath.Dir(local), "settings.local.json")} {
+		f, err := readSnapshot(path)
 		if err != nil {
+			return false, err
+		}
+		if !f.exists {
 			continue
 		}
-		inFeatures := false
-		for _, line := range strings.Split(string(raw), "\n") {
-			trimmed := strings.TrimSpace(line)
-			if idx := strings.Index(trimmed, "#"); idx >= 0 {
-				trimmed = strings.TrimSpace(trimmed[:idx])
+		root, err := readObject(f.data)
+		if err != nil {
+			return false, err
+		}
+		if v, ok := root["disableAllHooks"]; ok {
+			b, ok := v.(bool)
+			if !ok {
+				return false, fmt.Errorf("invalid disableAllHooks")
 			}
-			if trimmed == "" {
-				continue
-			}
-			if strings.HasPrefix(trimmed, "[") {
-				inFeatures = strings.EqualFold(trimmed, "[features]")
-				continue
-			}
-			if !inFeatures {
-				continue
-			}
-			if k, v, ok := strings.Cut(trimmed, "="); ok {
-				lk := strings.ToLower(strings.TrimSpace(k))
-				lv := strings.ToLower(strings.TrimSpace(v))
-				if (lk == "hooks" || lk == "codex_hooks") && lv == "false" {
-					return true
-				}
-			}
+			disabled = b
 		}
 	}
-	return false
+	return disabled, nil
+}
+
+func codexHooksDisabled(globalPath, projectDir string) (bool, error) {
+	for _, path := range []string{filepath.Join(filepath.Dir(globalPath), "config.toml"), filepath.Join(projectDir, ".codex", "config.toml")} {
+		f, err := readSnapshot(path)
+		if err != nil {
+			return false, err
+		}
+		if !f.exists {
+			continue
+		}
+		var config struct {
+			Features struct {
+				Hooks  *bool `toml:"hooks"`
+				Legacy *bool `toml:"codex_hooks"`
+			} `toml:"features"`
+		}
+		if err := toml.Unmarshal(f.data, &config); err != nil {
+			return false, err
+		}
+		// The project may not be trusted. If either file opts out, require
+		// the operator to inspect the effective session before probing.
+		flags := config.Features
+		if (flags.Hooks != nil && !*flags.Hooks) || (flags.Legacy != nil && !*flags.Legacy) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

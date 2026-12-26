@@ -139,6 +139,19 @@ func TestDoctorAccountsForLocalDisableAndUnreadableFeatureConfig(t *testing.T) {
 	if err := os.Remove(filepath.Join(project, ".codex", "config.toml")); err != nil {
 		t.Fatal(err)
 	}
+	for _, invalid := range []string{"[features\n", "features.hooks='false'\n"} {
+		putProfile(t, project, ".codex/config.toml", invalid)
+		if i := inspectClient(t, home, project, "codex"); i.Configured || i.Status != "misconfigured" {
+			t.Error("invalid TOML ignored")
+		}
+	}
+	if err := os.Remove(filepath.Join(project, ".codex", "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+	putProfile(t, project, ".claude/settings.local.json", "{\"disableAllHooks\":0}")
+	if i := inspectClient(t, home, project, "claude"); i.Configured {
+		t.Error("ill-typed disable flag ignored")
+	}
 	putProfile(t, project, ".codex/config.toml/child", "")
 	if i := inspectClient(t, home, project, "codex"); i.Configured || i.Status != "misconfigured" {
 		t.Error("unreadable config treated as active")

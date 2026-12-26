@@ -144,7 +144,9 @@ func (s spec) modifyJSON(data []byte, remove, shadow bool) ([]byte, detected, er
 			return nil, state, errors.New("existing or disabled Antigravity group named fencectl, review manually")
 		}
 	}
-	if root["disableAllHooks"] == true {
+	// Claude applies this option across the entire settings hierarchy.
+	// Evaluate its effective value after inspecting all matching files.
+	if s.id != "claude" && root["disableAllHooks"] == true {
 		state.invalid = true
 	}
 	if remove {

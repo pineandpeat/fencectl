@@ -46,13 +46,14 @@ type Entry struct {
 
 // Summary aggregates statistics over the audit ledger.
 type Summary struct {
-	Total      int            `json:"total"`
-	Allowed    int            `json:"allowed"`
-	Confirmed  int            `json:"confirmed"`
-	Denied     int            `json:"denied"`
-	ByRule     map[string]int `json:"by_rule"`
-	BySource   map[string]int `json:"by_source"`
-	ChainValid bool           `json:"chain_valid"`
+	Total         int            `json:"total"`
+	Allowed       int            `json:"allowed"`
+	Confirmed     int            `json:"confirmed"`
+	Denied        int            `json:"denied"`
+	ByRule        map[string]int `json:"by_rule"`
+	BySource      map[string]int `json:"by_source"`
+	ByDisposition Instructions   `json:"by_disposition"`
+	ChainValid    bool           `json:"chain_valid"`
 }
 
 var pathLocks sync.Map
@@ -211,117 +212,109 @@ func (l *Ledger) appendEntry(source string, dec policy.Decision, durationMs int6
 	return entry, nil
 }
 
-// ReadAll loads all entries from the ledger.
-func (l *Ledger) ReadAll() ([]Entry, error) {
+// scan parses one record at a time. A visitor sees the original, private
+// values so verification always runs before any redaction.
+func (l *Ledger) scan(visit func(Entry)) error {
 	f, err := os.Open(l.path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return nil
 		}
-		return nil, fmt.Errorf("open audit ledger: %w", err)
+		return fmt.Errorf("open audit ledger: %w", err)
 	}
 	defer f.Close()
 
-	var entries []Entry
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	lineNo := 0
 	for scanner.Scan() {
 		lineNo++
-		text := scanner.Text()
-		if text == "" {
+		line := scanner.Bytes()
+		if len(line) == 0 {
 			continue
 		}
 		var e Entry
-		if err := json.Unmarshal([]byte(text), &e); err != nil {
-			return nil, fmt.Errorf("corrupt audit entry at line %d: %w", lineNo, err)
+		if err := json.Unmarshal(line, &e); err != nil {
+			return fmt.Errorf("corrupt audit entry at line %d: %w", lineNo, err)
 		}
-		entries = append(entries, e)
+		visit(e)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scan audit ledger: %w", err)
+		return fmt.Errorf("scan audit ledger: %w", err)
+	}
+	return nil
+}
+
+// ReadAll returns all records, including any opt-in command text.
+func (l *Ledger) ReadAll() ([]Entry, error) {
+	var entries []Entry
+	if err := l.scan(func(e Entry) { entries = append(entries, e) }); err != nil {
+		return nil, err
 	}
 	return entries, nil
 }
 
-// Verify checks the cryptographic integrity of every record in the ledger.
-func (l *Ledger) Verify() (int, error) {
-	entries, err := l.ReadAll()
-	if err != nil {
-		return 0, err
-	}
-	return verifyEntries(entries)
+// A reader can still display aggregate counts after a verification failure.
+// Keep the first failure and the number of verified records in the prefix.
+type chainCheck struct {
+	valid int
+	prev  string
+	err   error
 }
 
-func verifyEntries(entries []Entry) (int, error) {
-	expectedPrev := genesisHash
-	for i, e := range entries {
-		if e.Seq != int64(i+1) {
-			return i, fmt.Errorf("sequence gap at record %d: expected seq %d, got %d", i+1, i+1, e.Seq)
-		}
-		if e.PrevHash != expectedPrev {
-			return i, fmt.Errorf("broken hash chain at seq %d: expected prev_hash %s, got %s", e.Seq, expectedPrev, e.PrevHash)
-		}
-		expectedHash, err := computeHash(e)
-		if err != nil || e.Hash != expectedHash {
-			return i, fmt.Errorf("tampered record at seq %d: hash mismatch", e.Seq)
-		}
-		expectedPrev = e.Hash
+func (c *chainCheck) add(e Entry) {
+	if c.err != nil {
+		return
 	}
-	return len(entries), nil
+	if c.valid == 0 {
+		c.prev = genesisHash
+	}
+	if e.Seq != int64(c.valid+1) {
+		c.err = fmt.Errorf("sequence gap at record %d: expected seq %d, got %d", c.valid+1, c.valid+1, e.Seq)
+		return
+	}
+	if e.PrevHash != c.prev {
+		c.err = fmt.Errorf("broken hash chain at seq %d: expected prev_hash %s, got %s", e.Seq, c.prev, e.PrevHash)
+		return
+	}
+	expected, err := computeHash(e)
+	if err != nil || e.Hash != expected {
+		c.err = fmt.Errorf("tampered record at seq %d: hash mismatch", e.Seq)
+		return
+	}
+	c.valid++
+	c.prev = e.Hash
+}
+
+// Verify checks every record and reports the size of the verified prefix.
+func (l *Ledger) Verify() (int, error) {
+	var check chainCheck
+	if err := l.scan(check.add); err != nil {
+		return 0, err
+	}
+	return check.valid, check.err
 }
 
 // VerifiedEntries reads a single snapshot for internal processing. It may
 // contain opt-in commands. Export only a sanitized summary or replay delta.
 func (l *Ledger) VerifiedEntries() ([]Entry, error) {
-	entries, err := l.ReadAll()
+	var entries []Entry
+	var check chainCheck
+	err := l.scan(func(e Entry) {
+		check.add(e)
+		if check.err == nil {
+			entries = append(entries, e)
+		}
+	})
 	if err != nil {
 		return nil, err
 	}
-	if _, err = verifyEntries(entries); err != nil {
-		return nil, err
+	if check.err != nil {
+		return nil, check.err
 	}
 	return entries, nil
 }
 
-// Summarize verifies original records, then projects the public view.
-// Legacy logs and opt-in command capture must not leak into audit or watch.
-func (l *Ledger) Summarize() (Summary, []Entry, error) {
-	entries, err := l.ReadAll()
-	if err != nil {
-		return Summary{}, nil, err
-	}
-	sum := Summary{
-		Total:      len(entries),
-		ByRule:     make(map[string]int),
-		BySource:   make(map[string]int),
-		ChainValid: true,
-	}
-	if _, verifyErr := verifyEntries(entries); verifyErr != nil {
-		sum.ChainValid = false
-	}
-	for i := range entries {
-		e := &entries[i]
-		e.Command = ""
-		e.Findings = capAndSortFindings(e.Findings)
-		e.Source = sourceLabel(e.Source)
-		sum.BySource[e.Source]++
-		switch e.Action {
-		case policy.ActionAllow:
-			sum.Allowed++
-		case policy.ActionConfirm:
-			sum.Confirmed++
-		case policy.ActionDeny:
-			sum.Denied++
-		}
-		for _, f := range e.Findings {
-			sum.ByRule[f.RuleID]++
-		}
-	}
-	return sum, entries, nil
-}
-
-// tailState reads only the final line from disk in O(1) time instead of parsing the entire ledger.
 // Read only the final record during appends. Preserve a partially written
 // record for inspection. A complete record that only lacks its trailing LF
 // can be separated safely from the next record in the same append.

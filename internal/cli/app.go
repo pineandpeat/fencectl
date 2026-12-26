@@ -206,13 +206,6 @@ func confirmPrompt(in io.Reader, out io.Writer) bool {
 	return ans == "y" || ans == "yes"
 }
 
-func tailEntries(entries []audit.Entry, limit int) []audit.Entry {
-	if limit <= 0 || len(entries) <= limit {
-		return entries
-	}
-	return entries[len(entries)-limit:]
-}
-
 func truncate(s string, max int) string {
 	if len(s) <= max {
 		return s

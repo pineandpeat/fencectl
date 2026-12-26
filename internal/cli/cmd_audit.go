@@ -96,7 +96,7 @@ func runAudit(args []string) int {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
 	}
-	sum, entries, err := ledger.Summarize()
+	sum, recent, err := ledger.SummarizeRecent(*limit)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "audit error: %v\n", err)
 		return 1
@@ -105,19 +105,21 @@ func runAudit(args []string) int {
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(map[string]any{"summary": sum, "recent": tailEntries(entries, *limit)})
+		_ = enc.Encode(map[string]any{"summary": sum, "recent": recent})
 		return 0
 	}
 
 	badge := "VALID (SHA-256 chain intact)"
-	if !sum.ChainValid {
+	if sum.Total == 0 {
+		badge = "EMPTY (no records to verify)"
+	} else if !sum.ChainValid {
 		badge = "INVALID (TAMPERING DETECTED)"
 	}
 	fmt.Printf("fencectl Audit Summary\n")
 	fmt.Printf("  Integrity : %s\n", badge)
 	fmt.Printf("  Total     : %d  (allow=%d, confirm=%d, deny=%d)\n", sum.Total, sum.Allowed, sum.Confirmed, sum.Denied)
+	fmt.Printf("  Instructions : %s\n", sum.ByDisposition)
 
-	recent := tailEntries(entries, *limit)
 	if len(recent) > 0 {
 		fmt.Printf("\nRecent Decisions (last %d):\n", len(recent))
 		for _, e := range recent {

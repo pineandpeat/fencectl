@@ -104,7 +104,7 @@ func CreateAttestation(ledger *Ledger, priv ed25519.PrivateKey, version string) 
 	if len(priv) != ed25519.PrivateKeySize {
 		return nil, fmt.Errorf("invalid Ed25519 private key")
 	}
-	sum, entries, err := ledger.Summarize()
+	sum, entries, err := ledger.SummarizeRecent(1)
 	if err != nil {
 		return nil, err
 	}

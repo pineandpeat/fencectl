@@ -89,10 +89,11 @@ func TestRefuseCorruptOrUnwritableLedger(t *testing.T) {
 			t.Fatal("verified broken file")
 		}
 	}
-	if err := os.Mkdir(path+".lock", 0700); err != nil {
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked+".lock", 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, other := range []string{path, filepath.Join(path, "events"), path + ".lock"} {
+	for _, other := range []string{locked, filepath.Join(path, "events"), locked + ".lock"} {
 		if _, err := Open(other).Append("cli", policy.Decision{}, 0, nil); err == nil {
 			t.Error("accepted unavailable file")
 		}

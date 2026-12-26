@@ -26,6 +26,13 @@ func TestUnlockRequiresOneUnambiguousScope(t *testing.T) {
 			}
 		})
 	}
+	if err := os.WriteFile("sessions.json", []byte(seed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	callCLI(t, 0, "", "unlock", "--state", "sessions.json", "--session", " one ")
+	if alerts, err := state.Open("sessions.json").ActiveAlerts(time.Now()); err != nil || len(alerts) != 2 {
+		t.Fatal("session lookup shortened a distinct ID", alerts, err)
+	}
 	for _, args := range [][]string{{"--session", "one"}, {"one"}} {
 		if err := os.WriteFile("sessions.json", []byte(seed), 0600); err != nil {
 			t.Fatal(err)

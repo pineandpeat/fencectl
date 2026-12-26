@@ -116,7 +116,7 @@ func (l *Ledger) Record(w io.Writer, source string, dec policy.Decision, duratio
 }
 
 func sourceLabel(source string) string {
-	source = capString(redact.Text(source).Text, maxLabelBytes)
+	source = capString(redact.Printable(redact.Text(source).Text), maxLabelBytes)
 	if strings.HasPrefix(source, "mcp:") {
 		fields := strings.SplitN(source, ":", 3)
 		return strings.Join(fields[:2], ":")
@@ -274,7 +274,7 @@ func (c *chainCheck) add(e Entry) {
 		return
 	}
 	if e.PrevHash != c.prev {
-		c.err = fmt.Errorf("broken hash chain at seq %d: expected prev_hash %s, got %s", e.Seq, c.prev, e.PrevHash)
+		c.err = fmt.Errorf("broken hash chain at seq %d: previous hash does not match", e.Seq)
 		return
 	}
 	expected, err := computeHash(e)
@@ -389,10 +389,11 @@ func computeHash(e Entry) (string, error) {
 }
 
 func capString(s string, maxLen int) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
 	if len(s) <= maxLen {
 		return s
 	}
-	return s[:maxLen] + "...(truncated)"
+	return redact.Prefix(s, maxLen) + "...(truncated)"
 }
 
 func capAndSortFindings(in []policy.Finding) []policy.Finding {
@@ -406,16 +407,10 @@ func capAndSortFindings(in []policy.Finding) []policy.Finding {
 	out := make([]policy.Finding, n)
 	for i := 0; i < n; i++ {
 		f := in[i]
-		out[i] = policy.Finding{RuleID: capString(redact.Text(f.RuleID).Text, maxLabelBytes), Action: f.Action, Severity: f.Severity}
+		out[i] = policy.Finding{RuleID: capString(redact.Printable(redact.Text(f.RuleID).Text), maxLabelBytes), Action: f.Action, Severity: f.Severity}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].RuleID != out[j].RuleID {
-			return out[i].RuleID < out[j].RuleID
-		}
-		if out[i].File != out[j].File {
-			return out[i].File < out[j].File
-		}
-		return out[i].Line < out[j].Line
+		return out[i].RuleID < out[j].RuleID
 	})
 	return out
 }

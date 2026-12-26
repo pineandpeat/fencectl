@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/redact"
 )
 
 // Instructions counts recorded dispositions. An instruction does not prove
@@ -55,6 +56,9 @@ func (l *Ledger) SummarizeRecent(limit int) (Summary, []Entry, error) {
 	err := l.scan(func(e Entry) {
 		check.add(e)
 		e.Command = ""
+		e.Timestamp = redact.Printable(e.Timestamp)
+		e.Action = policy.Action(redact.Printable(string(e.Action)))
+		e.Disposition = policy.Disposition(redact.Printable(string(e.Disposition)))
 		e.Findings = capAndSortFindings(e.Findings)
 		e.Source = sourceLabel(e.Source)
 		sum.Total++

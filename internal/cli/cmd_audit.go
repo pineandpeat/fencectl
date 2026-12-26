@@ -57,7 +57,7 @@ func runUnlock(args []string) int {
 		if selected || strings.TrimSpace(s) == "" {
 			return fmt.Errorf("specify one nonempty session ID")
 		}
-		target, selected = strings.TrimSpace(s), true
+		target, selected = s, true
 		return nil
 	})
 	fs.BoolFunc("all", "unlock all locked or tainted sessions", func(s string) error {
@@ -72,12 +72,12 @@ func runUnlock(args []string) int {
 		return 2
 	}
 	if !selected && fs.NArg() == 1 {
-		target = strings.TrimSpace(fs.Arg(0))
+		target = fs.Arg(0)
 	} else if fs.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "choose one session or --all")
 		return 2
 	}
-	if target == "" && !all {
+	if strings.TrimSpace(target) == "" && !all {
 		fmt.Fprintln(os.Stderr, "usage: fencectl unlock --session <id> | --all")
 		return 2
 	}

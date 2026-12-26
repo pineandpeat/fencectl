@@ -10,6 +10,7 @@ import (
 
 	"github.com/pineandpeat/fencectl/internal/audit"
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/redact"
 	"github.com/pineandpeat/fencectl/internal/state"
 )
 
@@ -84,13 +85,14 @@ func RenderFrameWithState(ledger *audit.Ledger, store *state.Store, limit int, c
 		} else if len(alerts) > 0 {
 			b.WriteString("\n" + c(ansiBold+ansiRed, "  ACTIVE STATEFUL DEFENSE ALERTS:") + "\n")
 			for _, a := range alerts {
+				session := redact.Text(a.SessionID).Text
 				if a.Locked {
-					b.WriteString(fmt.Sprintf("    %s session=%s (%s) — run `fencectl unlock --session %s`\n",
-						c(ansiBold+ansiRed, "[LOCKDOWN]"), a.SessionID, a.LockReason, a.SessionID))
+					fmt.Fprintf(&b, "    %s session=%q (%q) — review the session before unlocking\n",
+						c(ansiBold+ansiRed, "[LOCKDOWN]"), session, redact.Text(a.LockReason).Text)
 				}
 				if a.TaintedUntil != nil && time.Now().Before(*a.TaintedUntil) {
-					b.WriteString(fmt.Sprintf("    %s session=%s source=%s until=%s\n",
-						c(ansiBold+ansiYellow, "[TAINTED ]"), a.SessionID, a.TaintedBy, a.TaintedUntil.UTC().Format("15:04:05Z")))
+					b.WriteString(fmt.Sprintf("    %s session=%q source=%s until=%s\n",
+						c(ansiBold+ansiYellow, "[TAINTED ]"), session, a.TaintedBy, a.TaintedUntil.UTC().Format("15:04:05Z")))
 				}
 			}
 		}
@@ -159,7 +161,9 @@ func Watch(ctx context.Context, ledger *audit.Ledger, w io.Writer, opts Options)
 			return err
 		}
 		if clearScreen {
-			_, _ = io.WriteString(w, ansiClear)
+			if _, err = io.WriteString(w, ansiClear); err != nil {
+				return err
+			}
 		}
 		_, err = io.WriteString(w, frame)
 		return err
@@ -234,9 +238,9 @@ func truncate(s string, max int) string {
 		return s
 	}
 	if max <= 3 {
-		return s[:max]
+		return redact.Prefix(s, max)
 	}
-	return s[:max-3] + "..."
+	return redact.Prefix(s, max-3) + "..."
 }
 
 func minInt(a, b int) int {

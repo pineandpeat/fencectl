@@ -11,6 +11,7 @@ import (
 
 	"github.com/pineandpeat/fencectl/internal/fsutil"
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/strictjson"
 )
 
 const (
@@ -147,7 +148,7 @@ func (s *Store) PreCheck(sessionID string, isMutating, isEgress bool, now time.T
 			return nil
 		}
 		sess, ok := data.Sessions[sessionID]
-		if !ok || sess == nil {
+		if !ok {
 			return nil
 		}
 		out = s.checkSession(sess, sessionID, isMutating, isEgress, now)
@@ -225,7 +226,7 @@ func (s *Store) RecordOutcome(sessionID string, dec policy.Decision, isMutating,
 
 func (s *Store) applyOutcome(data *StoreData, sessionID string, dec policy.Decision, isMutating, touchedSecret bool, secretSource string, now time.Time) *SessionState {
 	sess, ok := data.Sessions[sessionID]
-	if !ok || sess == nil {
+	if !ok {
 		sess = &SessionState{SessionID: sessionID}
 		data.Sessions[sessionID] = sess
 	}
@@ -264,10 +265,6 @@ func (s *Store) Unlock(sessionID string) (int, error) {
 			return err
 		}
 		for id, sess := range data.Sessions {
-			if sess == nil {
-				delete(data.Sessions, id)
-				continue
-			}
 			if sessionID != "" && id != sessionID {
 				continue
 			}
@@ -296,9 +293,6 @@ func (s *Store) ActiveAlerts(now time.Time) ([]SessionState, error) {
 			return err
 		}
 		for _, sess := range data.Sessions {
-			if sess == nil {
-				continue
-			}
 			tainted := sess.TaintedUntil != nil && now.Before(*sess.TaintedUntil)
 			if sess.Locked || tainted {
 				out = append(out, *sess)
@@ -317,16 +311,27 @@ func (s *Store) loadUnlocked() (*StoreData, error) {
 		}
 		return nil, fmt.Errorf("read state store %q: %w", s.path, err)
 	}
+	// A missing file is a fresh profile. An existing file must describe a
+	// complete supported state, including unambiguous keys and session IDs.
+	obj, err := strictjson.Decode(raw)
 	var data StoreData
-	if err := json.Unmarshal(raw, &data); err != nil {
-		return nil, fmt.Errorf("corrupt state store %q (fail-closed; refusing to overwrite): %w", s.path, err)
+	if err != nil || len(obj) != 2 || obj["version"] == nil || obj["sessions"] == nil ||
+		json.Unmarshal(raw, &data) != nil || data.Version != 1 || data.Sessions == nil {
+		return nil, fmt.Errorf("invalid or unsupported session state at %q; refusing to overwrite", s.path)
 	}
-	if data.Sessions == nil {
-		data.Sessions = make(map[string]*SessionState)
-	}
-	// Legacy state could contain full tool arguments. Do not return them to watch or a new state write.
-	for _, session := range data.Sessions {
-		if session != nil && session.TaintedBy != "" && session.TaintedBy != "sensitive-path" {
+	sessions := obj["sessions"].(map[string]any) // the typed decode has established a non-null object
+	for id, session := range data.Sessions {
+		if session == nil || strings.TrimSpace(id) == "" || id != session.SessionID {
+			return nil, fmt.Errorf("inconsistent session identity at %q; refusing to overwrite", s.path)
+		}
+		// encoding/json also accepts upper-case aliases for lower-case tags.
+		for key := range sessions[id].(map[string]any) {
+			if strings.ToLower(key) != key {
+				return nil, fmt.Errorf("noncanonical session field at %q; refusing to overwrite", s.path)
+			}
+		}
+		// Old records may contain full tool arguments. Only expose categories.
+		if session.TaintedBy != "" && session.TaintedBy != "sensitive-path" {
 			session.TaintedBy = "sensitive-secret-access"
 		}
 	}

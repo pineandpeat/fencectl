@@ -11,7 +11,7 @@ import (
 
 func TestUnknownOrInconsistentStateIsPreserved(t *testing.T) {
 	for _, data := range []string{
-		"{", "null", "{}", `{"version":2,"sessions":{}}`,
+		"{", "null", "{}", `{"version":1,"sessions":{"a":{"session_id":"a","LOCKED":false}}}`, `{"version":2,"sessions":{}}`,
 		`{"version":1,"sessions":null}`,
 		`{"version":1,"sessions":{"a":null}}`,
 		`{"version":1,"sessions":{"a":{"session_id":"b","locked":true}}}`,

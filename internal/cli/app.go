@@ -220,13 +220,6 @@ func confirmPrompt(in io.Reader, out io.Writer) bool {
 	return ans == "y" || ans == "yes"
 }
 
-func truncate(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	return s[:max-3] + "..."
-}
-
 func printUsage(w io.Writer) {
 	fmt.Fprintf(w, `fencectl %s — local checks for coding agent tools, Git changes and MCP calls
 

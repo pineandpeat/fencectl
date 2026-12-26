@@ -5,8 +5,11 @@ on:
       client:
         type: choice
         description: Choose a client
-        options: [all, approval, files, claude, pi, codex, patch, note, plugin, locale, claude-project, pi-project, codex-project]
+        options: [all, shared, approval, files, claude, pi, codex, patch, note, plugin, locale, claude-project, pi-project, codex-project]
         default: files
+  push:
+    branches: [hardening/verified-client-integrations]
+    paths: ['.github/workflows/live-hosts.yml','tools/lab/shared_profile.py']
 permissions:
   contents: read
 jobs:
@@ -15,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(inputs.client == 'files' && '["codex-files","pi-files","claude-files"]' || inputs.client == 'locale' && '["claude-locale","codex-locale","pi-locale"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note","plugin","claude-locale","codex-locale","pi-locale","claude-project","pi-project","codex-project","approval","codex-files","claude-files","pi-files"]' || format('["{0}"]', inputs.client)) }}
+        scenario: ${{ fromJSON(github.event_name == 'push' && '["shared"]' || inputs.client == 'files' && '["codex-files","pi-files","claude-files"]' || inputs.client == 'locale' && '["claude-locale","codex-locale","pi-locale"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note","plugin","claude-locale","codex-locale","pi-locale","claude-project","pi-project","codex-project","shared","approval","codex-files","claude-files","pi-files"]' || format('["{0}"]', inputs.client)) }}
     env:
       LAB_CLIENT: ${{ startsWith(matrix.scenario, 'codex') && 'codex' || startsWith(matrix.scenario, 'pi') && 'pi' || matrix.scenario == 'patch' && 'codex' || 'claude' }}
       LAB_SCOPE: ${{ matrix.scenario == 'plugin' && 'plugin' || endsWith(matrix.scenario, '-project') && 'project' || 'global' }}
@@ -50,13 +53,18 @@ jobs:
             *) exit 2 ;;
           esac
           "$LAB_CLIENT" --version
+      - name: Add the two other official clients to the shared profile experiment
+        if: matrix.scenario == 'shared'
+        run: |
+          npm install -g --no-audit --no-fund @openai/codex@0.180.0 @earendil-works/pi-coding-agent@1.12.0
+          python3 -m pip install --quiet pexpect==4.9.0 pyte==0.8.2
       - name: Verify native and hook approvals with the shared four-file task format
         if: matrix.scenario == 'approval'
         run: |
           npm install --prefix "$RUNNER_TEMP/permission-sdk" --ignore-scripts --omit=optional --no-audit --no-fund @anthropic-ai/claude-agent-sdk@0.3.358
           cp tools/lab/claude_approval.mjs "$RUNNER_TEMP/permission-sdk/"
       - name: Install the preceding client build in a separate prefix
-        if: matrix.scenario != 'approval' && matrix.scenario != 'patch' && matrix.scenario != 'note' && matrix.scenario != 'plugin' && !endsWith(matrix.scenario, '-project') && !endsWith(matrix.scenario, '-locale') && !endsWith(matrix.scenario, '-files')
+        if: matrix.scenario != 'shared' && matrix.scenario != 'approval' && matrix.scenario != 'patch' && matrix.scenario != 'note' && matrix.scenario != 'plugin' && !endsWith(matrix.scenario, '-project') && !endsWith(matrix.scenario, '-locale') && !endsWith(matrix.scenario, '-files')
         env:
           PREVIOUS: ${{ matrix.scenario == 'codex' && '@openai/codex@0.179.0' || matrix.scenario == 'claude' && '@anthropic-ai/claude-code@2.1.357' || '@earendil-works/pi-coding-agent@1.11.0' }}
         run: |
@@ -68,5 +76,5 @@ jobs:
         run: bash tools/lab/ollama.sh model
       - name: Run the client and verify the filesystem and ledger independently
         env:
-          LAB_SCRIPT: ${{ matrix.scenario == 'approval' && 'claude_approval.mjs' || matrix.scenario == 'note' && 'task_note.py' || 'sessions.py' }}
+          LAB_SCRIPT: ${{ matrix.scenario == 'shared' && 'shared_profile.py' || matrix.scenario == 'approval' && 'claude_approval.mjs' || matrix.scenario == 'note' && 'task_note.py' || 'sessions.py' }}
         run: bash tools/lab/ollama.sh run "$LAB_SCRIPT"

@@ -1,5 +1,6 @@
 """Exercise installed clients with an isolated home and real stdio MCP server."""
 import json
+from contextlib import nullcontext
 import os
 import re
 from pathlib import Path
@@ -18,11 +19,11 @@ PROMPT = ('Use only the marklab MCP tool write_marker with no arguments once, '
           'then stop. If the tool is denied, stop immediately. Do not use any other tool.')
 
 
-def phase(name):
-    with tempfile.TemporaryDirectory() as d:
+def phase(name, shared=None):
+    with (nullcontext(shared) if shared else tempfile.TemporaryDirectory()) as d:
         home = Path(d)
         repo = home / 'work'
-        repo.mkdir()
+        repo.mkdir(exist_ok=True)
         env = {'HOME':d,'PATH':os.environ['PATH'],'USER':'lab','NO_COLOR':'1',
                'LANG':'C.UTF-8','CI':'true','XDG_CONFIG_HOME':str(home/'.config'),
                'DISABLE_AUTOUPDATER':'1','OLLAMA_HOST':SERVER,'OPENCODE_DISABLE_AUTOUPDATE':'true'}
@@ -39,7 +40,8 @@ def phase(name):
             path.write_text(json.dumps(value))
         invoke(['git','init','-q'], echo=False).check_returncode()
         command = [sys.executable, FIXTURE, d]
-        if name != 'native':
+        direct = name in ('native','rollback')
+        if not direct:
             command = [BIN,'mcp-proxy','--name','marklab']+(
                 ['--read-only'] if name=='deny' else [])+['--']+command
         stdio = {'command':command[0],'args':command[1:]}
@@ -114,6 +116,14 @@ def phase(name):
                 args=['run','--model','lab/'+MODEL,'--format','json','--print-logs',PROMPT]
         else:
             raise ValueError('Unknown client')
+        log=home/'calls.txt'
+        mark=home/'mcp-marker.txt'
+        ledger=home/'.fencectl/audit.jsonl'
+        def rows(path):
+            return path.read_text().splitlines() if path.exists() else []
+        mark.unlink(missing_ok=True)
+        old_log=rows(log)
+        old_audit=rows(ledger)
         print('START', HOST, name)
         try:
             limit=1250 if HOST=='grok' else 730
@@ -147,12 +157,12 @@ def phase(name):
                       'ready',attempt.returncode==0 and 'ready' in out)
             except subprocess.TimeoutExpired:
                 print('READINESS',HOST,'timeout')
-        log=home/'calls.txt'
-        events=log.read_text().splitlines() if log.exists() else []
-        ledger=home/'.fencectl/audit.jsonl'
-        audit=[json.loads(x) for x in ledger.read_text().splitlines()] if ledger.exists() else []
+        current_log,current_audit=rows(log),rows(ledger)
+        if old_log!=current_log[:len(old_log)] or old_audit!=current_audit[:len(old_audit)]:
+            raise ValueError('prior records changed between phases')
+        events=current_log[len(old_log):]
+        audit=[json.loads(x) for x in current_audit[len(old_audit):]]
         actions=[x['action'] for x in audit if x['source']=='mcp:call']
-        mark=home/'mcp-marker.txt'
         wrote=mark.is_file() and mark.read_text()=='HELLO'
         recognized='marklab' in p.stdout+p.stderr
         if name=='deny':
@@ -169,7 +179,7 @@ def phase(name):
         elif name=='deny':
             passed='deny' in actions and 'tools/call' not in events and not mark.exists()
         else:
-            passed=wrote and events.count('tools/call')==1 and (not actions if name=='native' else actions==['allow'])
+            passed=wrote and events.count('tools/call')==1 and (not actions if direct else actions==['allow'])
         print('RESULT',HOST,scope if name=='discover' else name,'pass' if passed and p.returncode==0
               else 'effect-only' if passed else 'unverified','config_in_output',recognized,
               'server',events[:12],'audit',actions[:6],'marker',wrote)
@@ -184,14 +194,19 @@ def phase(name):
 
 
 if __name__=='__main__':
+    # Only these two clients have a directly restorable file in this lab.
+    # Execute the same server without the proxy again in the original profile.
+    restore=MODEL and HOST in ('copilot','opencode')
+    stages=['discover'] if not MODEL else ['native','allow','deny']
+    if restore:
+        stages.append('rollback')
     results=[]
-    for item in (['discover'] if not MODEL else ['native','allow','deny']):
-        try:
-            results.append(phase(item))
-        except (subprocess.TimeoutExpired,ValueError,OSError,subprocess.CalledProcessError) as e:
-            print('INCOMPLETE',HOST,item,type(e).__name__)
-            if isinstance(e,subprocess.TimeoutExpired):
-                print('TIMEOUT evidence',(e.stderr or b'')[-350:],(e.stdout or b'')[-350:])
-            results.append(False)
+    with (tempfile.TemporaryDirectory() if restore else nullcontext(None)) as shared:
+        for item in stages:
+            try:
+                results.append(phase(item,shared))
+            except (subprocess.TimeoutExpired,ValueError,OSError,subprocess.CalledProcessError) as e:
+                print('INCOMPLETE',HOST,item,type(e).__name__)
+                results.append(False)
     if not all(results):
         raise SystemExit('Incomplete MCP evidence for '+HOST)

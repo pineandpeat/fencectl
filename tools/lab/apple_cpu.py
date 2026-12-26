@@ -70,7 +70,7 @@ def run(root,model):
                 raise RuntimeError('CPU provider readiness timeout')
             print('RESULT local CPU server ready',BUILD,model,'context',context)
             subprocess.run([sys.executable,'-u',str(Path(__file__).with_name('sessions.py'))],
-                           env=env,timeout=2400,check=True)
+                           env=env,timeout=3540 if os.getenv('LAB_CLIENT')=='codex' else 2400,check=True)
         finally:
             proc.terminate()
             try:

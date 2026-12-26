@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, hardening/verified-client-integrations]
+    branches: [main]
   pull_request:
 
 permissions:

@@ -2,7 +2,7 @@
 
 [Public board](https://github.com/users/pineandpeat/projects/6) · [Current milestone](https://github.com/pineandpeat/fencectl/milestone/17) · [Release history](https://github.com/pineandpeat/fencectl/milestones?state=closed)
 
-The board tracks five pieces of release evidence. Check the issue for the latest state.
+On 26 December 2026, the [five native coverage checks](https://github.com/pineandpeat/fencectl/actions/runs/51915645882) and the [client table and installation checks](https://github.com/pineandpeat/fencectl/actions/runs/51915645780/job/160510826070) were complete. Signed-in sessions, an independent install and the seven-day trial remain open. The board and linked issues track later changes.
 
 | Evidence | What counts |
 | --- | --- |

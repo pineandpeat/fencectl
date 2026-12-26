@@ -31,14 +31,14 @@ func TestInstallGlobalAndUninstallPreservesUserSettings(t *testing.T) {
 		t.Fatalf("expected 6 global files installed, got %d (%v)", len(written), written)
 	}
 
-	// Verify DetectAll recognizes globally installed Claude hook as protected.
+	// Verify DetectAll recognizes globally installed Claude hook without inferring trust.
 	infos := DetectAll(home, proj)
 	foundClaude := false
 	for _, info := range infos {
 		if info.ID == "claude" {
 			foundClaude = true
-			if !info.Protected {
-				t.Fatalf("expected claude to be detected as Protected via global hook")
+			if !info.Configured || info.Scope != "global" || info.Verified || info.Protected {
+				t.Fatalf("expected claude to be detected as configured via global hook")
 			}
 		}
 	}

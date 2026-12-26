@@ -17,6 +17,8 @@ type DeepAuditReport struct {
 	ProjectDir      string           `json:"project_dir"`
 	Agents          []AgentInfo      `json:"agents"`
 	DetectedCount   int              `json:"detected_count"`
+	ConfiguredCount int              `json:"configured_count"`
+	Skipped         []string         `json:"skipped,omitempty"`
 	ProtectedCount  int              `json:"protected_count"`
 	ConfigsAudited  int              `json:"configs_audited"`
 	Findings        []policy.Finding `json:"findings,omitempty"`
@@ -46,6 +48,9 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 		if info.Installed {
 			rep.DetectedCount++
 		}
+		if info.Configured {
+			rep.ConfiguredCount++
+		}
 		if info.Protected {
 			rep.ProtectedCount++
 		}
@@ -74,9 +79,40 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 
 	for _, tgt := range globalTargets {
 		full := filepath.Join(homeDir, tgt.rel)
+		for _, s := range catalog {
+			if s.project == "" {
+				continue
+			}
+			relative := s.project
+			if s.global != "" {
+				relative = s.global
+			}
+			if tgt.kind == "tsdir" {
+				relative = filepath.ToSlash(filepath.Dir(relative))
+			}
+			if relative == tgt.rel {
+				effective, e := s.path(homeDir, true)
+				if e != nil {
+					full = ""
+				} else if tgt.kind == "tsdir" {
+					full = filepath.Dir(effective)
+				} else {
+					full = effective
+				}
+				break
+			}
+		}
+		skipped := func() { rep.Skipped = append(rep.Skipped, tgt.rel) }
+		if full == "" {
+			skipped()
+			continue
+		}
 		if tgt.kind == "tsdir" {
 			entries, err := os.ReadDir(full)
 			if err != nil {
+				if !os.IsNotExist(err) {
+					skipped()
+				}
 				continue
 			}
 			for _, ent := range entries {
@@ -84,14 +120,16 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 					continue
 				}
 				p := filepath.Join(full, ent.Name())
-				raw, err := os.ReadFile(p)
-				if err != nil {
+				f, err := readSnapshot(p)
+				raw := f.data
+				if err != nil || !f.exists {
+					skipped()
 					continue
 				}
 				rep.ConfigsAudited++
 				display := "~/" + filepath.ToSlash(filepath.Join(tgt.rel, ent.Name()))
 				// Skip fencectl's own thin guard extension
-				if strings.Contains(ent.Name(), "fencectl") {
+				if ent.Name() == "fencectl-guard.ts" && ownedPi(raw) != "" {
 					continue
 				}
 				for _, f := range scanner.ScanPiExtension(display, string(raw)) {
@@ -103,14 +141,15 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 			continue
 		}
 
-		info, err := os.Stat(full)
-		if err != nil || info.IsDir() || info.Size() > 2*1024*1024 {
-			continue
-		}
-		rawBytes, err := os.ReadFile(full)
+		f, err := readSnapshot(full)
 		if err != nil {
+			skipped()
 			continue
 		}
+		if !f.exists {
+			continue
+		}
+		rawBytes := f.data
 		rep.ConfigsAudited++
 		text := string(rawBytes)
 		display := "~/" + tgt.rel
@@ -145,19 +184,9 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 
 	// Calculate 0-100 posture score
 	score := 100
-	if rep.DetectedCount > 0 && rep.ProtectedCount == 0 {
-		score -= 25
-		rep.Recommendations = append(rep.Recommendations, "Run `fencectl install all` to protect your detected AI coding agents with deterministic AST hooks.")
-	} else if rep.DetectedCount > rep.ProtectedCount {
-		uncovered := rep.DetectedCount - rep.ProtectedCount
-		deduct := uncovered * 3
-		if deduct > 15 {
-			deduct = 15
-		}
-		score -= deduct
-		rep.Recommendations = append(rep.Recommendations, fmt.Sprintf("%d detected AI agent(s) are not yet hooked; run `fencectl install <agent>` to expand coverage.", uncovered))
+	if len(rep.Skipped) > 0 {
+		rep.Recommendations = append(rep.Recommendations, "Incomplete inspection. Resolve skipped paths before relying on the results.")
 	}
-
 	for _, f := range rep.Findings {
 		switch f.Severity {
 		case policy.SeverityCritical:
@@ -182,7 +211,7 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 		rep.Recommendations = append(rep.Recommendations, "Review findings above and wrap third-party MCP servers with `fencectl mcp-proxy --redact`.")
 	}
 	if len(rep.Recommendations) == 0 {
-		rep.Recommendations = append(rep.Recommendations, "Host AI coding agent configuration looks clean. Run `fencectl verify` periodically to verify audit ledger integrity.")
+		rep.Recommendations = append(rep.Recommendations, "No findings in inspected files. Test actual client enforcement separately.")
 	}
 
 	return rep

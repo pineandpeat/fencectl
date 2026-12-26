@@ -3,6 +3,7 @@ package agents
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -72,7 +73,7 @@ func TestCodexInstallUsesOfficialPreToolUseAndDoctorTiers(t *testing.T) {
 		t.Fatalf("expected --shadow removed on enforce reinstall, got: %s", string(raw2))
 	}
 
-	// 3. Doctor distinguishes configured (requires-trust) vs disabled in config.toml vs runtime verified in audit.jsonl.
+	// 3. Doctor distinguishes configured (requires-trust) vs disabled in config.toml without claiming current enforcement.
 	info = findCodex()
 	if info.Status != "configured" || info.Trusted != "requires-trust" || info.Verified {
 		t.Fatalf("expected status=configured trusted=requires-trust verified=false, got %+v", info)
@@ -89,18 +90,21 @@ func TestCodexInstallUsesOfficialPreToolUseAndDoctorTiers(t *testing.T) {
 	}
 	_ = os.Remove(cfgPath)
 
-	// Recording a real hook:codex:Bash audit entry elevates doctor status to "verified".
+	// Historical records cannot attest to the current workspace, binary or trust.
 	auditDir := filepath.Join(home, ".fencectl")
 	_ = os.MkdirAll(auditDir, 0o700)
 	_ = os.WriteFile(filepath.Join(auditDir, "audit.jsonl"), []byte(`{"seq":1,"source":"hook:codex:Bash","action":"allow"}`+"\n"), 0o600)
 	info = findCodex()
-	if info.Status != "verified" || !info.Verified {
-		t.Fatalf("expected status=verified after audit observation, got %+v", info)
+	if info.Status != "configured" || info.Verified || info.Protected {
+		t.Fatalf("stale entry changed current status, got %+v", info)
 	}
 }
 
 func TestInstallGitHookLosslessChainingAndByteForByteRestore(t *testing.T) {
 	proj := t.TempDir()
+	if err := exec.Command("git", "init", "-q", proj).Run(); err != nil {
+		t.Fatal(err)
+	}
 	hooksDir := filepath.Join(proj, ".git", "hooks")
 	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
 		t.Fatal(err)

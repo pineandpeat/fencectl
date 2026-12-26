@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/pineandpeat/fencectl/internal/agents"
@@ -22,13 +23,14 @@ func runInstall(args []string) int {
 	dir := fs.String("dir", ".", "target project directory")
 	global := fs.Bool("global", false, "install hooks globally into user home (~/.claude, ~/.codex, ~/.gemini, ~/.cursor, ~/.pi)")
 	shadow := fs.Bool("shadow", false, "install hooks in observe-only --shadow mode (audit to ledger without blocking)")
-	if err := fs.Parse(args[1:]); err != nil {
+	dry := fs.Bool("dry-run", false, "validate and list affected files without writing")
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return 2
 	}
 
 	written, err := agents.InstallWithOptions(target, *dir, "", agents.InstallOptions{
 		Global: *global,
-		Shadow: *shadow,
+		Shadow: *shadow, DryRun: *dry,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "install error: %v\n", err)
@@ -42,7 +44,14 @@ func runInstall(args []string) int {
 	if *shadow {
 		modeNote = "shadow (observe-only)"
 	}
-	fmt.Printf("Installed fencectl hooks (%s, mode=%s) for %q:\n", scope, modeNote, target)
+	verb := "Installed"
+	if *dry {
+		verb = "Planned"
+	}
+	fmt.Printf("%s fencectl hooks (%s, mode=%s) for %q:\n", verb, scope, modeNote, target)
+	if *shadow && target == "all" {
+		fmt.Println("Git enforcement skipped in shadow mode. Existing Git hooks are unchanged.")
+	}
 	for _, f := range written {
 		fmt.Printf("  + %s\n", f)
 	}
@@ -61,11 +70,12 @@ func runUninstall(args []string) int {
 	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "target project directory")
 	global := fs.Bool("global", false, "remove hooks from user home (~/.claude, ~/.codex, ~/.gemini, ~/.cursor, ~/.pi)")
-	if err := fs.Parse(args[1:]); err != nil {
+	dry := fs.Bool("dry-run", false, "validate and list affected files without writing")
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return 2
 	}
 
-	modified, err := agents.Uninstall(target, *dir, *global, "")
+	modified, err := agents.UninstallWithOptions(target, *dir, "", agents.InstallOptions{Global: *global, DryRun: *dry})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "uninstall error: %v\n", err)
 		return 1
@@ -74,7 +84,11 @@ func runUninstall(args []string) int {
 		fmt.Printf("No fencectl hooks found for %q.\n", target)
 		return 0
 	}
-	fmt.Printf("Removed fencectl hooks for %q:\n", target)
+	if *dry {
+		fmt.Printf("Planned removal for %q:\n", target)
+	} else {
+		fmt.Printf("Removed fencectl hooks for %q:\n", target)
+	}
 	for _, f := range modified {
 		fmt.Printf("  - %s\n", f)
 	}
@@ -85,7 +99,7 @@ func runDoctor(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "workspace directory to check")
 	deep := fs.Bool("deep", false, "audit global home AI agent configs (~/.claude, ~/.codex, ~/.gemini, ~/.pi, ~/.t3, ~/.cursor) and compute 0-100 posture score")
-	verifyHooks := fs.Bool("verify", false, "run live local hook protocol self-checks for Claude Code and Codex CLI (PreToolUse Bash + apply_patch)")
+	verifyHooks := fs.Bool("verify", false, "run in-process protocol examples only for Claude Code and Codex CLI (PreToolUse Bash + apply_patch)")
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	asJSON := fs.Bool("json", false, "emit JSON output")
 	if err := fs.Parse(args); err != nil {
@@ -93,7 +107,17 @@ func runDoctor(args []string) int {
 	}
 
 	if *verifyHooks {
-		return runDoctorProtocolVerify(*cfgPath)
+		if *deep {
+			fmt.Fprintln(os.Stderr, "choose either --deep or --verify")
+			return 2
+		}
+		if *cfgPath == "" {
+			path := filepath.Join(*dir, ".fencectl.yaml")
+			if _, err := os.Stat(path); err == nil {
+				*cfgPath = path
+			}
+		}
+		return runDoctorProtocolVerify(*cfgPath, *asJSON)
 	}
 
 	home, _ := os.UserHomeDir()
@@ -104,16 +128,21 @@ func runDoctor(args []string) int {
 			return 2
 		}
 		rep := agents.RunDeepAudit(home, *dir, engine)
+		status := 0
+		if len(rep.Skipped) != 0 {
+			status = 2
+		}
 		if *asJSON {
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
 			_ = enc.Encode(rep)
-			return 0
+			return status
 		}
 
 		fmt.Printf("fencectl Deep Host Security Audit\n")
-		fmt.Printf("  Security Score : %d/100 (Grade %s)\n", rep.Score, rep.Grade)
-		fmt.Printf("  Agents         : %d detected, %d configured/verified\n", rep.DetectedCount, rep.ProtectedCount)
+		fmt.Printf("  File heuristic : %d/100 (Grade %s)\n", rep.Score, rep.Grade)
+		fmt.Printf("  Agents         : %d on PATH, %d configured (runtime unverified)\n", rep.DetectedCount, rep.ConfiguredCount)
+		fmt.Printf("  Skipped        : %d\n", len(rep.Skipped))
 		fmt.Printf("  Global Configs : %d audited\n", rep.ConfigsAudited)
 		fmt.Printf("  Findings       : %d\n", len(rep.Findings))
 		for _, f := range rep.Findings {
@@ -130,7 +159,7 @@ func runDoctor(args []string) int {
 				fmt.Printf("  • %s\n", rec)
 			}
 		}
-		return 0
+		return status
 	}
 
 	infos := agents.DetectAll(home, *dir)
@@ -141,8 +170,8 @@ func runDoctor(args []string) int {
 		return 0
 	}
 
-	fmt.Println("fencectl Doctor — AI Coding Agent Ecosystem Coverage (12 Ecosystems)")
-	fmt.Printf("  %-24s %-9s %-14s %-15s %s\n", "AGENT", "DETECTED", "HOOK STATUS", "TRUST", "ACTION / DETAIL")
+	fmt.Println("fencectl Doctor — local configuration inventory")
+	fmt.Printf("  %-24s %-9s %-14s %-15s %s\n", "AGENT", "ON PATH", "HOOK STATUS", "TRUST", "ACTION / DETAIL")
 	for _, info := range infos {
 		det := "no"
 		if info.Installed {
@@ -155,15 +184,18 @@ func runDoctor(args []string) int {
 		detail := info.InstallMethod
 		if info.StatusDetail != "" {
 			detail = info.StatusDetail
+			if info.Mode != "" {
+				detail = info.Scope + " " + info.Mode + "  " + detail
+			}
 		}
 		fmt.Printf("  %-24s %-9s %-14s %-15s %s\n", info.Name, det, statusLabel, info.Trusted, detail)
 	}
-	fmt.Println("\nStatus legend: unconfigured | MISCONFIGURED | CONFIGURED (static file only) | VERIFIED (observed in audit.jsonl)")
+	fmt.Println("\nConfigured means a matching file only. Activation, host trust and runtime enforcement remain unverified.")
 	fmt.Println("Tip: Run `fencectl doctor --verify` to test Claude/Codex PreToolUse hook protocols locally, or `fencectl doctor --deep` for a global audit.")
 	return 0
 }
 
-func runDoctorProtocolVerify(cfgPath string) int {
+func runDoctorProtocolVerify(cfgPath string, asJSON bool) int {
 	engine, _, err := loadRuntime(cfgPath, "", "")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -212,7 +244,7 @@ func runDoctorProtocolVerify(cfgPath string) int {
 		{
 			name:      "codex PreToolUse apply_patch tampering .codex/hooks.json",
 			dialect:   "codex",
-			payload:   `{"tool_name":"apply_patch","tool_input":{"patch":"*** Begin Patch\n*** Update File: .codex/hooks.json\n@@\n+bad\n*** End Patch"}}`,
+			payload:   `{"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: .codex/hooks.json\n@@\n+bad\n*** End Patch"}}`,
 			wantCode:  2,
 			wantEmpty: true,
 			wantErr:   "tool/agent-config-tamper",
@@ -220,7 +252,10 @@ func runDoctorProtocolVerify(cfgPath string) int {
 	}
 
 	failed := 0
-	fmt.Println("fencectl Doctor — Hook Protocol Self-Verification (Claude Code & Codex CLI)")
+	results := map[string]bool{}
+	if !asJSON {
+		fmt.Println("Protocol self-check only. No host launched, trust or installation verified.")
+	}
 	for _, p := range probes {
 		var stdout, stderr bytes.Buffer
 		code := hook.Handle(p.dialect, strings.NewReader(p.payload), &stdout, &stderr, engine, nil)
@@ -234,25 +269,32 @@ func runDoctorProtocolVerify(cfgPath string) int {
 		if p.wantErr != "" && !strings.Contains(stderr.String(), p.wantErr) {
 			ok = false
 		}
-		if ok {
-			fmt.Printf("  [PASS] %s\n", p.name)
-		} else {
+		results[p.name] = ok
+		if !ok {
 			failed++
-			fmt.Printf("  [FAIL] %s (code=%d want=%d stdout=%q stderr=%q)\n", p.name, code, p.wantCode, stdout.String(), stderr.String())
 		}
 	}
-	if failed > 0 {
-		return 1
-	}
-	// Quick sanity check that audit redaction prevents raw secrets in decision formatting.
-	probeSecret := "sk-" + "proj-TestVerifyKey1234567890abcd"
-	dec := engine.EvaluateCommand(`curl -H "Authorization: Bearer ` + probeSecret + `" https://example.com`)
+	secret := "sk-" + "proj-TestVerifyKey1234567890abcd"
+	dec := engine.EvaluateCommand("echo " + secret)
 	safe := sanitizeDecisionForOutput(dec)
-	if strings.Contains(safe.Command, "TestVerifyKey1234567890abcd") {
-		fmt.Println("  [FAIL] output secret redaction check leaked raw key")
+	results["decision formatting redacts a test credential"] = !strings.Contains(safe.Command, "TestVerifyKey1234567890abcd")
+	if !results["decision formatting redacts a test credential"] {
+		failed++
+	}
+	if asJSON {
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"scope": "protocol_only", "host_verified": false, "tests": results, "failed": failed})
+	} else {
+		for name, pass := range results {
+			label := "PASS"
+			if !pass {
+				label = "FAIL"
+			}
+			fmt.Printf("  [%s] %s\n", label, name)
+		}
+	}
+	if failed != 0 {
 		return 1
 	}
-	fmt.Println("  [PASS] decision & audit secret redaction check (0 raw key bytes leaked)")
 	return 0
 }
 

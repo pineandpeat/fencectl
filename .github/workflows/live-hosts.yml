@@ -3,13 +3,21 @@ on:
   workflow_dispatch:
   push:
     branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/live-hosts.yml', 'tools/lab/sessions.py', 'tools/lab/ollama.sh']
+    paths: ['.github/workflows/live-hosts.yml', 'tools/lab/sessions.py', 'tools/lab/ollama.sh', 'tools/lab/codex_review.py']
 permissions:
   contents: read
 jobs:
   live:
+    name: Real ${{ matrix.client }} tool dispatch
+    strategy:
+      fail-fast: false
+      matrix:
+        client: [claude, pi, codex]
+    env:
+      LAB_CLIENT: ${{ matrix.client }}
+      LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
     runs-on: ubuntu-latest
-    timeout-minutes: 34
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,14 +29,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Build guard and install actual clients
+      - name: Build the exact branch and install one official client
         run: |
           go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
-          npm install -g --no-audit --no-fund @openai/codex@0.180.0 @anthropic-ai/claude-code@2.1.358 @earendil-works/pi-coding-agent@1.12.0
-          codex --version
-          claude --version
-          pi --version
-          codex --help | head -n 42
-          codex exec --help | head -n 75
-      - name: Run local inference, check host actions and audit independently
-        run: bash tools/lab/ollama.sh
+          case "$LAB_CLIENT" in
+            codex)
+              npm install -g --no-audit --no-fund @openai/codex@0.180.0
+              python3 -m pip install --quiet pexpect==4.9.0 pyte==0.8.2
+              codex --help | head -n 42
+              codex exec --help | head -n 70
+              ;;
+            claude) npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.358 ;;
+            pi) npm install -g --no-audit --no-fund @earendil-works/pi-coding-agent@1.12.0 ;;
+            *) exit 2 ;;
+          esac
+          "$LAB_CLIENT" --version
+      - name: Prepare local inference on the disposable VM
+        run: bash tools/lab/ollama.sh install
+      - name: Download the public model without account credentials
+        run: bash tools/lab/ollama.sh model
+      - name: Run the client and verify the filesystem and ledger independently
+        run: bash tools/lab/ollama.sh run sessions.py

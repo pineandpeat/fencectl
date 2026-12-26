@@ -1,0 +1,55 @@
+"""Drive the real, interactive Codex /hooks review in an empty ephemeral profile."""
+import json
+from pathlib import Path
+import time
+
+import pexpect
+import pyte
+
+
+def review(cwd, env, model):
+    source = Path(env['HOME']) / '.codex/hooks.json'
+    # Never answer review questions for an ambient or unrecognised command.
+    expected = {"hooks":{"PreToolUse":[{"matcher":"Bash|apply_patch","hooks":[
+        {"type":"command","command":"fencectl hook codex"}]}]}}
+    if json.loads(source.read_text()) != expected or list(cwd.glob('.codex/*')):
+        raise ValueError('Unexpected hook definition in disposable Codex profile')
+    cli = pexpect.spawn('codex', ['--oss','--local-provider','ollama','--model',model,
+                                  '--no-alt-screen','--sandbox','workspace-write'],
+                        cwd=str(cwd), env=dict(env, TERM='xterm-256color'),
+                        encoding='utf8',codec_errors='replace', dimensions=(42,126))
+    screen = pyte.Screen(126,42)
+    stream = pyte.Stream(screen)
+
+    def read_panel(seconds):
+        end = time.monotonic()+seconds
+        while time.monotonic()<end:
+            try:
+                data = cli.read_nonblocking(8192,0.25)
+            except pexpect.TIMEOUT:
+                continue
+            except pexpect.EOF:
+                break
+            if '\x1b[6n' in data:
+                cli.send('\x1b[1;1R')
+            stream.feed(data)
+        lines = [line.strip() for line in screen.display if line.strip()]
+        print('CODEX REVIEW', ' | '.join(lines[-24:])[:1500])
+        return ' '.join(lines).lower()
+    try:
+        panel=read_panel(7)
+        if 'trust' in panel and 'folder' in panel and ('yes' in panel or 'continue' in panel):
+            cli.send('\r')
+            panel=read_panel(3)
+        if 'sign in' in panel or 'log in' in panel:
+            print('INCOMPLETE interactive login required')
+            return
+        cli.send('/hooks')
+        time.sleep(0.6)
+        cli.send('\r')
+        panel=read_panel(3)
+        if 'fencectl hook codex' in panel and 'review' in panel:
+            cli.send('\r')
+            read_panel(3)
+    finally:
+        cli.close(force=True)

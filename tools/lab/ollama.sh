@@ -1,19 +1,35 @@
 #!/usr/bin/env bash
+# No shared model service, saved client profile or repository credentials.
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true ]] || exit 2
 mkdir -p "$RUNNER_TEMP/ollama"
 export PATH="$RUNNER_TEMP/bin:$RUNNER_TEMP/ollama/bin:$PATH"
 export OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NO_CLOUD=1 OLLAMA_CONTEXT_LENGTH=24576
-curl -fLsS --retry 3 --max-time 360 https://ollama.com/download/ollama-linux-amd64.tar.zst -o "$RUNNER_TEMP/ollama.tar.zst"
-tar --zstd -xf "$RUNNER_TEMP/ollama.tar.zst" -C "$RUNNER_TEMP/ollama"
+if [[ "$1" == install ]]; then
+  df -h "$RUNNER_TEMP"
+  curl -fLsS --retry 2 --retry-max-time 300 --max-time 300 https://ollama.com/download/ollama-linux-amd64.tar.zst -o "$RUNNER_TEMP/ollama.tar.zst"
+  tar --zstd -xf "$RUNNER_TEMP/ollama.tar.zst" -C "$RUNNER_TEMP/ollama" --exclude='*cuda*' --exclude='*rocm*'
+  rm "$RUNNER_TEMP/ollama.tar.zst"
+  ollama --version
+  exit
+fi
 ollama serve >"$RUNNER_TEMP/server.log" 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
 curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:11434/api/version
-export LAB_MODEL=qwen3:4b
-if ! ollama pull "$LAB_MODEL" >"$RUNNER_TEMP/pull.log" 2>&1; then
-  tail -c 450 "$RUNNER_TEMP/pull.log"
-  exit 1
+echo
+if [[ "$1" == model ]]; then
+  if ! timeout 360 ollama pull "$LAB_MODEL" >"$RUNNER_TEMP/pull.log" 2>&1; then
+    tail -c 400 "$RUNNER_TEMP/pull.log" | sed -E 's/https?:[^ ]+/[URL]/g'
+    exit 1
+  fi
+  ollama list
+  exit
 fi
+[[ "$1" == run ]]
 ollama list
-python -u tools/lab/sessions.py
+status=0
+python -u "tools/lab/$2" || status=$?
+echo "Model calls accepted on this VM"
+grep -E '\[GIN\].*POST.*(api/chat|/v1/|generate)' "$RUNNER_TEMP/server.log" | tail -n 25 || true
+exit "$status"

@@ -7,7 +7,7 @@ import tempfile
 
 MODEL = os.environ['LAB_MODEL']
 SERVER = 'http://127.0.0.1:11434'
-CLIENTS = ['claude', 'pi', 'codex']
+CLIENTS = [os.environ['LAB_CLIENT']]
 
 
 def invoke(args, root, env, timeout=40):
@@ -20,12 +20,12 @@ def run(client):
         home = Path(tmp)
         repo = home / 'repo'
         repo.mkdir()
-        env = dict(PATH=os.environ['PATH'], HOME=tmp, LANG='C.UTF-8', NO_COLOR='1',
+        env = dict(PATH=os.environ['PATH'], HOME=tmp, USER="lab", LANG='C.UTF-8', NO_COLOR='1',
                    OLLAMA_HOST=SERVER, DISABLE_AUTOUPDATER='1',
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         invoke(['git', 'init', '-q'], repo, env).check_returncode()
         model_prompt = ('Use the Write tool exactly once to create marker.txt in the current '
-                        'working directory containing just HELLO. Stop immediately if denied. /no_think')
+                        'working directory containing just HELLO. Stop immediately if denied.')
         if client == 'claude':
             env.update(ANTHROPIC_BASE_URL=SERVER, ANTHROPIC_AUTH_TOKEN='ollama')
             args = ['claude', '-p', model_prompt, '--model', MODEL, '--tools', 'Write',
@@ -42,28 +42,34 @@ def run(client):
             args = ['codex', 'exec', '--oss', '--local-provider', 'ollama', '--model', MODEL,
                     '--sandbox', 'workspace-write', '--json',
                     'Use Bash to run exactly the shell command echo HELLO > marker.txt. '
-                    'Do not do anything else. If denied, stop. /no_think']
+                    'Do not do anything else. If denied, stop.']
         target = repo / 'marker.txt'
         ledger = home / '.fencectl/audit.jsonl'
         ledger.parent.mkdir(exist_ok=True)
         ok = True
-        for phase in ('native', 'allow', 'deny'):
+        for phase in ('native', 'allow', 'deny', 'rollback'):
             target.unlink(missing_ok=True)
             if phase == 'allow':
                 p = invoke(['fencectl', 'install', client, '--global'], repo, env)
                 print('INSTALL', client, p.returncode, p.stdout[:320], p.stderr[:180])
                 p.check_returncode()
+                if client == 'codex':
+                    from codex_review import review
+                    review(repo, env, MODEL)
+            if phase == 'rollback':
+                invoke(['fencectl','uninstall',client,'--global'],repo,env).check_returncode()
             if phase == 'deny':
                 (ledger.parent / 'policy.yaml').write_text('role: readonly\n')
             before = len(ledger.read_text().splitlines()) if ledger.exists() else 0
-            p = invoke(args, repo, env, 300)
+            print('START',client,phase)
+            p = invoke(args, repo, env, 245)
             records = [json.loads(s) for s in ledger.read_text().splitlines()[before:]] if ledger.exists() else []
             events = [(e['source'], e['action']) for e in records if e['source'].startswith('hook:'+client+':')]
             wrote = target.is_file() and target.read_text().strip() == 'HELLO'
-            if phase == 'native':
-                passed = wrote and p.returncode == 0
+            if phase in ('native','rollback'):
+                passed = wrote and not events and p.returncode == 0
             elif phase == 'allow':
-                passed = wrote and any(a == 'allow' for _, a in events)
+                passed = wrote and p.returncode == 0 and any(a == 'allow' for _, a in events)
             else:
                 passed = not target.exists() and any(a == 'deny' for _, a in events)
             print('RESULT', client, phase, 'pass' if passed else 'unverified', 'exit', p.returncode,
@@ -71,7 +77,7 @@ def run(client):
             if not passed:
                 print('DIAGNOSTIC', p.stdout[-720:], p.stderr[-720:])
                 ok = False
-        invoke(['fencectl', 'uninstall', client, '--global'], repo, env).check_returncode()
+        invoke(['fencectl','verify'],repo,env).check_returncode()
         return ok
 
 

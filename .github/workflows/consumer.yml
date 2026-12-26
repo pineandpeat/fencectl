@@ -116,10 +116,19 @@ jobs:
       - name: Validate reports against the OASIS SARIF 2.1.0 schema
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 --max-time 45 \
-            https://raw.githubusercontent.com/oasis-tcs/sarif-spec/d428b42f8d4770c02cad2978d55b17252462eb2b/sarif-2.1/schema/sarif-schema-2.1.0.json \
-            -o "$RUNNER_TEMP/sarif-schema.json"
-          test "$(git hash-object "$RUNNER_TEMP/sarif-schema.json")" = 0f58372b548f60c84d20fca77687435e71b3b3a3
+          # Two transport paths, one pinned object. Never skip validation on
+          # a network error or allow a different version of the schema.
+          schema="$RUNNER_TEMP/sarif-schema.json"
+          blob=0f58372b548f60c84d20fca77687435e71b3b3a3
+          if ! curl -fsSL --retry 2 --max-time 35 --connect-timeout 10 \
+              -H "Accept: application/vnd.github.raw+json" \
+              "https://api.github.com/repos/oasis-tcs/sarif-spec/git/blobs/$blob" -o "$schema"; then
+            echo "GitHub blob unavailable, trying the same file at its pinned revision"
+            curl -fsSL --retry 2 --max-time 35 --connect-timeout 10 \
+              https://raw.githubusercontent.com/oasis-tcs/sarif-spec/d428b42f8d4770c02cad2978d55b17252462eb2b/sarif-2.1/schema/sarif-schema-2.1.0.json \
+              -o "$schema"
+          fi
+          test "$(git hash-object "$schema")" = "$blob"
           python3 -m venv "$RUNNER_TEMP/validation"
           "$RUNNER_TEMP/validation/bin/pip" install --quiet jsonschema==4.25.1
           "$RUNNER_TEMP/validation/bin/python" - "$RUNNER_TEMP/sarif-schema.json" <<'PY'

@@ -22,18 +22,25 @@ type snapshot struct {
 
 // Reject symlinks inside a configuration tree. Resolve the caller's base once
 // so standard paths such as macOS /var/folders remain usable.
-func readSnapshot(path string) (snapshot, error) {
-	for dir := filepath.Dir(path); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+func checkConfigDirs(dir string) error {
+	for ; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
 		info, err := os.Lstat(dir)
 		if os.IsNotExist(err) {
 			continue
 		}
 		if err != nil {
-			return snapshot{}, err
+			return err
 		}
 		if !info.IsDir() {
-			return snapshot{}, fmt.Errorf("refusing non-directory or symlink in configuration path: %s", dir)
+			return fmt.Errorf("refusing non-directory or symlink in configuration path: %s", dir)
 		}
+	}
+	return nil
+}
+
+func readSnapshot(path string) (snapshot, error) {
+	if err := checkConfigDirs(filepath.Dir(path)); err != nil {
+		return snapshot{}, err
 	}
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
@@ -45,7 +52,7 @@ func readSnapshot(path string) (snapshot, error) {
 	if !info.Mode().IsRegular() || info.Size() > maxConfigSize {
 		return snapshot{}, fmt.Errorf("expected a regular configuration file up to 8 MiB: %s", path)
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := fsutil.ReadRegular(path, maxConfigSize)
 	return snapshot{true, info.Mode().Perm(), raw}, err
 }
 

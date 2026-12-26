@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pineandpeat/fencectl/internal/clientfiles"
 	"github.com/pineandpeat/fencectl/internal/fsutil"
 	"github.com/pineandpeat/fencectl/internal/policy"
 )
@@ -265,6 +266,9 @@ func isTrackedAIFile(relSlash string) bool {
 		return false
 	}
 
+	if clientfiles.Client(lower) != "" {
+		return true
+	}
 	// Exact root or nested instruction/skill/config filenames.
 	switch base {
 	case "agents.md", "claude.md", "gemini.md", "skill.md",

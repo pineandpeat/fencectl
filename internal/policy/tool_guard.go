@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/pineandpeat/fencectl/internal/clientfiles"
 )
 
 var (
@@ -456,19 +458,6 @@ var (
 		"/.fencectl/", ".fencectl/", "/.git/hooks/", ".git/hooks/",
 		"/.git/config", ".git/config", "/.gitmodules", ".gitmodules",
 		"/.gitattributes", ".gitattributes",
-		"/.claude/settings.json", ".claude/settings.json",
-		"/.claude/settings.local.json", ".claude/settings.local.json",
-		"/.claude/hooks.json", ".claude/hooks.json",
-		"/.codex/hooks.json", ".codex/hooks.json",
-		"/.codex/config.toml", ".codex/config.toml",
-		"/.gemini/settings.json", ".gemini/settings.json",
-		"/.gemini/config/hooks.json", ".gemini/config/hooks.json",
-		"/.agents/hooks.json", ".agents/hooks.json",
-		"/.cursor/hooks.json", ".cursor/hooks.json",
-		"/.cursor/mcp.json", ".cursor/mcp.json",
-		"/.vscode/settings.json", ".vscode/settings.json",
-		"/.vscode/tasks.json", ".vscode/tasks.json",
-		"/.vscode/mcp.json", ".vscode/mcp.json",
 		"/.idea/workspace.xml", ".idea/workspace.xml",
 		"/.idea/tasks.xml", ".idea/tasks.xml",
 		"/.pi/extensions/", ".pi/extensions/",
@@ -507,7 +496,7 @@ var (
 func isAgentControlFile(norm string) bool {
 	base := filepath.Base(norm)
 	if base == ".fencectl.yaml" || base == ".fencectl.yml" || base == ".fencectl.lock" || base == ".fencectl.config.lock" ||
-		base == ".mcp.json" || base == "mcp.json" || base == "mcp_config.json" ||
+		clientfiles.IsControl(norm) ||
 		strings.HasSuffix(base, ".code-workspace") {
 		return true
 	}

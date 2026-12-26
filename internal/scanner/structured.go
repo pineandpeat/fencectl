@@ -105,47 +105,92 @@ func inspectServers(file string, root map[string]any, engine *policy.Engine) ([]
 			complete = false
 			continue
 		}
-		for _, id := range sortedMapKeys(servers) {
-			server, ok := servers[id].(map[string]any)
-			if !ok {
+		// OpenCode v1 permits a server named "servers". V2 puts the
+		// catalog below that key. Retain both shapes without hiding siblings.
+		if nested, ok := servers["servers"].(map[string]any); key == "mcp" && ok && !legacyServer(nested) {
+			if len(servers) > 1 {
+				complete = false
+			}
+			extra, valid := inspectServerGroup(file, nested, true, engine)
+			findings = append(findings, extra...)
+			complete = complete && valid
+			if len(servers) == 1 {
+				continue
+			}
+		}
+		extra, valid := inspectServerGroup(file, servers, key == "mcp", engine)
+		findings = append(findings, extra...)
+		complete = complete && valid
+	}
+	return findings, complete
+}
+
+// Distinguish a legacy definition from a v2 server named "command" or "url".
+func legacyServer(v map[string]any) bool {
+	_, cmd := v["command"].([]any)
+	_, addr := v["url"].(string)
+	return cmd || addr
+}
+
+func inspectServerGroup(file string, servers map[string]any, arrayCommand bool, engine *policy.Engine) ([]policy.Finding, bool) {
+	var findings []policy.Finding
+	complete := true
+	for _, id := range sortedMapKeys(servers) {
+		server, ok := servers[id].(map[string]any)
+		if !ok {
+			complete = false
+			continue
+		}
+		words, valid := serverArgs(server, arrayCommand)
+		if !valid {
+			complete = false
+		} else if len(words) > 0 {
+			if engine != nil {
+				for _, f := range engine.EvaluateCommand(ast.JoinArgs(words)).Findings {
+					f.RuleID = "config/mcp-" + f.RuleID
+					f.File = file
+					f.Reason = "An MCP server command matched this policy rule"
+					f.Command = ""
+					findings = append(findings, f)
+				}
+			}
+			if isUnpinnedNpxMCP(words[0], words[1:]) {
+				findings = append(findings, policy.Finding{
+					RuleID: "config/mcp-unpinned-npx", Action: policy.ActionConfirm, Severity: policy.SeverityMedium,
+					Title: "Unpinned npx MCP server", Reason: "An MCP server uses a package without an exact version",
+					File: file, Remediation: "Review the package and pin an exact version such as pkg@1.2.3.",
+				})
+			}
+		}
+		transports := 0
+		if _, found := server["command"]; found {
+			transports++
+		}
+		for _, field := range []string{"url", "httpUrl", "serverUrl"} {
+			raw, found := server[field]
+			if !found {
+				continue
+			}
+			transports++
+			address, ok := raw.(string)
+			if !ok || strings.TrimSpace(address) == "" {
 				complete = false
 				continue
 			}
-			words, valid := serverArgs(server, key == "mcp")
-			if !valid {
+			u, err := url.Parse(strings.TrimSpace(address))
+			if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
 				complete = false
-			} else if len(words) > 0 {
-				if engine != nil {
-					for _, f := range engine.EvaluateCommand(ast.JoinArgs(words)).Findings {
-						f.RuleID = "config/mcp-" + f.RuleID
-						f.File = file
-						f.Reason = "An MCP server command matched this policy rule"
-						f.Command = ""
-						findings = append(findings, f)
-					}
-				}
-				if isUnpinnedNpxMCP(words[0], words[1:]) {
-					findings = append(findings, policy.Finding{
-						RuleID: "config/mcp-unpinned-npx", Action: policy.ActionConfirm, Severity: policy.SeverityMedium,
-						Title: "Unpinned npx MCP server", Reason: "An MCP server uses a package without an exact version",
-						File: file, Remediation: "Review the package and pin an exact version such as pkg@1.2.3.",
-					})
-				}
 			}
-			if raw, found := server["url"]; found {
-				address, ok := raw.(string)
-				if !ok || strings.TrimSpace(address) == "" {
-					complete = false
-					continue
-				}
-				if !isLocalhostURL(address) {
-					findings = append(findings, policy.Finding{
-						RuleID: "config/mcp-remote-endpoint", Action: policy.ActionConfirm, Severity: policy.SeverityHigh,
-						Title: "External MCP server configured", Reason: "An MCP server uses a remote endpoint",
-						File: file, Remediation: "Verify the destination and review its tool list before enabling the server.",
-					})
-				}
+			if !isLocalhostURL(address) {
+				findings = append(findings, policy.Finding{
+					RuleID: "config/mcp-remote-endpoint", Action: policy.ActionConfirm, Severity: policy.SeverityHigh,
+					Title: "External MCP server configured", Reason: "An MCP server uses a remote endpoint",
+					File: file, Remediation: "Verify the destination and review its tool list before enabling the server.",
+				})
 			}
+		}
+		if transports != 1 {
+			complete = false
 		}
 	}
 	return findings, complete

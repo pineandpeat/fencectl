@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/pineandpeat/fencectl/internal/clientfiles"
 	"github.com/pineandpeat/fencectl/internal/policy"
 )
 
@@ -209,6 +210,12 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 	lower := strings.ToLower(relSlash)
 	base := filepath.Base(lower)
 
+	if client := clientfiles.Client(lower); client != "" {
+		if strings.HasSuffix(lower, ".toml") {
+			return targetTOMLOrYAML, client
+		}
+		return targetJSONConfig, client
+	}
 	// Claude Code
 	if strings.HasPrefix(lower, ".claude/") && strings.HasSuffix(base, ".json") {
 		return targetJSONConfig, "claude-code"
@@ -219,7 +226,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 	if base == "claude.md" || base == "claude.local.md" {
 		return targetInstruction, "claude-code"
 	}
-	if base == ".mcp.json" || (base == "mcp.json" && !strings.HasPrefix(lower, ".cursor/") && lower != ".vscode/mcp.json") {
+	if base == ".mcp.json" || (base == "mcp.json" && !strings.HasPrefix(lower, ".cursor/")) {
 		return targetJSONConfig, "mcp"
 	}
 
@@ -293,7 +300,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 	if lower == ".github/copilot-instructions.md" || (strings.HasPrefix(lower, ".github/instructions/") && strings.HasSuffix(base, ".md")) {
 		return targetInstruction, "github-copilot"
 	}
-	if lower == ".vscode/mcp.json" || lower == ".vscode/tasks.json" || lower == ".vscode/settings.json" || strings.HasSuffix(base, ".code-workspace") {
+	if strings.HasSuffix(base, ".code-workspace") {
 		return targetJSONConfig, "vscode/copilot"
 	}
 
@@ -303,9 +310,6 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 	}
 
 	// Grok / Aider
-	if lower == ".grok/config.toml" {
-		return targetTOMLOrYAML, "grok"
-	}
 	if strings.HasPrefix(lower, ".grok/") && strings.HasSuffix(base, ".json") {
 		return targetJSONConfig, "grok"
 	}

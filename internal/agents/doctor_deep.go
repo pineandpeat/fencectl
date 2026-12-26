@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/pineandpeat/fencectl/internal/clientfiles"
 	"github.com/pineandpeat/fencectl/internal/policy"
 	"github.com/pineandpeat/fencectl/internal/redact"
 	"github.com/pineandpeat/fencectl/internal/scanner"
@@ -60,37 +61,22 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 		}
 	}
 
-	globalTargets := []struct {
-		rel  string
-		kind string // json, toml, tsdir
-	}{
-		{".claude/settings.json", "json"},
-		{".claude/settings.local.json", "json"},
-		{".claude.json", "json"},
-		{".codex/config.toml", "toml"},
-		{".codex/hooks.json", "json"},
-		{".gemini/settings.json", "json"},
-		{".gemini/config/hooks.json", "json"},
-		{".gemini/config/mcp_config.json", "json"},
-		{".cursor/hooks.json", "json"},
-		{".cursor/mcp.json", "json"},
-		{".config/opencode/opencode.json", "json"},
-		{".config/opencode/opencode.jsonc", "json"},
-		{".t3/userdata/settings.json", "json"},
-		{".grok/settings.json", "json"},
-		{".grok/config.toml", "toml"},
-		{".pi/agent/settings.json", "json"},
-		{".pi/agent/extensions", "tsdir"},
+	const extensions = ".pi/agent/extensions"
+	var targets []string
+	for _, f := range clientfiles.All() {
+		if f.Profile {
+			targets = append(targets, f.Path)
+		}
 	}
-
-	for _, tgt := range globalTargets {
-		full, pathErr := globalFile(homeDir, tgt.rel)
-		label := tgt.rel
-		if pathErr == nil && full != filepath.Join(homeDir, filepath.FromSlash(tgt.rel)) {
+	targets = append(targets, extensions)
+	for _, target := range targets {
+		full, pathErr := globalFile(homeDir, target)
+		label := target
+		if pathErr == nil && full != filepath.Join(homeDir, filepath.FromSlash(target)) {
 			label = filepath.ToSlash(full)
 		}
-		display := "~/" + tgt.rel
-		if label != tgt.rel {
+		display := "~/" + target
+		if label != target {
 			display = label
 		}
 		skipped := func() { rep.Skipped = append(rep.Skipped, label) }
@@ -98,7 +84,11 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 			skipped()
 			continue
 		}
-		if tgt.kind == "tsdir" {
+		if target == extensions {
+			if err := checkConfigDirs(full); err != nil {
+				skipped()
+				continue
+			}
 			entries, err := os.ReadDir(full)
 			if err != nil {
 				if !os.IsNotExist(err) {

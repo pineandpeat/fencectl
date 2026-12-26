@@ -85,6 +85,9 @@ def run(client):
         target = repo / 'marker.txt'
         ledger = home / '.fencectl/audit.jsonl'
         ledger.parent.mkdir(exist_ok=True)
+        if os.getenv('LAB_TASK')=='locale':
+            from work_task import exercise
+            return exercise(client,args,repo,env,invoke,ledger,MODEL)
         project = os.getenv('LAB_SCOPE')=='project'
         plugin = os.getenv('LAB_SCOPE')=='plugin'
         scope = [] if project else ['--global']

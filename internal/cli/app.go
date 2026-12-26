@@ -141,14 +141,22 @@ func loadRuntime(cfgPath, workspaceOverride, profileOverride string) (*policy.En
 }
 
 func loadRuntimeWithRole(cfgPath, workspaceOverride, profileOverride, roleOverride string) (*policy.Engine, *audit.Ledger, error) {
-	cfg, attempts, err := policy.LoadEffectiveConfig("", cfgPath)
+	return loadRuntimeAt(".", cfgPath, runtimeOverrides{workspace: workspaceOverride, profile: profileOverride, role: roleOverride})
+}
+
+type runtimeOverrides struct {
+	workspace, profile, role string
+}
+
+func loadRuntimeAt(dir, cfgPath string, overrides runtimeOverrides) (*policy.Engine, *audit.Ledger, error) {
+	cfg, attempts, err := policy.LoadEffectiveConfigAt(dir, "", cfgPath)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, a := range attempts {
 		fmt.Fprintf(os.Stderr, "fencectl warning [monotonic-policy/%s]: %s\n", a.Field, a.Detail)
 	}
-	if err := cfg.Constrain(workspaceOverride, profileOverride, roleOverride); err != nil {
+	if err := cfg.Constrain(overrides.workspace, overrides.profile, overrides.role); err != nil {
 		return nil, nil, err
 	}
 	engine, err := policy.NewEngine(cfg)

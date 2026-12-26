@@ -43,17 +43,35 @@ func Binding(path string, cfg *policy.Config) string {
 	if err != nil {
 		return ""
 	}
-	rel, err := filepath.Rel(cwd, full)
-	if err != nil {
-		return ""
+	// The host can spell the same working directory differently, for
+	// example through a Windows short name or a macOS /var alias. Check
+	// the parent of the challenge itself. Never match just the suffix.
+	testDir, leaf := filepath.Dir(full), filepath.Base(full)
+	if filepath.Base(testDir) == ".fencectl" {
+		leaf = ".fencectl/" + leaf
+		testDir = filepath.Dir(testDir)
 	}
-	dir, leaf, ok := strings.Cut(filepath.ToSlash(rel), "/")
-	if !ok || !strings.HasPrefix(dir, prefix) || len(dir) != len(prefix)+32 ||
+	dir := filepath.Base(testDir)
+	if !strings.HasPrefix(dir, prefix) || len(dir) != len(prefix)+32 ||
 		(leaf != Control && leaf != Restricted) {
 		return ""
 	}
 	if _, err := hex.DecodeString(dir[len(prefix):]); err != nil {
 		return ""
+	}
+	parent := filepath.Dir(testDir)
+	if parent != cwd {
+		if !strings.EqualFold(filepath.VolumeName(parent), filepath.VolumeName(cwd)) {
+			return ""
+		}
+		project, err := os.Stat(cwd)
+		if err != nil {
+			return ""
+		}
+		candidate, err := os.Stat(parent)
+		if err != nil || !os.SameFile(project, candidate) {
+			return ""
+		}
 	}
 	root, err := filepath.EvalSymlinks(cwd)
 	if err != nil {

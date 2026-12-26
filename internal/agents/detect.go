@@ -94,6 +94,13 @@ func (s spec) inspect(info *AgentInfo, homeDir, projectDir string) {
 		info.Scope = []string{"project", "global"}[i]
 		info.StatusDetail = "Static configuration only. Confirm activation in the client."
 	}
+	if s.id == "pi" && info.Configured && info.Scope != "global" {
+		info.Trusted = "requires-trust"
+		info.StatusDetail = "Review project trust in Pi. Unapproved project extensions may be skipped."
+		if info.Scope == "both" {
+			info.StatusDetail += " Also check the global extension."
+		}
+	}
 	if s.id == "codex" && info.Configured {
 		info.Trusted = "requires-trust"
 		info.StatusDetail = "Review exact hook and trust in Codex /hooks. Activation is unverified."

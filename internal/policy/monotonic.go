@@ -27,6 +27,12 @@ func DefaultGlobalPolicyPath() string {
 // additive. Explicit --config is operator-selected. An existing user policy
 // still sets the floor, including for an explicit file.
 func LoadEffectiveConfig(globalPath, repoPath string) (*Config, []DowngradeAttempt, error) {
+	return LoadEffectiveConfigAt(".", globalPath, repoPath)
+}
+
+// LoadEffectiveConfigAt selects a directory for discovery without treating
+// the file found there as a trusted, operator-supplied path.
+func LoadEffectiveConfigAt(dir, globalPath, repoPath string) (*Config, []DowngradeAttempt, error) {
 	explicit := repoPath != ""
 	present := func(path string) (bool, error) {
 		if path == "" {
@@ -59,7 +65,7 @@ func LoadEffectiveConfig(globalPath, repoPath string) (*Config, []DowngradeAttem
 		baseline = DefaultConfig()
 	}
 	if !explicit {
-		const path = ".fencectl.yaml"
+		path := filepath.Join(dir, ".fencectl.yaml")
 		found, err := present(path)
 		if err != nil {
 			return nil, nil, fmt.Errorf("inspect project policy: %w", err)

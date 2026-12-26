@@ -6,11 +6,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/pineandpeat/fencectl/internal/agents"
+	"github.com/pineandpeat/fencectl/internal/fsutil"
 	"github.com/pineandpeat/fencectl/internal/hook"
+	"github.com/pineandpeat/fencectl/internal/policy"
 )
 
 func runInstall(args []string) int {
@@ -54,6 +55,9 @@ func runInstall(args []string) int {
 	}
 	for _, f := range written {
 		fmt.Printf("  + %s\n", f)
+	}
+	if !*global && (strings.EqualFold(target, "pi") || strings.EqualFold(target, "all")) {
+		fmt.Println("Review project trust in Pi before relying on the extension. A non-interactive client may skip it.")
 	}
 	if strings.EqualFold(target, "codex") || strings.EqualFold(target, "all") {
 		fmt.Println("Note (Codex CLI): review and trust your PreToolUse hooks inside Codex via `/hooks` before relying on runtime enforcement.")
@@ -117,26 +121,19 @@ func runDoctor(args []string) int {
 		}
 		return runLive(*live, *asJSON)
 	}
-	if *verifyHooks {
-		if *deep {
-			fmt.Fprintln(os.Stderr, "choose either --deep or --verify")
-			return 2
-		}
-		if *cfgPath == "" {
-			path := filepath.Join(*dir, ".fencectl.yaml")
-			if _, err := os.Stat(path); err == nil {
-				*cfgPath = path
-			}
-		}
-		return runDoctorProtocolVerify(*cfgPath, *asJSON)
+	if *verifyHooks && *deep {
+		fmt.Fprintln(os.Stderr, "choose either --deep or --verify")
+		return 2
 	}
-
 	home, _ := os.UserHomeDir()
-	if *deep {
-		engine, _, err := loadRuntime(*cfgPath, "", "")
+	if *deep || *verifyHooks {
+		engine, _, err := loadRuntimeAt(*dir, *cfgPath, runtimeOverrides{})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			return 2
+		}
+		if *verifyHooks {
+			return runDoctorProtocolVerify(engine, *asJSON)
 		}
 		rep := agents.RunDeepAudit(home, *dir, engine)
 		status := 0
@@ -205,17 +202,12 @@ func runDoctor(args []string) int {
 		fmt.Printf("  %-24s %-9s %-14s %-15s %s\n", info.Name, det, statusLabel, info.Trusted, detail)
 	}
 	fmt.Println("\nConfigured means a matching file only. Activation, host trust and runtime enforcement remain unverified.")
-	fmt.Println("Tip: Run `fencectl doctor --verify` to test Claude/Codex PreToolUse hook protocols locally, or `fencectl doctor --deep` for a global audit.")
+	fmt.Println("For one real session, run fencectl doctor --live <claude|codex|pi> from the project root after reviewing the enforcing hook.")
+	fmt.Println("Use --verify for protocol examples only, or --deep to inspect selected user settings.")
 	return 0
 }
 
-func runDoctorProtocolVerify(cfgPath string, asJSON bool) int {
-	engine, _, err := loadRuntime(cfgPath, "", "")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		return 2
-	}
-
+func runDoctorProtocolVerify(engine *policy.Engine, asJSON bool) int {
 	type probe struct {
 		name      string
 		dialect   string
@@ -315,20 +307,41 @@ func runDoctorProtocolVerify(cfgPath string, asJSON bool) int {
 func runInit(args []string) int {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	force := fs.Bool("force", false, "overwrite existing .fencectl.yaml")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "usage: fencectl init [--force]")
 		return 2
 	}
-	target := ".fencectl.yaml"
-	if !*force {
-		if _, err := os.Stat(target); err == nil {
-			fmt.Fprintf(os.Stderr, "%s already exists (use --force to overwrite)\n", target)
-			return 1
-		}
-	}
-	if err := os.WriteFile(target, []byte(samplePolicyYAML), 0o644); err != nil {
+	const target = ".fencectl.yaml"
+	if err := writeSamplePolicy(target, *force); err != nil {
 		fmt.Fprintf(os.Stderr, "write %s: %v\n", target, err)
 		return 1
 	}
-	fmt.Printf("Created %s\nRun `fencectl policy validate` or `fencectl doctor --verify` to verify your setup.\n", target)
+	fmt.Printf("Created %s\nReview it and run `fencectl policy validate`. Check client activation separately.\n", target)
 	return 0
+}
+
+func writeSamplePolicy(path string, force bool) error {
+	info, err := os.Lstat(path)
+	if err == nil {
+		if !force {
+			return fmt.Errorf("file exists (use --force to replace a regular file)")
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("expected a regular policy file")
+		}
+		// A policy may share an inode with another name. Replace only this entry.
+		return fsutil.AtomicWriteFile(path, []byte(samplePolicyYAML), info.Mode().Perm())
+	}
+	if !os.IsNotExist(err) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(samplePolicyYAML)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }

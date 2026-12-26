@@ -1,9 +1,6 @@
 name: Run the packaged CLI on every target
 on:
   workflow_dispatch:
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/package-lab.yml', 'tools/lab/packaged.py']
 permissions:
   contents: read
 jobs:

@@ -2,9 +2,6 @@ name: Defensive controls, resilience and platform checks
 
 on:
   workflow_dispatch:
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/deep-security-lab.yml']
 permissions:
   contents: read
 

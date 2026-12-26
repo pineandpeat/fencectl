@@ -1,7 +1,7 @@
 name: Client and CLI acceptance
 on:
   push:
-    branches: [main, hardening/verified-client-integrations]
+    branches: [main]
     paths:
       - '.github/workflows/acceptance.yml'
       - 'internal/**'

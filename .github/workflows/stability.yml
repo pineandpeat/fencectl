@@ -1,9 +1,6 @@
 name: CLI and monitor stability checks
 on:
   workflow_dispatch:
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/stability.yml']
 permissions:
   contents: read
 jobs:

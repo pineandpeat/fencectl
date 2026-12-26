@@ -2,7 +2,7 @@ name: Independent Action consumer
 on:
   workflow_dispatch:
   push:
-    branches: [main, hardening/verified-client-integrations]
+    branches: [main]
     paths: ['action.yml', '.github/workflows/consumer.yml', 'internal/diffgate/**', 'internal/sarif/**']
   pull_request:
     paths: ['action.yml', '.github/workflows/consumer.yml', 'internal/diffgate/**', 'internal/sarif/**']
@@ -133,6 +133,7 @@ jobs:
   pinned-example:
     name: Consume the reviewed reference build without a checkout
     # This is a fixed reference exercise. The consumer job above tests the checkout.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

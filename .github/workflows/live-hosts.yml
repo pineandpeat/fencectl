@@ -6,10 +6,7 @@ on:
         type: choice
         description: Choose a client
         options: [all, approval, files, claude, pi, codex, patch, note, plugin, locale, claude-project, pi-project, codex-project]
-        default: all
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/live-hosts.yml']
+        default: files
 permissions:
   contents: read
 jobs:
@@ -18,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(github.event_name == 'push' && '["approval"]' || inputs.client == 'files' && '["codex-files","pi-files","claude-files"]' || inputs.client == 'locale' && '["claude-locale","codex-locale","pi-locale"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note","plugin","claude-locale","codex-locale","pi-locale","claude-project","pi-project","codex-project","approval","codex-files","claude-files","pi-files"]' || format('["{0}"]', inputs.client)) }}
+        scenario: ${{ fromJSON(inputs.client == 'files' && '["codex-files","pi-files","claude-files"]' || inputs.client == 'locale' && '["claude-locale","codex-locale","pi-locale"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note","plugin","claude-locale","codex-locale","pi-locale","claude-project","pi-project","codex-project","approval","codex-files","claude-files","pi-files"]' || format('["{0}"]', inputs.client)) }}
     env:
       LAB_CLIENT: ${{ startsWith(matrix.scenario, 'codex') && 'codex' || startsWith(matrix.scenario, 'pi') && 'pi' || matrix.scenario == 'patch' && 'codex' || 'claude' }}
       LAB_SCOPE: ${{ matrix.scenario == 'plugin' && 'plugin' || endsWith(matrix.scenario, '-project') && 'project' || 'global' }}

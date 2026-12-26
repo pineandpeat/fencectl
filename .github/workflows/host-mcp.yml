@@ -7,9 +7,6 @@ on:
         description: Test group
         options: [startup, sessions, cline, copilot, grok, opencode]
         default: startup
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/host-mcp.yml']
 permissions:
   contents: read
 jobs:
@@ -20,8 +17,7 @@ jobs:
       max-parallel: 5
       matrix:
         include: >-
-          ${{ fromJSON(github.event_name == 'push' && '[{"client":"grok","phase":"live"}]' ||
-          inputs.stage == 'startup' && '[{"client":"gemini","phase":"connect"},{"client":"antigravity","phase":"discover"},{"client":"cursor","phase":"discover"},{"client":"grok","phase":"discover"},{"client":"cline","phase":"config"},{"client":"copilot","phase":"config"},{"client":"opencode","phase":"discover"}]' ||
+          ${{ fromJSON(inputs.stage == 'startup' && '[{"client":"gemini","phase":"connect"},{"client":"antigravity","phase":"discover"},{"client":"cursor","phase":"discover"},{"client":"grok","phase":"discover"},{"client":"cline","phase":"config"},{"client":"copilot","phase":"config"},{"client":"opencode","phase":"discover"}]' ||
           inputs.stage == 'sessions' && '[{"client":"cline","phase":"live"},{"client":"copilot","phase":"live"},{"client":"opencode","phase":"live"},{"client":"grok","phase":"live"}]' ||
           format('[{{"client":"{0}","phase":"live"}}]', inputs.stage)) }}
     env:

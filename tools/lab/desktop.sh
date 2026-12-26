@@ -2,6 +2,8 @@
 # The editor, its extension host and individual extensions have different evidence.
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true ]] || exit 2
+sudo apt-get update -qq
+sudo apt-get install -y x11-utils xvfb xauth
 case "$1" in
   vscode)
     curl -fLsS --retry 3 'https://update.code.visualstudio.com/latest/linux-x64/stable' -o app.tgz
@@ -19,8 +21,15 @@ case "$1" in
     ;;
   *) exit 2 ;;
 esac
-"$app" --version
+"$app" --version 2>&1
 mkdir sample
+if [[ "$1" == vscode ]]; then
+  for ext in GitHub.copilot-chat saoudrizwan.claude-dev; do
+    "$app" --extensions-dir "$PWD/ext" --install-extension "$ext"
+    "$app" --extensions-dir "$PWD/ext" --list-extensions --show-versions | grep -i "^$ext@"
+    echo "RESULT $ext installed; authentication untested"
+  done
+fi
 xvfb-run -a bash -c '
   set -eu
   "$1" --user-data-dir "$PWD/user" --extensions-dir "$PWD/ext" --disable-gpu --new-window "$PWD/sample" >startup.log 2>&1 &
@@ -34,10 +43,3 @@ xvfb-run -a bash -c '
   tail -n 20 startup.log
   exit 1
 ' _ "$app" "$1"
-if [[ "$1" == vscode ]]; then
-  for ext in GitHub.copilot-chat saoudrizwan.claude-dev; do
-    "$app" --extensions-dir "$PWD/ext" --install-extension "$ext"
-    "$app" --extensions-dir "$PWD/ext" --list-extensions --show-versions | grep -i "^$ext@"
-    echo "RESULT $ext installed; authentication untested"
-  done
-fi

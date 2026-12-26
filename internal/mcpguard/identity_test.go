@@ -60,7 +60,7 @@ func TestImplicitServerNamesPreservePinsWithoutWritingArguments(t *testing.T) {
 			if p.ServerKey == "" || strings.Contains(p.ServerKey, privateMarker) {
 				t.Error("unsafe implicit key")
 			}
-			if f := p.verifyOrPinHash("original"); f != nil {
+			if f := p.checkCatalogPin("original", true); f != nil {
 				t.Fatalf("pin rejected %v", f.RuleID)
 			}
 			check := func() {
@@ -74,14 +74,14 @@ func TestImplicitServerNamesPreservePinsWithoutWritingArguments(t *testing.T) {
 			if err := os.WriteFile(p.LockPath, seed, 0600); err != nil {
 				t.Fatal(err)
 			}
-			if f := p.verifyOrPinHash("changed"); f == nil || f.RuleID != "mcp/rug-pull-schema-drift" {
+			if f := p.checkCatalogPin("changed", true); f == nil || f.RuleID != "mcp/rug-pull-schema-drift" {
 				t.Fatal("legacy mismatch must block")
 			}
 			raw, err := os.ReadFile(p.LockPath)
 			if err != nil || string(raw) != string(seed) {
 				t.Fatal("modified unverified pins")
 			}
-			if f := p.verifyOrPinHash("original"); f != nil {
+			if f := p.checkCatalogPin("original", true); f != nil {
 				t.Fatal("legacy match should migrate")
 			}
 			check()
@@ -89,7 +89,7 @@ func TestImplicitServerNamesPreservePinsWithoutWritingArguments(t *testing.T) {
 			if err != nil || !strings.Contains(string(raw), "stable") {
 				t.Fatal("lost unrelated pin")
 			}
-			if p.verifyOrPinHash("other") == nil {
+			if p.checkCatalogPin("other", true) == nil {
 				t.Fatal("accepted catalog change")
 			}
 		})

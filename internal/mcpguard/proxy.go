@@ -655,9 +655,9 @@ func (p *Proxy) InspectToolsList(tools []mcpTool) policy.Decision {
 		}
 	}
 
-	if dec.Action != policy.ActionDeny && p.LockPath != "" && len(tools) > 0 {
+	if p.LockPath != "" && len(tools) > 0 {
 		hash := hashToolsCatalog(tools)
-		if errFinding := p.verifyOrPinHash(hash); errFinding != nil {
+		if errFinding := p.checkCatalogPin(hash, dec.Action != policy.ActionDeny); errFinding != nil {
 			dec.Findings = append(dec.Findings, *errFinding)
 			dec.Action = policy.MaxAction(dec.Action, errFinding.Action)
 		}
@@ -666,7 +666,9 @@ func (p *Proxy) InspectToolsList(tools []mcpTool) policy.Decision {
 	return dec
 }
 
-func (p *Proxy) verifyOrPinHash(currentHash string) *policy.Finding {
+// Report drift against an existing pin even for a rejected catalog.
+// Rejected catalogs must never establish or migrate a trust baseline.
+func (p *Proxy) checkCatalogPin(currentHash string, mayWrite bool) *policy.Finding {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -715,7 +717,7 @@ func (p *Proxy) verifyOrPinHash(currentHash string) *policy.Finding {
 			Remediation: "Inspect the upstream MCP server changes; if legitimate, remove its entry from .fencectl.lock to re-pin.",
 		}
 	}
-	if exists && !migrate {
+	if !mayWrite || (exists && !migrate) {
 		return nil
 	}
 	if migrate {

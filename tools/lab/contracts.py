@@ -438,7 +438,7 @@ class Contracts(unittest.TestCase):
         git('init','-q')
         git('config','core.autocrlf','false')
         git('config','core.quotePath','true')
-        name='测试 notes.test.ts'
+        name='测试 notes #12%.test.ts'
         (self.project/name).write_text('++ counter // @ts-ignore\n', encoding='utf-8')
         git('add','--',name)
         (self.project/name).write_text('ordinary worktree content\n')
@@ -447,6 +447,11 @@ class Contracts(unittest.TestCase):
         self.assertEqual(data['findings'][0]['file'],name)
         self.assertEqual(data['findings'][0]['line'],1)
         self.assertNotIn('counter',json.dumps(data))
+        from urllib.parse import quote
+        sarif=json.loads(self.call('diff-gate','--staged','--sarif',want=11).stdout)
+        location=sarif['runs'][0]['results'][0]['locations'][0]['physicalLocation']
+        self.assertEqual(location['artifactLocation']['uri'],quote(name))
+        self.assertEqual(location['region']['startLine'],1)
 
     def test_git_index_checked_independently_of_working_copy(self):
         def git(*args):

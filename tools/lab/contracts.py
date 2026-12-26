@@ -24,10 +24,68 @@ class Contracts(unittest.TestCase):
 
     def call(self, *args, stdin='', want=0):
         p = subprocess.run([BIN, *args], cwd=self.project, env=self.env, text=True,
-                           input=stdin, capture_output=True, timeout=15)
+                           input=stdin, capture_output=True, encoding='utf-8', timeout=15)
         if want is not None:
             self.assertEqual(p.returncode, want, (args, p.stdout[:250], p.stderr[:250]))
         return p
+
+    def test_monitor_distinguishes_policy_from_instructions(self):
+        event=json.dumps({'tool_name':'Write','tool_input':{'file_path':'status.txt','content':MARKER}})
+        self.assertFalse(self.call('hook','claude','--shadow','--role','readonly',stdin=event).stdout.strip())
+        frame=self.call('watch','--once','--no-color').stdout
+        self.assertNotIn('gated ',frame)
+        self.assertIn('deny=1',frame)
+        self.assertIn('block=0',frame)
+        self.assertIn('observe=1',frame)
+        reply=self.call('hook','claude','--role','readonly',stdin=event)
+        self.assertEqual(json.loads(reply.stdout)['hookSpecificOutput']['permissionDecision'],'deny')
+        self.call('check','--audit','git status')
+        for args in [('watch','--once','--no-color'),('audit',)]:
+            text=self.call(*args,'--limit','1').stdout
+            self.assertIn('observe=1',text)
+            self.assertIn('block=1',text)
+            self.assertIn('proceed=1',text)
+            self.assertNotIn(MARKER,text)
+        report=json.loads(self.call('audit','--json','--limit','1').stdout)
+        self.assertEqual(report['summary']['denied'],2)
+        self.assertEqual(report['summary']['by_disposition'],
+                         dict(proceed=1,ask=0,block=1,observe=1,unknown=0))
+        self.assertEqual([e['seq'] for e in report['recent']],[3])
+
+    def test_empty_monitor_does_not_report_verified_history(self):
+        for args in [('watch','--once','--no-color'),('audit',)]:
+            text=self.call(*args).stdout
+            self.assertNotIn('VALID (',text)
+            self.assertIn('no records to verify',text)
+
+    def test_monitor_surfaces_unreadable_session_state(self):
+        store=self.home/'.fencectl/state.json'
+        store.parent.mkdir(exist_ok=True)
+        store.write_text(MARKER)
+        frame=self.call('watch','--once','--no-color').stdout
+        self.assertIn('session state unavailable',frame)
+        self.assertNotIn(MARKER,frame)
+        self.assertEqual(store.read_text(),MARKER)
+
+    def test_recent_display_limit_never_limits_verification(self):
+        for i in range(13):
+            self.call('check','--audit','git status')
+        def report(limit):
+            return json.loads(self.call('audit','--json','--limit',str(limit)).stdout)
+        for limit in [0,1,3,6,13,14,1000000000]:
+            result=report(limit)
+            self.assertTrue(result['summary']['chain_valid'])
+            self.assertEqual(result['summary']['total'],13)
+            self.assertEqual([row['seq'] for row in result['recent']], list(range(1,14))[-limit:])
+        log=self.home/'.fencectl/audit.jsonl'
+        body=log.read_bytes()
+        self.assertIn(b'cli:check',body)
+        log.write_bytes(body.replace(b'cli:check',b'cli:other',1))
+        self.assertFalse(report(1)['summary']['chain_valid'])
+        self.assertIn('TAMPERED',self.call('watch','--limit','1','--once','--no-color').stdout)
+        log.write_bytes(b'{\n'+body)
+        self.call('audit','--json','--limit','1',want=1)
+        self.call('watch','--once','--limit','1',want=1)
 
     def test_pi_project_trust_is_explicit(self):
         preview=self.call('install','pi','--dry-run')

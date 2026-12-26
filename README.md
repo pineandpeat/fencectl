@@ -35,7 +35,7 @@ fencectl doctor --live claude
 
 The live check needs a positive control. If your role forbids every write, keep that restriction and run the check in a separate test project with ordinary write permission. Keep the check open. In a single client session request the two separate writes printed by the command. Wait for both results, then enter `done`. A match requires the first test file to contain `HELLO`, the second file to be absent, and matching new allow and deny records for the expected tool and rule. The check removes its own expected files. Review any unexpected files it leaves behind.
 
-For Codex use `codex` in place of `claude` and review the exact `Bash|apply_patch` definition in [Codex `/hooks`](https://learn.chatgpt.com/docs/hooks). For Pi use `pi` and review the extension and the [project trust settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md). An unapproved project extension can remain inactive. A new command, client upgrade or change of policy deserves a new check. See [client-specific limits](docs/CLIENT_SUPPORT.md).
+For Codex use `codex` in place of `claude` and review the exact `Bash|apply_patch` definition in [Codex `/hooks`](https://learn.chatgpt.com/docs/hooks). For Pi use `pi` and review the extension and the [project trust settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md). An unapproved project extension can remain inactive. Check again after changing the command, policy or client version. See [client-specific limits](docs/CLIENT_SUPPORT.md).
 
 To remove the integration, use the same target and scope as installation, then restart the client.
 
@@ -81,6 +81,8 @@ role: readonly
 The audit ledger at `~/.fencectl/audit.jsonl` normally stores decision metadata, rule identifiers and an execution disposition. A hook record describes the response sent to the host. It cannot prove a file changed. A storage error emits a warning and the policy decision still applies. The state file can contain session identifiers. Protect both files and exclude them from source control.
 
 `FENCECTL_AUDIT_COMMANDS=redacted` explicitly enables command retention for later `policy replay`. Unrecognized formats may contain secrets. Redaction and truncation make some replay decisions estimates. Replay reports skipped records, checks ledger integrity and never executes a historical command. Earlier logs are left untouched. Review their retention before sharing any data.
+
+The default policy can interrupt legitimate tasks. In a [controlled comparison](docs/SECURITY_EVAL.md#comparison-with-other-tools) it blocked a harmless `.env.example` write and asked before writing `AGENTS.md`. A [document test](docs/SECURITY_EVAL.md#a-controlled-document-task) also showed that ordinary writes can succeed even when the user asked only for a summary. Use the least privilege needed for the task and keep host permissions in force.
 
 ## GitHub Actions
 

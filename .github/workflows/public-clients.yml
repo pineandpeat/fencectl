@@ -1,14 +1,10 @@
 name: Public client and control qualification
 on:
   workflow_dispatch:
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/public-clients.yml', 'tools/lab/workload.py']
 permissions:
   contents: read
 jobs:
   release:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -69,7 +65,6 @@ jobs:
           bash tools/lab/ollama.sh model
           bash tools/lab/ollama.sh run real_comparison.py
   aider:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:

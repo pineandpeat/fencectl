@@ -12,7 +12,7 @@ Use a fresh test repository and synthetic data. Report sensitive issues privatel
 
 ## Development checks
 
-Use Go 1.26, Git and Python 3 in a disposable environment. Run the executable contract checks with the binary you just built.
+Use Go 1.26, Git and Python 3.11 or newer in a disposable environment. Run the executable contract checks with the binary you just built.
 
 ```sh
 go vet ./...
@@ -22,5 +22,7 @@ go build -o bin/fencectl ./cmd/fencectl
 bin/fencectl eval
 python3 tools/lab/contracts.py bin/fencectl
 ```
+
+Continuous integration uses a disposable version string to exercise the same five archives as the tag workflow. [The archive script](tools/build-archives.sh) requires a fresh output directory, a version such as `0.0.0-lab.1`, Bash, Go, zip, unzip, tar, cmp and GNU sha256sum. No publishing credentials are needed to check the files.
 
 The client labs install external packages, launch real applications and may download large public models. Use the manual workflows in a reviewed branch, with fresh hosted runners and no personal accounts, secrets or production datasets. See [evaluation guidance](docs/SECURITY_EVAL.md).

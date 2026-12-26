@@ -23,7 +23,7 @@ Consider a developer who opens a project, asks a coding agent to make a change a
 
 ## Project policy and host configuration
 
-A user policy at `~/.fencectl/policy.yaml` is the primary constraint. In its absence, automatic discovery starts with the built-in limits. Project restrictions are added at startup from the current working directory. A user-selected `--config` file is trusted when no user policy exists. File discovery does not walk arbitrary parent directories. Starting a tool in a subdirectory or a relocated profile may select different settings.
+A user policy at `~/.fencectl/policy.yaml` is the primary constraint. In its absence, automatic discovery starts with the built-in limits. Project restrictions are added at startup from the current working directory. A user-selected `--config` file is trusted when no user policy exists. File discovery does not walk arbitrary parent directories. The operator can select a directory for the deep and protocol checks with `--dir`. Run the two-turn check from the actual project root. Starting a tool in a subdirectory or a relocated profile may select different settings.
 
 Use `--shadow` only for observation. In particular, changing an agent installation to shadow leaves an existing Git hook untouched. Observe-only hook behavior does not apply to `exec`, `sandbox` or `mcp-proxy`. The local command launcher requires interactive confirmation for review decisions, otherwise it refuses. A confirmation response can be sent to Claude. Other unattended hook paths and MCP calls refuse confirmation-required actions. A host can still refuse an allowed request.
 

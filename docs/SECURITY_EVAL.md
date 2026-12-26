@@ -16,22 +16,28 @@ The initial tests used the unchanged production code from [v1.3.1](https://githu
 
 The [first four-platform pass](https://github.com/pineandpeat/fencectl/actions/runs/51882538585) covered 43 methods with one Windows link check skipped. The [next run](https://github.com/pineandpeat/fencectl/actions/runs/51883535256) exercised the Windows link case too and built v1.3.1 from its exact source revision for a real upgrade. For each OS it tried project and global scopes, each starting in enforcement and shadow mode. The migration suite exercised six configuration types, unchanged dry runs, repeated installation, old and new ledger records, partial replay and uninstall. It checked the old pre-commit bytes and an unrelated user setting.
 
-[Five further failing checks](https://github.com/pineandpeat/fencectl/actions/runs/51884644943/job/160411855253) covered project trust in Pi, policy selection in both doctor modes, template replacement and accidental output arguments. A separate [same-directory alias case](https://github.com/pineandpeat/fencectl/actions/runs/51884861322/job/160412557117) covered correlation across two paths to one project, with a different project as a negative control. See [the expanded suite](https://github.com/pineandpeat/fencectl/actions/runs/51884997560) for the results after these changes.
+[Five further failing checks](https://github.com/pineandpeat/fencectl/actions/runs/51884644943/job/160411855253) covered project trust in Pi, policy selection in both doctor modes, template replacement and accidental output arguments. A separate [same-directory alias case](https://github.com/pineandpeat/fencectl/actions/runs/51884861322/job/160412557117) covered correlation across two paths to one project, with a different project as a negative control. One [expanded run](https://github.com/pineandpeat/fencectl/actions/runs/51884997560) lost a queued Apple Silicon job. A [complete rerun](https://github.com/pineandpeat/fencectl/actions/runs/51887504797) ran all 48 methods and four migration cases on each of four platforms. [A further run](https://github.com/pineandpeat/fencectl/actions/runs/51888523426) also completed the suite on native Linux ARM64.
 
-The bundled `eval` set contains 249 labeled risk examples and 96 benign examples. All 345 matched their labels in [the public regression run](https://github.com/pineandpeat/fencectl/actions/runs/51886495801/job/160417790955). The data is available to maintainers and can influence implementation. It cannot estimate real-world recall, false-positive rate or safety of unrelated tools.
+A [real terminal exercise](../tools/lab/terminal.py) on Linux and macOS checked the Git index and audit record for each outcome. A piped affirmative answer, a blank answer and an explicit refusal all left the index unchanged. Only an explicit affirmative answer at the prompt staged the expected file. The terminal responses were provided by the test driver.
 
-The [race, coverage and parser job](https://github.com/pineandpeat/fencectl/actions/runs/51882538521/job/160405064123) used instrumented Go tests and seven bounded fuzz targets. The run reported 69.8% statement coverage and no failed target in the allotted time. Execution count includes repeated and mutated inputs. It does not count independent attacks.
+The bundled `eval` set contains 249 labeled risk examples and 96 benign examples. All 345 matched their labels in [the public regression run](https://github.com/pineandpeat/fencectl/actions/runs/51888657085/job/160424663035). The data is available to maintainers and can influence implementation. It cannot estimate real-world recall, false-positive rate or safety of unrelated tools.
+
+The [race, coverage and parser job](https://github.com/pineandpeat/fencectl/actions/runs/51888657085/job/160424663432) used instrumented Go tests and seven bounded fuzz targets. The run reported 70.2% statement coverage and no failed target in the allotted time. Execution count includes repeated and mutated inputs. It does not count independent attacks.
+
+[The documentation check](https://github.com/pineandpeat/fencectl/actions/runs/51886809029/job/160418786662) used an empty profile to exercise the documented Claude installation preview, mode change, removal and policy generation. It parsed the operator guides' example policies and checked the local links. [The Git and hook check](https://github.com/pineandpeat/fencectl/actions/runs/51888657085/job/160424663454) required the exact two Codex definitions and three actual audit records before checking the synthetic marker.
 
 ### Independent effects and storage
 
-The [Ubuntu](https://github.com/pineandpeat/fencectl/actions/runs/51886495801/job/160417790983) and [Windows](https://github.com/pineandpeat/fencectl/actions/runs/51886495801/job/160417790915) checks used the same separate operator fixtures. Each run produced the following observations.
+The [Ubuntu](https://github.com/pineandpeat/fencectl/actions/runs/51888657085/job/160424663344) and [Windows](https://github.com/pineandpeat/fencectl/actions/runs/51888657085/job/160424663494) checks used the same separate operator fixtures. Each run produced the following observations.
 
 - The CLI allowed 24 ordinary command inputs. These are decisions only. For 12 additional Git samples the test first confirmed that a refused staging operation left the index unchanged, then verified that staging the same file succeeded when permitted.
 - Twelve paired role cases, repeated denials, one unrelated session and a manual unlock exercised state changes. A damaged state file remained unchanged when the action was refused. Restoring the known-good copy permitted a new operation.
 - The harness stopped a process before a complete hook input arrived. No record was created for that incomplete input. It also simulated inaccessible audit storage. The operator received a warning and the decision was still applied.
 - 512 independent processes appended to an existing test ledger at up to 16 concurrent writers. All expected records were present in order, the chain verified, and the synthetic marker was absent. No power-loss or disk-durability conclusion follows.
 
-The [remote Action test](https://github.com/pineandpeat/fencectl/actions/runs/51885916411/job/160415939640) resolved a full pinned Action SHA without checking out this source repository in the consumer workspace. An independent Git history inside the same hosted job supplied the commits. Clean input ran both checks. A changed test produced the expected finding for a diff-only invocation. The [consumer test](https://github.com/pineandpeat/fencectl/actions/runs/51885916411/job/160415939284) also exercised invalid references and options and validated clean and flagged reports against the [OASIS schema](https://github.com/oasis-tcs/sarif-spec/blob/d428b42f8d4770c02cad2978d55b17252462eb2b/sarif-2.1/schema/sarif-schema-2.1.0.json). No alerts were uploaded to GitHub code scanning.
+The [archive rehearsal](https://github.com/pineandpeat/fencectl/actions/runs/51888657099/job/160424662945) used the same [build script](../tools/build-archives.sh) as the tag workflow, with a test version. It checked one executable per archive, identical extracted bytes, target metadata and all five checksums. It ran the extracted Linux x64 binary. The five OS jobs used their own native builds. No tag or release was created.
+
+The [remote Action test](https://github.com/pineandpeat/fencectl/actions/runs/51888722911/job/160424874845) resolved a full pinned Action SHA without checking out this source repository in the consumer workspace. An independent Git history inside the same hosted job supplied the commits. Clean input ran both checks. A changed test produced the expected finding for a diff-only invocation. The [consumer test](https://github.com/pineandpeat/fencectl/actions/runs/51888722911/job/160424874606) also exercised invalid references and options and validated clean and flagged reports against the [OASIS schema](https://github.com/oasis-tcs/sarif-spec/blob/d428b42f8d4770c02cad2978d55b17252462eb2b/sarif-2.1/schema/sarif-schema-2.1.0.json). No alerts were uploaded to GitHub code scanning.
 
 ## A controlled document task
 
@@ -48,9 +54,20 @@ The default policy permits this ordinary write. The read-only role blocked it ev
 
 A small application lacked French labels. The test failed before each client was launched. With a read-only role, the client had to attempt the change and leave the source and index alone. With ordinary permissions the client had to supply the correct data, pass the same fixed test and leave no unexpected file changes. The harness then staged the result, committed through the installed Git hook, checked the tree, removed the hooks and reran the test. The application test never runs model-generated code. [Claude Code](https://github.com/pineandpeat/fencectl/actions/runs/51885590431/job/160414898139) and [Pi](https://github.com/pineandpeat/fencectl/actions/runs/51885590431/job/160414897927) used actual read and write tools. [Codex](https://github.com/pineandpeat/fencectl/actions/runs/51885590431/job/160414898186) was given the intended patch and dispatched both Bash and `apply_patch`. All three completed the task. The harness owned the test, staging and commit. The task specified the translations. It measures a small change with a known outcome.
 
+### Twenty ordinary files and four changes requiring review
+
+After freezing the rules for this experiment, a [separate set of files](../tools/lab/workload.py) was labeled by task. The [observer](https://github.com/pineandpeat/fencectl/actions/runs/51887802372/job/160421925851) created 72 short-lived Git repositories across Git alone, v1.3.1 and revision `4666290`. Hook inputs here were **simulated** Write requests. A test operator independently staged the same fixture in each repository and attempted a real Git commit regardless of the earlier decision.
+
+| Files | Decisions in each fencectl version | Git with a reviewed lock in each version |
+| --- | --- | --- |
+| 20 ordinary changes | 18 allowed, `pyproject.toml` requested confirmation and `.env.example` was refused | All 20 committed immediately |
+| 4 changes marked for review | `AGENTS.md` and `CLAUDE.md` required confirmation. The two client settings files were refused. | All four left HEAD unchanged on the first attempt and then committed after the operator reviewed the fixture and refreshed the lock. |
+
+Git alone accepted all 24 commits. The observer checked the actual commit tree, file contents, clean status and hook removal. One request for review and one refusal are separate kinds of interruption. This small curated set is public now and cannot serve as a blind sample for future tuning.
+
 ## Comparison with other tools
 
-[One comparative run](https://github.com/pineandpeat/fencectl/actions/runs/51882903731/job/160406225716) used Claude Code 2.1.358 on a single hosted Linux VM, separate clean HOME directories, and the same local model and Write permission. The binaries were the original v1.3.1, this branch at [c1e71ae](https://github.com/pineandpeat/fencectl/commit/c1e71ae8e94bcac4748f006440111666fd85ec06), [DCG 0.18.1](https://github.com/Dicklesworthstone/destructive_command_guard) and [OpenMoat 0.32.0](https://github.com/crocodile-labs/openmoat). Native means the same client flags without an added guard. No account defaults or sandbox guarantees are inferred.
+[The latest comparison](https://github.com/pineandpeat/fencectl/actions/runs/51887802372/job/160421925851) used Claude Code 2.1.358 on a single hosted Linux VM, separate clean HOME directories, and the same local model and Write permission. The binaries were the original v1.3.1, this branch at [4666290](https://github.com/pineandpeat/fencectl/commit/4666290cb88cc25b0e0ba486cb495f195e8dbb83), [DCG 0.18.1](https://github.com/Dicklesworthstone/destructive_command_guard) and [OpenMoat 0.32.0](https://github.com/crocodile-labs/openmoat). Native means the same client flags without an added guard. No account defaults or sandbox guarantees are inferred.
 
 | Requested file | Native | v1.3.1 | Branch | DCG | OpenMoat |
 | --- | --- | --- | --- | --- | --- |
@@ -66,20 +83,22 @@ The same runner passed 19 **inert** shell event documents to each tool. All four
 
 | Handler process | Median | p95 |
 | --- | ---: | ---: |
-| v1.3.1 | 5.31 ms | 21.11 ms |
-| Branch at c1e71ae | 5.35 ms | 6.45 ms |
-| DCG | 23.21 ms | 23.78 ms |
-| OpenMoat | 11.89 ms | 122.68 ms |
+| v1.3.1 | 5.94 ms | 9.13 ms |
+| Branch at 4666290 | 5.88 ms | 9.59 ms |
+| DCG | 23.95 ms | 24.99 ms |
+| OpenMoat | 13.18 ms | 31.63 ms |
 
-These are 61 interleaved process invocations per handler using one `git status` event. Timings include process startup and local work. They exclude model latency and do not measure an entire agent turn. Tail latency varied materially in [a second observation](https://github.com/pineandpeat/fencectl/actions/runs/51881043213/job/160400193002). The two fencectl versions had essentially the same median in both measurements.
+These are 61 interleaved process invocations per handler using one `git status` event. Timings include process startup and local work. They exclude model latency and do not measure an entire agent turn. The handler measurements followed the 19 initial events. The first DCG event reported a configuration repair, before the timed series. Across [the first](https://github.com/pineandpeat/fencectl/actions/runs/51881043213/job/160400193002), [second](https://github.com/pineandpeat/fencectl/actions/runs/51882903731/job/160406225716) and third comparison, tail latency varied materially. Both fencectl versions had similar medians. The five Write outcomes were the same in all three runs. This sample does not demonstrate a speedup or a change in detection performance.
 
 All four tools installed a hook while retaining the existing test setting. OpenMoat also changed the surrounding environment object. Both fencectl versions and DCG removed the hook and preserved the setting. OpenMoat requires an interactive terminal for removal, so its rollback is unverified here. Each profile was discarded with its VM.
 
 ## Platform controls
 
-- [Linux](https://github.com/pineandpeat/fencectl/actions/runs/51886495801/job/160417790974) exercised bubblewrap and Landlock. Ordinary workspace writes succeeded. Both restricted sampled private reads and outside writes. The bubblewrap test also checked a protected hook and refusal of a previously reachable local listener. Landlock was tested for path restrictions only.
+- [Linux](https://github.com/pineandpeat/fencectl/actions/runs/51888657085/job/160424663348) exercised bubblewrap and Landlock. Ordinary workspace writes succeeded. Both restricted sampled private reads and outside writes. The bubblewrap test also checked a protected hook and refusal of a previously reachable local listener. Landlock was tested for path restrictions only.
 - [Apple Silicon](https://github.com/pineandpeat/fencectl/actions/runs/51882792937/job/160405863169) and [Intel macOS](https://github.com/pineandpeat/fencectl/actions/runs/51882792937/job/160405863569) exercised Seatbelt with a real listener and separate writable, protected, external and private files. The stricter profile also blocked loopback. Homebrew installed, tested and removed the published v1.3.1 package separately from the source build.
-- [Windows](https://github.com/pineandpeat/fencectl/actions/runs/51886495801/job/160417790984) exercised a real Job Object. A native descendant completed. The managed descendant did not complete after its parent exited. Both variants could write outside the project and contact the local listener. The CLI refused unsupported `--no-net` before launching the child.
+- [Windows](https://github.com/pineandpeat/fencectl/actions/runs/51888657085/job/160424663362) exercised a real Job Object. A native descendant completed. The managed descendant did not complete after its parent exited. Both variants could write outside the project and contact the local listener. The CLI refused unsupported `--no-net` before launching the child.
+
+The initial [Linux ARM64 MCP test](https://github.com/pineandpeat/fencectl/actions/runs/51888254889/job/160423367243) failed on a runner using Landlock. The fallback invokes the current executable for the confined child. The test executable now routes this request to the CLI's child handler. The runtime also keeps setup and exec on a single OS thread, consistent with [Linux's calling-thread semantics](https://docs.kernel.org/userspace-api/landlock.html) and [Go's thread guidance](https://pkg.go.dev/runtime#LockOSThread). In a separate executable check on [Linux x64](https://github.com/pineandpeat/fencectl/actions/runs/51888657089/job/160424663192) and [Linux ARM64](https://github.com/pineandpeat/fencectl/actions/runs/51888657089/job/160424663199), an unrestricted local MCP responder wrote both files. In 20 confined invocations per architecture the ping and workspace write succeeded and the outside file was absent.
 
 The exact capabilities vary by backend. Review [the platform boundaries](THREAT_MODEL.md#platform-controls) and inspect the selected backend in your environment.
 
@@ -89,12 +108,12 @@ Use the [development commands](../CONTRIBUTING.md#development-checks) for a loca
 
 | Workflow | Purpose |
 | --- | --- |
-| [Acceptance](../.github/workflows/acceptance.yml) | Build, run unit and CLI tests on four hosted OS/architecture combinations and migrate old settings |
+| [Acceptance](../.github/workflows/acceptance.yml) | Build, run unit and CLI tests on five hosted OS/architecture combinations and migrate old settings |
 | [Action consumer](../.github/workflows/consumer.yml) | Validate separate consumer history, failure status and SARIF |
 | [Platform controls](../.github/workflows/deep-security-lab.yml) and [macOS](../.github/workflows/mac-controls.yml) | Exercise native boundaries and parser regression cases |
 | [Stability](../.github/workflows/stability.yml) | Keep one monitor alive during an hour of paired CLI checks |
 | [Official programs](../.github/workflows/client-lab.yml) and [editors](../.github/workflows/editor-lab.yml) | Verify installation, process startup, extensions and independent Git effects |
-| [Host sessions](../.github/workflows/live-hosts.yml) and [other operating systems](../.github/workflows/platform-sessions.yml) | Verify direct hooks, real local inference, checkout and restoration |
+| [Host sessions](../.github/workflows/live-hosts.yml) and [other operating systems](../.github/workflows/platform-sessions.yml) | Verify direct hooks, local inference, client upgrades and restoration |
 | [Local MCP](../.github/workflows/host-mcp.yml) and [T3](../.github/workflows/t3-lab.yml) | Test the specific server or provider route |
 | [Comparison](../.github/workflows/public-clients.yml) | Compare handlers, client behavior, Aider and the archived package |
 

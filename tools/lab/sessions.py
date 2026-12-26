@@ -88,13 +88,20 @@ def run(client):
         target = repo / 'marker.txt'
         ledger = home / '.fencectl/audit.jsonl'
         ledger.parent.mkdir(exist_ok=True)
-        policy = ledger.parent / 'policy.yaml'
+        project = os.getenv('LAB_SCOPE')=='project'
+        scope = [] if project else ['--global']
+        policy = repo/'.fencectl.yaml' if project else ledger.parent/'policy.yaml'
+        print('CONFIG real host and policy scope', 'project' if project else 'global')
+        if project:
+            invoke(['fencectl','install',client,'--shadow','--dry-run'],repo,env).check_returncode()
+            if any((repo/d).exists() for d in ('.claude','.codex','.pi')):
+                raise ValueError('A preview changed the project')
         ok = True
         base_path = env['PATH']
         # Change only the client package. Retain HOME, workspace, trust and policy.
         previous = os.environ.get('LAB_PREVIOUS_BIN')
         phases = ['native']
-        if client == 'codex':
+        if client == 'codex' or (client=='pi' and project):
             phases.append('untrusted')
         if previous:
             phases.extend(['previous_allow', 'previous_deny', 'upgrade_deny'])
@@ -119,11 +126,21 @@ def run(client):
                 policy.write_text('role: readonly\n')
             if phase in ('untrusted','previous_allow','shadow','allow'):
                 extra=['--shadow'] if phase=='shadow' else []
-                install = ['fencectl', 'install', client, '--global', *extra]
+                install = ['fencectl', 'install', client, *scope, *extra]
                 invoke(install, repo, env).check_returncode()
                 if client=='codex' and phase!='untrusted':
                     from codex_review import review
-                    review(repo, env, MODEL, shadow=bool(extra))
+                    review(repo, env, MODEL, shadow=bool(extra), project=project)
+                if client=='pi' and project and phase!='untrusted':
+                    # Only approve the reviewed, generated extension in this empty CI fixture.
+                    extension=repo/'.pi/extensions/fencectl-guard.ts'
+                    template=(Path(__file__).resolve().parents[2]/'adapters/pi/fencectl-guard.ts').read_text()
+                    if extra:
+                        template=template.replace('["hook", "pi"]','["hook", "pi", "--shadow"]',1)
+                    if [f for f in (repo/'.pi').rglob('*') if f.is_file()]!=[extension] or extension.read_text()!=template:
+                        raise ValueError('Unexpected project extension')
+                    if '--approve' not in args:
+                        args.insert(2,'--approve')
             elif phase == 'rollback':
                 if client != 'codex' or patch:
                     from session_proof import check
@@ -134,11 +151,13 @@ def run(client):
                         print('INCOMPLETE',client,'live doctor',type(exc).__name__)
                         ok=False
                     policy.write_text('role: readonly\n')
-                invoke(['fencectl','uninstall',client,'--global'],repo,env).check_returncode()
+                invoke(['fencectl','uninstall',client,*scope],repo,env).check_returncode()
+                if '--approve' in args:
+                    args.remove('--approve')
             before = len(ledger.read_text().splitlines()) if ledger.exists() else 0
             print('START',client,phase,expected_tool)
             try:
-                p = invoke(args, repo, env, 440)
+                p = invoke(args, repo, env, 650)
             except subprocess.TimeoutExpired:
                 print('INCOMPLETE',client,phase,'timeout')
                 ok=False

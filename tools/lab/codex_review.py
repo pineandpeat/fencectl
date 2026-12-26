@@ -8,12 +8,17 @@ import pexpect
 import pyte
 
 
-def review(cwd, env, model, shadow=False):
-    source = Path(env['HOME']) / '.codex/hooks.json'
+def review(cwd, env, model, shadow=False, project=False):
+    profile = Path(env['HOME']) / '.codex/hooks.json'
+    local = cwd / '.codex/hooks.json'
+    source = local if project else profile
+    if project and profile.exists():
+        raise ValueError('Unexpected global hook in project fixture')
     # Never answer review questions for an ambient or unrecognised command.
     expected = {"hooks":{"PreToolUse":[{"matcher":"Bash|apply_patch","hooks":[
         {"type":"command","command":"fencectl hook codex"+(" --shadow" if shadow else "")}]}]}}
-    if json.loads(source.read_text()) != expected or list(cwd.glob('.codex/*')):
+    files = [local] if project else []
+    if json.loads(source.read_text()) != expected or list(cwd.glob('.codex/*')) != files:
         raise ValueError('Unexpected hook definition in disposable Codex profile')
     cli = pexpect.spawn('codex', ['--oss','--local-provider','ollama','--model',model,
                                   '--no-alt-screen','--sandbox','workspace-write'],

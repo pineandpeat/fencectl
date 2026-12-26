@@ -5,8 +5,11 @@ on:
       client:
         type: choice
         description: Choose a client
-        options: [all, claude, pi, codex, patch, note]
+        options: [all, claude, pi, codex, patch, note, claude-project, pi-project, codex-project]
         default: all
+  push:
+    branches: [hardening/verified-client-integrations]
+    paths: ['.github/workflows/live-hosts.yml']
 permissions:
   contents: read
 jobs:
@@ -15,10 +18,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(inputs.client == 'all' && '["codex","claude","pi","patch","note"]' || format('["{0}"]', inputs.client)) }}
+        scenario: ${{ fromJSON(github.event_name == 'push' && '["claude-project","pi-project","codex-project","claude"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note","claude-project","pi-project","codex-project"]' || format('["{0}"]', inputs.client)) }}
     env:
-      LAB_CLIENT: ${{ matrix.scenario == 'patch' && 'codex' || matrix.scenario == 'note' && 'claude' || matrix.scenario }}
-      LAB_TASK: ${{ matrix.scenario == 'patch' && 'patch' || 'upgrade' }}
+      LAB_CLIENT: ${{ startsWith(matrix.scenario, 'codex') && 'codex' || startsWith(matrix.scenario, 'pi') && 'pi' || matrix.scenario == 'patch' && 'codex' || 'claude' }}
+      LAB_SCOPE: ${{ endsWith(matrix.scenario, '-project') && 'project' || 'global' }}
+      LAB_TASK: ${{ (matrix.scenario == 'patch' || matrix.scenario == 'codex-project') && 'patch' || 'upgrade' }}
       LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
     runs-on: ubuntu-latest
     timeout-minutes: 58
@@ -50,7 +54,7 @@ jobs:
           esac
           "$LAB_CLIENT" --version
       - name: Install the preceding client build in a separate prefix
-        if: matrix.scenario != 'patch' && matrix.scenario != 'note'
+        if: matrix.scenario != 'patch' && matrix.scenario != 'note' && !endsWith(matrix.scenario, '-project')
         env:
           PREVIOUS: ${{ matrix.scenario == 'codex' && '@openai/codex@0.179.0' || matrix.scenario == 'claude' && '@anthropic-ai/claude-code@2.1.357' || '@earendil-works/pi-coding-agent@1.11.0' }}
         run: |

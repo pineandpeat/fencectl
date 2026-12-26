@@ -8,7 +8,8 @@ import sys
 import tempfile
 import time
 
-if sys.platform!='win32' or os.getenv('GITHUB_ACTIONS')!='true' or sys.flags.optimize:
+if (sys.platform!='win32' or os.getenv('GITHUB_ACTIONS')!='true' or
+        os.getenv('RUNNER_ENVIRONMENT')!='github-hosted' or sys.flags.optimize):
     raise SystemExit('Use an isolated Windows runner with assertions enabled')
 
 exe=Path(sys.argv[1]).resolve()

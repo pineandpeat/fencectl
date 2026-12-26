@@ -34,11 +34,7 @@ jobs:
           ./bin/fencectl policy test --config examples/fencectl.yaml examples/fencectl.tests.yaml
       - name: Verify the documented operator workflow in an empty profile
         run: python3 -I tools/lab/check_sources.py bin/fencectl
-      - name: Cross-Compile Verification (macOS, Linux, Windows)
-        run: |
-          GOOS=darwin  GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/fencectl
-          GOOS=darwin  GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/fencectl
-          GOOS=linux   GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/fencectl
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/fencectl
+      - name: Dry run the same build and archive checks used for tags
+        run: bash tools/build-archives.sh "0.0.0-lab.${GITHUB_SHA:0:12}" "$RUNNER_TEMP/packages"
       - name: Validate workflow syntax and embedded shell scripts
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12

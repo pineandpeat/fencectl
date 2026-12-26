@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlsplit
 
 
 def check_sources(files):
-    counts={'Python':0,'shell':0,'JSON':0,'local links':0}
+    counts={'Python':0,'shell':0,'JSON':0,'pinned actions':0,'local links':0}
     for file in files:
         if file.suffix=='.py':
             ast.parse(file.read_text(),filename=str(file))
@@ -22,6 +22,12 @@ def check_sources(files):
         if file.suffix=='.json':
             json.loads(file.read_text())
             counts['JSON']+=1
+        if file.suffix in ('.yml','.yaml') and (file.parent==Path('.github/workflows') or str(file)=='action.yml'):
+            for ref in re.findall(r'(?m)^\s*(?:-\s*)?uses:\s*([^\s]+)',file.read_text()):
+                if ref.startswith('./'):
+                    continue
+                assert re.fullmatch(r'[\w./-]+@[a-f0-9]{40}',ref),(file,ref)
+                counts['pinned actions']+=1
         if file.suffix!='.md':
             continue
         # Check ordinary inline links in the public operator documentation.

@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-26, macos-15-intel, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-26, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -39,7 +39,9 @@ jobs:
         run: |
           set -euo pipefail
           go version
-          go build -o "$RUNNER_TEMP/fencectl.exe" ./cmd/fencectl
+          version="0.0.0-lab.${GITHUB_SHA:0:12}"
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/pineandpeat/fencectl/internal/cli.Version=$version" -o "$RUNNER_TEMP/fencectl.exe" ./cmd/fencectl
+          "$RUNNER_TEMP/fencectl.exe" version
           go vet ./...
           go test -count=1 ./...
           "$RUNNER_TEMP/fencectl.exe" eval

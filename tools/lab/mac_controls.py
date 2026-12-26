@@ -8,7 +8,8 @@ import subprocess
 import sys
 import tempfile
 
-if platform.system() != 'Darwin' or os.environ.get('GITHUB_ACTIONS') != 'true':
+if (platform.system()!='Darwin' or os.getenv('GITHUB_ACTIONS')!='true' or
+        os.getenv('RUNNER_ENVIRONMENT')!='github-hosted' or sys.flags.optimize):
     raise SystemExit('Requires a disposable macOS runner')
 
 # No real credentials, other applications or external services in the fixture.

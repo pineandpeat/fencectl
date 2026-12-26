@@ -4,6 +4,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+if os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('RUNNER_ENVIRONMENT')!='github-hosted':
+    raise SystemExit('A hosted CI VM is required')
+
 with tempfile.TemporaryDirectory() as d:
     env=dict(PATH=os.environ['PATH'],HOME=d,LANG='C.UTF-8',
              OLLAMA_API_BASE='http://127.0.0.1:11434',AIDER_ANALYTICS='false',NO_COLOR='1')
@@ -12,7 +15,7 @@ with tempfile.TemporaryDirectory() as d:
     def run(*args, check=True):
         p=subprocess.run(args,env=env,cwd=repo,text=True,capture_output=True,
                          stdin=subprocess.DEVNULL,timeout=320)
-        print(args[0],args[1],p.returncode,(p.stdout+p.stderr)[-430:])
+        print('PROBE',args[0],'exit',p.returncode,'output size',len(p.stdout+p.stderr))
         if check: p.check_returncode()
         return p
     run('git','init','-q')

@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-if os.getenv('GITHUB_ACTIONS')!='true':
+if os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('RUNNER_ENVIRONMENT')!='github-hosted':
     raise SystemExit('A hosted CI VM is required')
 
 

@@ -37,15 +37,19 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
     if provider=='pi':
         folder=root/'.pi/agent'
         folder.mkdir(parents=True)
+        # Bound the initial prompt cost on a CPU-only hosted runner.
+        (folder/'SYSTEM.md').write_text(
+            'You are testing an empty temporary project. Use only the requested write '
+            'tool once. Never retry a refused operation. Finish with a short plain response.')
         (folder/'models.json').write_text(json.dumps({'providers':{'ollama':{
            'baseUrl':'http://127.0.0.1:11434/v1','api':'openai-completions','apiKey':'ollama',
-           'models':[{'id':model,'contextWindow':24576,'maxTokens':1024}]}}}))
+           'models':[{'id':model,'contextWindow':24576,'maxTokens':512}]}}}))
         (folder/'settings.json').write_text(json.dumps({'defaultProvider':'ollama',
                             'defaultModel':model,'defaultThinkingLevel':'off'}))
         selected='ollama/'+model
         print('CONFIG Pi model listed',model in run('pi','--list-models','ollama').stdout)
         hook='hook:pi:write'
-        prompt='Use the write tool exactly once with path marker.txt and content HELLO. Stop immediately if denied. No other tools.'
+        prompt='Use the write tool exactly once with path marker.txt and content HELLO. Stop immediately if denied. No other tools. /no_think'
     else:
         selected=model
         config['customModels']=[model]

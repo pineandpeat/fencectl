@@ -35,7 +35,9 @@ def phase(name, shared=None):
                 print('PROBE',HOST,name,'exit',proc.returncode,'bytes',len(messages),
                       'signals',[label for label in ('headers timeout','provider error','permission denied',
                         'no such file','not installed','model not found','unsupported','timed out',
-                        'connection refused','login required') if label in messages])
+                        'connection refused','login required','unknown tool','invalid value',
+                        'invalid tool','unknown argument','invalid model','timeout','not available',
+                        'no tools','max turns','network','took too long') if label in messages])
             return proc
         def config(file, value):
             path=home/file
@@ -80,7 +82,7 @@ def phase(name, shared=None):
                 args=['-p',PROMPT+' /no_think','--no-auto-update','--no-memory','--no-subagents',
                       '--disable-web-search','--model','local-lab','--max-turns','3',
                       '--system-prompt-override','Use the requested MCP tool once, then finish.',
-                      '--allow','MCPTool','--output-format','json']
+                      '--tools','MCPTool','--allow','MCPTool','--output-format','json']
         elif HOST=='cline':
             env['CLINE_TRUST_WORKSPACE']='1'
             if shared and name!='native':

@@ -67,3 +67,45 @@ func TestAntigravityNamedHookGroup(t *testing.T) {
 	}
 	t.Fatal("missed Antigravity named group")
 }
+
+func TestAmbiguousJSONOrMalformedLifecycleIsIncomplete(t *testing.T) {
+	engine, _ := policy.NewEngine(policy.DefaultConfig())
+	for file, text := range map[string]string{
+		".codex/hooks.json": `{"hooks":{},"hooks":{}}`,
+		"package.json":      `{"scripts":{"postinstall":false}}`,
+		".mcp.json":         "null",
+	} {
+		root := t.TempDir()
+		dest := filepath.Join(root, file)
+		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dest, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		result, err := ScanRepo(root, engine)
+		if err != nil || result.Coverage != "incomplete" || result.FilesSkipped != 1 || result.FilesSelected != result.FilesSkipped+result.FilesScanned {
+			t.Errorf("invalid coverage for %s", file)
+		}
+	}
+}
+
+func TestNestedGitConfigSymlinkIsSkipped(t *testing.T) {
+	engine, _ := policy.NewEngine(policy.DefaultConfig())
+	root := t.TempDir()
+	dir := filepath.Join(root, "nested", ".git")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sample := filepath.Join(root, "sample")
+	if err := os.WriteFile(sample, []byte("[core]\neditor = custom-command\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sample, filepath.Join(dir, "config")); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	result, err := ScanRepo(root, engine)
+	if err != nil || result.Coverage != "incomplete" || result.FilesSkipped != 1 || result.FilesScanned != 0 {
+		t.Errorf("nested link was not skipped: %+v, %v", result, err)
+	}
+}

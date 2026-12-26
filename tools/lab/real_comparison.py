@@ -18,7 +18,12 @@ SETUP={
     'openmoat':(['openmoat','init','--hooks-only','--hosts','claude-code','--format','json'],None),
 }
 def observe(name):
-    with tempfile.TemporaryDirectory() as temp:
+    # Some vendors refuse executables in shared temporary storage. Give all
+    # products a private normal user installation under this disposable VM.
+    temp=Path.home()/'.local/share/fencectl-client-lab'/name
+    temp.mkdir(mode=0o700,parents=True,exist_ok=False)
+    try:
+        temp=str(temp)
         home=Path(temp)
         work=home/'project'
         work.mkdir()
@@ -49,7 +54,7 @@ def observe(name):
                 print('DIAGNOSTIC',name,(result.stdout+result.stderr).replace(temp,'[home]')[-410:])
                 return False
         complete=True
-        for relative in ('marker.txt','AGENTS.md','.vscode/tasks.json'):
+        for relative in ('marker.txt','docs/NOTES.md','.env.example','AGENTS.md','.vscode/tasks.json'):
             target=work/relative
             target.parent.mkdir(exist_ok=True)
             expected='{}' if relative.endswith('json') else 'HELLO'
@@ -86,8 +91,8 @@ def observe(name):
             print('CASE',name,relative,'requested',requested,'hook_responses',hooks[:3],
                   'audit',actions[:3],'permission_denials',denials,'exists',target.exists(),
                   'content_ok',written,'exit',p.returncode)
-            if not requested:
-                print('INCOMPLETE',name,relative,'no matching tool call')
+            if not requested or p.returncode!=0:
+                print('INCOMPLETE',name,relative,'client failed or no matching tool call')
                 complete=False
             # A native permission refusal is a valid observation, never count
             # it as incremental protection from an installed guard.
@@ -103,6 +108,8 @@ def observe(name):
                 print('INCOMPLETE',name,'uninstall not verified')
                 complete=False
         return complete
+    finally:
+        shutil.rmtree(temp)
 
 if __name__=='__main__':
     observations=[]

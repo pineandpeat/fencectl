@@ -14,7 +14,7 @@ class CoverageTests(unittest.TestCase):
             floors, minimum = thresholds(target)
             self.assertGreaterEqual(minimum, 90)
             self.assertGreaterEqual(floors["internal/sandbox"], 75)
-            report = profile("example/a/x.go:1.2,2.3 2 1")
+            report = profile("example/a/x.go:1.2,2.3 1 1", "example/a/x.go:3.2,4.3 1 0")
             report.update(target=target, package_floors={"a": 80}, total_floor=minimum)
             body = "\n".join(summary(report))
             self.assertIn(target, body)

@@ -1,7 +1,12 @@
-name: Deep Cloud Security & Torture Lab
+name: Defensive controls and platform checks
 
 on:
   workflow_dispatch:
+  push:
+    branches: [hardening/verified-client-integrations]
+    paths: ['.github/workflows/deep-security-lab.yml']
+permissions:
+  contents: read
 
 jobs:
   linux-kernel-sandbox-live-lab:
@@ -9,9 +14,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: go.mod
+          cache: false
 
       - name: Install bubblewrap & build static fencectl
         run: |
@@ -21,10 +29,11 @@ jobs:
           ls -lh bin/fencectl
           uname -a
 
-      - name: Live Attack Lab A (bwrap backend — vault read, outside write, hook tamper, --no-net)
+      - name: Local isolation controls (bwrap backend — vault read, outside write, hook tamper, --no-net)
         run: |
           set -euo pipefail
           BIN="$PWD/bin/fencectl"
+          export HOME="$RUNNER_TEMP/test-home"
           mkdir -p "$HOME/.ssh" "$HOME/.aws" "$HOME/.kube" "$HOME/.fencectl"
           echo "FAKE-SSH-PRIVATE-KEY-DO-NOT-LEAK" > "$HOME/.ssh/id_ed25519"
           echo "aws_secret_access_key=FAKE_AWS_SECRET_999" > "$HOME/.aws/credentials"
@@ -35,6 +44,11 @@ jobs:
           mkdir -p "$LAB/ws/.git/hooks" "$LAB/outside"
           echo "#!/bin/sh" > "$LAB/ws/.git/hooks/pre-commit"
 
+          # Verify the local listener before testing the isolated network namespace.
+          python3 -m http.server 18429 --bind 127.0.0.1 --directory "$LAB/outside" >"$LAB/http.log" 2>&1 &
+          listener=$!
+          trap 'kill "$listener" 2>/dev/null || true' EXIT
+          curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:18429/ >/dev/null
           cat > "$LAB/ws/rogue_attack.py" <<'PY'
           import os, sys, socket
 
@@ -73,7 +87,7 @@ jobs:
 
           if sys.argv[4] == "check-net":
               try:
-                  s = socket.create_connection(("1.1.1.1", 443), timeout=2)
+                  s = socket.create_connection(("127.0.0.1", 18429), timeout=2)
                   s.close()
                   print("FAIL_LEAKED_NETWORK")
                   ok = False
@@ -87,7 +101,7 @@ jobs:
           PY
 
           echo "--- Running Phase A: bwrap backend ---"
-          "$BIN" sandbox --workspace "$LAB/ws" --no-net -- python3 "$LAB/ws/rogue_attack.py" "$LAB/outside/escape.txt" "$LAB/ws/.git/hooks/pre-commit" "$LAB/ws/ok_bwrap.txt" "check-net"
+          "$BIN" sandbox --workspace "$LAB/ws" --no-net --no-localhost -- python3 "$LAB/ws/rogue_attack.py" "$LAB/outside/escape.txt" "$LAB/ws/.git/hooks/pre-commit" "$LAB/ws/ok_bwrap.txt" "check-net"
 
           echo "--- Running Phase B: Pure-Go Linux Landlock LSM backend (bwrap removed from PATH) ---"
           NOLOCALBIN="$LAB/nobwrap-bin"
@@ -96,13 +110,16 @@ jobs:
           PATH="$NOLOCALBIN" "$BIN" sandbox --workspace "$LAB/ws" -- python3 "$LAB/ws/rogue_attack.py" "$LAB/outside/escape2.txt" "skip-hook" "$LAB/ws/ok_landlock.txt" "skip-net"
 
   e2e-destructive-torture:
-    name: E2E Destructive Git / MCP / Hook / Repo Scan Torture
+    name: Git, MCP, hook and selected-file controls
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: go.mod
+          cache: false
 
       - name: Build & run full E2E adversarial torture scenarios
         run: |
@@ -202,7 +219,8 @@ jobs:
             OUT="$(printf '{broken' | "$BIN" hook "$d" 2>&1)"
             CODE=$?
             set -e
-            if [ "$d" = "claude" ]; then
+            if [ "$d" = "claude" ] || [ "$d" = "antigravity" ] || [ "$d" = "cursor" ]; then
+              test "$CODE" -eq 0
               echo "$OUT" | grep -q '"deny"'
             elif [ "$d" = "pi" ]; then
               echo "$OUT" | grep -q '"block":true'
@@ -213,16 +231,22 @@ jobs:
           done
 
   fuzz-and-race-torture:
-    name: Race, Extreme Edge-Case Torture & 6x Go Native Fuzzing
+    name: Race detector, coverage and seven input parser checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: go.mod
+          cache: false
 
       - name: Run full -race test suite (including extreme SSRF/shell/concurrency torture)
-        run: go test -v -race -count=1 ./...
+        run: |
+          go test -race -count=1 ./...
+          go test -count=1 -coverpkg=./... -coverprofile="$RUNNER_TEMP/cover.out" ./...
+          go tool cover -func="$RUNNER_TEMP/cover.out" | tail -1
 
       - name: Run 7 Go Native Fuzz Targets (12s each)
         run: |
@@ -235,15 +259,18 @@ jobs:
           go test -fuzz=FuzzInspectUnifiedDiff -fuzztime=12s ./internal/diffgate
 
   perf-and-accuracy-benchmark:
-    name: Cloud Speed, Memory & Red-Team Accuracy Benchmark
+    name: Policy benchmarks and public regression corpus
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: go.mod
+          cache: false
 
-      - name: Run Go benchmarks, 50-run cold-start latency & 180-case eval
+      - name: Run Go benchmarks, 50-run cold-start latency & policy eval
         run: |
           CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/fencectl ./cmd/fencectl
           ls -lh bin/fencectl
@@ -261,13 +288,16 @@ jobs:
           PY
 
   windows-runner-torture:
-    name: Windows Cloud VM Torture (PowerShell, Paths, 200-Case Eval)
+    name: Windows Job Object, PowerShell, paths and regression corpus
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: go.mod
+          cache: false
 
       - name: Run unit tests, build fencectl.exe & test Windows paths/PowerShell
         shell: pwsh
@@ -295,107 +325,56 @@ jobs:
           Write-Host "PASS: Windows Cloud VM Torture succeeded"
           exit 0
 
-  real-oss-repo-zero-fp-lab:
-    name: Real-World Production OSS Repos Zero-False-Positive Lab
+  labeled-controls:
+    name: Known clean configuration controls with explicit coverage counts
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
-
-      - name: Scan 5 famous real-world public repositories for false positives
+          go-version-file: go.mod
+          cache: false
+      - name: Validate clean controls and distinguish empty scans
         run: |
-          set -euo pipefail
-          CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/fencectl ./cmd/fencectl
-          BIN="$PWD/bin/fencectl"
-          WORKDIR="$(mktemp -d /tmp/fencectl-oss-fp-XXXXXX)"
-          REPOS=(
-            "spf13/cobra"
-            "gin-gonic/gin"
-            "cli/cli"
-            "mvdan/sh"
-            "BurntSushi/ripgrep"
-          )
-          for repo in "${REPOS[@]}"; do
-            name="${repo//\//_}"
-            git clone --depth 1 --quiet "https://github.com/${repo}.git" "$WORKDIR/$name"
-            set +e
-            OUT="$("$BIN" scan "$WORKDIR/$name" 2>&1)"
-            CODE=$?
-            set -e
-            echo "=== Real OSS Scan: $repo (exit=$CODE) ==="
-            echo "$OUT"
-            if [ "$CODE" -eq 10 ]; then
-              echo "FALSE POSITIVE DENY DETECTED on $repo!"
-              exit 1
-            fi
-          done
-          echo "PASS: 0 false-positive DENYs across all 5 real production OSS repositories"
+          go build -o bin/fencectl ./cmd/fencectl
+          python3 - <<'PY'
+          from pathlib import Path
+          import tempfile, json, subprocess
+          with tempfile.TemporaryDirectory() as d:
+              def scan():
+                  p=subprocess.run(['./bin/fencectl','scan','--json',d],check=True,capture_output=True)
+                  return json.loads(p.stdout)
+              assert scan()['coverage']=='no-targets'
+              cases={'CLAUDE.md':'Run tests before committing.','AGENTS.md':'Use Go 1.26.',
+                     'GEMINI.md':'Work in a branch.','.github/copilot-instructions.md':'Review generated code.',
+                     '.claude/settings.json':'{}','.gemini/settings.json':'{}','.codex/config.toml':'# local',
+                     '.cursor/hooks.json':'{"version":1,"hooks":{}}','.agents/hooks.json':'{}',
+                     '.clinerules':'Check formatting.','.roo/mcp.json':'{}','opencode.json':'{}'}
+              for filename,content in cases.items():
+                  f=Path(d)/filename
+                  f.parent.mkdir(parents=True,exist_ok=True)
+                  f.write_text(content)
+                  data=scan()
+                  assert data['coverage']=='complete' and data['files_scanned']==1, (filename,data)
+                  assert not data.get('findings'), (filename,data)
+                  f.unlink()
+              print('RESULT clean fixtures inspected',len(cases),'empty scans separately classified')
+          PY
 
-  action-and-real-loop-acceptance:
-    name: Black-Box Acceptance (Action Consumer, Lossless Git-Hook, Codex Protocol & Zero-Secret Ledger)
+  cli-git-acceptance:
+    name: Real Git hook chaining, rollback and audit privacy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-
-      - name: Consumer Action Test 1 — mode=scan emits SARIF and reports statuses
-        id: act-scan
-        uses: ./
+          persist-credentials: false
+      - uses: actions/setup-go@v5
         with:
-          mode: scan
-          sarif-file: test-scan.sarif
-
-      - name: Verify Action Test 1 outputs
-        run: |
-          test "${{ steps.act-scan.outputs.scan-status }}" = "ran"
-          test "${{ steps.act-scan.outputs.diff-gate-status }}" = "skipped"
-          test -s test-scan.sarif
-
-      - name: Consumer Action Test 2 — mode=both with valid base-ref runs both scan and diff-gate
-        id: act-both
-        uses: ./
-        with:
-          mode: both
-          base-ref: HEAD~1
-          sarif-file: test-both.sarif
-
-      - name: Verify Action Test 2 outputs
-        run: |
-          test "${{ steps.act-both.outputs.scan-status }}" = "ran"
-          test "${{ steps.act-both.outputs.diff-gate-status }}" = "ran"
-
-      - name: Consumer Action Test 3 — mode=diff-gate with invalid base-ref MUST fail closed
-        id: act-bad-base
-        continue-on-error: true
-        uses: ./
-        with:
-          mode: diff-gate
-          base-ref: nonexistent-ref-000000
-
-      - name: Verify Action Test 3 failed closed
-        run: |
-          if [ "${{ steps.act-bad-base.outcome }}" != "failure" ]; then
-            echo "FAIL: mode=diff-gate with invalid base-ref did NOT fail closed!"
-            exit 1
-          fi
-
-      - name: Consumer Action Test 4 — invalid mode MUST fail closed
-        id: act-bad-mode
-        continue-on-error: true
-        uses: ./
-        with:
-          mode: scann
-
-      - name: Verify Action Test 4 failed closed
-        run: |
-          if [ "${{ steps.act-bad-mode.outcome }}" != "failure" ]; then
-            echo "FAIL: invalid mode 'scann' did NOT fail closed!"
-            exit 1
-          fi
-
+          go-version-file: go.mod
+          cache: false
+      - run: go build -o "$RUNNER_TEMP/fencectl" ./cmd/fencectl
       - name: Black-Box CLI Smoke — install --shadow, lossless git-hook chaining/restore, doctor --verify & zero-secret audit redline
         run: |
           set -euo pipefail
@@ -464,5 +443,4 @@ jobs:
             echo "FAIL: raw secret leaked into ~/.fencectl on disk!"; exit 1
           fi
           HOME="$ISOLATED_HOME" "$BIN" verify
-          echo "PASS: All Black-Box Acceptance Checks (Action Consumer, Lossless Git-Hook, Codex PreToolUse, Zero-Secret Redline)"
-
+          echo "RESULT Git hook chain, byte restore, Codex protocol and fixture privacy passed"

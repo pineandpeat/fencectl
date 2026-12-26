@@ -50,3 +50,29 @@ func TestMalformedGlobalSettingsCannotReceiveGrade(t *testing.T) {
 		t.Fatalf("malformed file graded: %+v", report)
 	}
 }
+
+func TestRelocatedProfileResolvesSystemAliasesButRefusesUserLinks(t *testing.T) {
+	home, target := t.TempDir(), t.TempDir()
+	t.Setenv("CODEX_HOME", filepath.Join(home, "custom-profile"))
+	if _, err := InstallGlobal("codex", home); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "custom-profile", "hooks.json")); err != nil {
+		t.Fatal(err)
+	}
+	report := RunDeepAudit(home, t.TempDir(), nil)
+	if report.ConfigsAudited != 1 || len(report.Skipped) != 0 {
+		t.Fatalf("relocated profile: %+v", report)
+	}
+	link := filepath.Join(home, "alias")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("directory links unavailable %v", err)
+	}
+	t.Setenv("CODEX_HOME", link)
+	if _, err := InstallGlobal("codex", home); err == nil {
+		t.Fatal("followed a linked config directory")
+	}
+	if _, err := os.Stat(filepath.Join(target, "hooks.json")); !os.IsNotExist(err) {
+		t.Fatal("wrote through a linked directory")
+	}
+}

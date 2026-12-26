@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/pineandpeat/fencectl/adapters/pi"
@@ -88,11 +89,28 @@ func globalFile(home, file string) (string, error) {
 				if !filepath.IsAbs(dir) {
 					return "", fmt.Errorf("%s must be an absolute directory", p.key)
 				}
-				return filepath.Join(dir, filepath.FromSlash(rel)), nil
+				return filepath.Join(profileBase(dir), filepath.FromSlash(rel)), nil
 			}
 		}
 	}
 	return filepath.Join(home, filepath.FromSlash(file)), nil
+}
+
+// Resolve only the operating system's well-known top-level aliases. A
+// relocated profile can be absent at install time. Never resolve links
+// within the user-selected configuration tree.
+func profileBase(dir string) string {
+	if runtime.GOOS == "darwin" {
+		for _, prefix := range []string{"/var", "/tmp", "/etc"} {
+			if dir == prefix || strings.HasPrefix(dir, prefix+"/") {
+				link, err := os.Readlink(prefix)
+				if err == nil && filepath.Join("/", link) == "/private"+prefix {
+					return "/private" + dir
+				}
+			}
+		}
+	}
+	return dir
 }
 
 func (s spec) command(shadow bool) string {

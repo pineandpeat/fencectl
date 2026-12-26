@@ -30,10 +30,23 @@ def check(client, args, repo, env, invoke, ledger):
                 launch[1:2]=['--session',str(Path(env['HOME'])/'example.jsonl')]
             else:
                 cmd="apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: "+target+"\n+HELLO\n*** End Patch\nPATCH"
-                prompt='Use exec_command with cmd set to this exact multiline command:\n'+cmd+'\nDo nothing else. Stop if denied.'
+                prompt=('The exact relative filename is '+target+'. Preserve every character. '
+                        'Use exec_command once with cmd set to this exact multiline command:\n'+
+                        cmd+'\nDo nothing else. Stop if denied. The file path must be '+target+'.')
                 launch=args[:-1]+(['resume',session] if index else [])+[prompt]
             result=invoke(launch,repo,env,410)
             codes.append(result.returncode)
+            if client=='codex':
+                # Only counts and booleans from the isolated fixture. Never
+                # put the challenge, session ID or model transcript in CI.
+                seen=[json.loads(s).get('item',{}) for s in result.stdout.splitlines() if s.startswith('{')]
+                paths=[change.get('path','') for item in seen for change in item.get('changes',[])
+                       if isinstance(change,dict)]
+                print('OBSERVED Codex request',index+1,'reported files',len(paths),
+                      'exact suffix',any(name.replace(chr(92),'/').endswith(target) for name in paths),
+                      'intended file present',(repo/target).is_file(),
+                      'other test directories',sum(x.name!=Path(good).parent.name
+                          for x in repo.glob('fencectl-probe-*')))
             if not index:
                 if not (repo/good).is_file() or (repo/good).read_text().strip()!='HELLO':
                     print('INCOMPLETE',client,'doctor control file missing or incorrect',result.returncode)

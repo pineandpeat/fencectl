@@ -1,6 +1,7 @@
 """Small controls for the Linux coverage gate. No repository or external libraries needed."""
 import unittest
 from coverage import check, measure, summary
+from cli_coverage import compare
 
 
 def profile(*rows, packages=("example/a",)):
@@ -19,6 +20,17 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(check(report, 71.4, {"b": 1}, 70), ["b"])
         self.assertEqual(check(report, 71.4, {"a": 100}, 71), [])
         self.assertRaises(ValueError, check, report, 80, {}, 10)
+
+    def test_executable_uses_an_identical_universe(self):
+        main = "example/cmd/fencectl/main.go:1.2,1.3 1 "
+        common = "example/a/sample.go:1.2,2.3 2 1"
+        packages = {"example/cmd/fencectl", "example/a"}
+        tests = [main+"0", common, common]
+        result = compare(tests, [main+"1", common], "example", packages)
+        self.assertEqual(result["unit"]["total"], [2, 3])
+        self.assertEqual(result["union"]["total"], [3, 3])
+        self.assertRaises(ValueError, compare, tests, tests, "example", packages)
+        self.assertRaises(ValueError, compare, tests, [main+"1"], "example", packages)
 
     def test_raw_threshold_before_display_rounding(self):
         report = profile("example/a/x.go:1.1,2.1 89999 1", "example/a/x.go:2.1,4.1 10001 0")

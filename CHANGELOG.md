@@ -2,7 +2,7 @@
 
 ## v1.4.0
 
-[Release and downloads](https://github.com/pineandpeat/fencectl/releases) · 26 December 2026
+[Release and downloads](https://github.com/pineandpeat/fencectl/releases/tag/v1.4.0) · [Installation tests](docs/TESTING.md#what-shipped-in-v140) · 26 December 2026
 
 Use `doctor --live` with Claude Code, Codex CLI or Pi to check an allowed and a denied write in the same session. The client must load and trust the integration first. The Claude Code plugin is now at 0.2.0 and uses the same selected tools as the direct Claude hook. Choose one installation method. The plugin needs a separate CLI on PATH.
 

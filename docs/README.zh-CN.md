@@ -18,13 +18,15 @@ fencectl 可以在打开仓库前扫描配置，在工具执行前检查请求�
 
 ## 安装命令行工具
 
-以下说明适用于 v1.4.0。安装后，请在启动编程助手的环境中运行 `fencectl version` 核对版本。
+以下说明适用于 v1.4.0。安装后，请在启动客户端的同一环境中运行 `fencectl version` 核对版本。
 
-**macOS 或 Linux** 可以用 Homebrew 安装。
+**Homebrew** 适用于搭载 Apple 芯片的 Mac 和 Linux 系统。
 
 ```sh
 brew install pineandpeat/tap/fencectl
 ```
+
+**Intel Mac** 建议从 [Releases](https://github.com/pineandpeat/fencectl/releases/tag/v1.4.0) 下载文件名以 `darwin_amd64.tar.gz` 结尾的压缩包。[Homebrew 将 Intel Mac 列为第三级支持](https://docs.brew.sh/Support-Tiers)。
 
 **已安装 Go 1.26** 的用户也可以指定版本安装。
 

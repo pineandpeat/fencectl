@@ -17,6 +17,8 @@
 
 ## Evaluate a claim
 
+- [Release checks](TESTING.md#what-shipped-in-v140) distinguish the tag build, client behavior and fresh installations from public channels.
+- [Go command reference](https://pkg.go.dev/github.com/pineandpeat/fencectl/cmd/fencectl) shows the version indexed by Go and its introductory examples.
 - [Client evidence](CLIENT_SUPPORT.md) lists tested operations, host versions, operating systems and outstanding account checks.
 - [Threat model](THREAT_MODEL.md) explains what the client and operating system must enforce.
 - [Test results](TESTING.md) distinguish coverage, executable tests and live sessions. [Evaluation notes](SECURITY_EVAL.md) record controls, failed attempts and retests.
@@ -24,4 +26,4 @@
 
 ## Work on the project
 
-Use the [source map](ARCHITECTURE.md) to trace an event. Then read the [contribution guide](../CONTRIBUTING.md) and [roadmap](../ROADMAP.md). Report sensitive behavior through the [private security channel](../SECURITY.md).
+Use the [source map](ARCHITECTURE.md) to trace an event. Then read the [contribution guide](../CONTRIBUTING.md), [code of conduct](../CODE_OF_CONDUCT.md) and [roadmap](../ROADMAP.md). Report sensitive behavior through the [private security channel](../SECURITY.md).

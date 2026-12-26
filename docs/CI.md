@@ -44,4 +44,4 @@ To run on an initial push with no predecessor, use `mode: scan`. Avoid supplying
 
 The example writes `fencectl.sarif` into the workspace. It does not upload the report. Check the step outcome and both outputs, `steps.guard.outputs.scan-status` and `steps.guard.outputs.diff-gate-status`. A findings report can exist after the step failed. A value of `skipped` is not evidence of a clean result. An invalid input can fail the step before any output exists.
 
-The [consumer workflow](../.github/workflows/consumer.yml) creates a fresh Git repository, exercises the local Action and a pinned public revision, and checks the resulting SARIF. The [threat model](THREAT_MODEL.md) describes what a repository-level check can and cannot see.
+[See the v1.4.0 consumer run](https://github.com/pineandpeat/fencectl/actions/runs/51926207973/job/160544676365). The [consumer workflow](../.github/workflows/consumer.yml) creates a fresh Git repository, exercises the local Action and a pinned public revision, and checks the resulting SARIF. The [threat model](THREAT_MODEL.md) describes what a repository-level check can and cannot see.

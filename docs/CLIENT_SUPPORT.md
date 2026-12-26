@@ -20,6 +20,8 @@ The [Linux matrix on main](https://github.com/pineandpeat/fencectl/actions/runs/
 
 The installer targets `.claude/settings.json`, `.codex/hooks.json` and `.pi/extensions/fencectl-guard.ts` for these project hooks. A Pi user extension is under `~/.pi/agent/extensions` by default. Select **one scope** when checking activation. Global installations honor the absolute profile paths `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `PI_CODING_AGENT_DIR`.
 
+The [public installation check](https://github.com/pineandpeat/fencectl/actions/runs/51929429644/job/160554845788) added the self-hosted plugin catalog from GitHub in a clean profile, compared the installed hook files with the repository and removed the plugin. Claude Code, Codex CLI and Gemini CLI each discovered the published [skill](../skills/fencectl-security/SKILL.md). Discovery alone does not confirm enforcement.
+
 The [Claude Code plugin test](https://github.com/pineandpeat/fencectl/actions/runs/51915714189/job/160511058153) used the CLI's actual marketplace commands with this reviewed checkout as a local marketplace. It exercised installation, an allowed Write, a refused Write, removal and restoration. The [previous attempt](https://github.com/pineandpeat/fencectl/actions/runs/51885392902/job/160414268536) did not produce the requested file. Use a single installation method. The live checker looks for a direct configuration and does not qualify a marketplace installation.
 
 ### One profile and one shared policy
@@ -34,7 +36,7 @@ The [shared profile run](https://github.com/pineandpeat/fencectl/actions/runs/51
 | Only the Claude hook removed | Wrote | Blocked | Blocked |
 | Remaining two integrations removed | Wrote | Wrote | Wrote |
 
-All 15 processes exited with status zero. The five blocked writes each had a matching deny event and no file. The read-only policy remained in place throughout removal. A policy file by itself cannot stop an unconnected tool. This fixture checks sequential launches and specific original settings in the three-client profile. Concurrent edits remain untested in this scenario.
+All 15 processes exited with status zero. The five blocked writes each had a matching deny event and no file. The read-only policy remained in place throughout removal. A policy file by itself cannot stop an unconnected tool. This fixture checks sequential launches and specific original settings in the three-client profile. A [second run on the v1.4.0 source](https://github.com/pineandpeat/fencectl/actions/runs/51924823332/job/160540285108) repeated all 15 tasks and verified the ledger after removal. Concurrent edits remain untested in this scenario.
 
 ### Same changes through three different clients
 
@@ -64,6 +66,8 @@ This verifies SDK behavior. The test did not count extra prompts or observe an i
 2. Check that an ordinary temporary text file may be created and that edits to the fixture's `.fencectl` control directory should be denied. If your policy forbids both writes, keep the restriction. This particular test needs a positive control.
 3. Run `doctor --live claude`, `doctor --live codex` or `doctor --live pi`. Request each printed write separately, in order, with the same client session and project. Enter `done` within 15 minutes of the prompt. For automation, `--json` prints the plan on stderr and the result on stdout.
 4. Check `matched` and `cleaned` separately. The check requires the expected file effects, two new matching hook records, the same session label and the same configuration at the beginning and end. If the model declines, uses a different tool or the host refuses natively, the test can stay unmatched. Inspect unexpected files before removing them.
+
+The [v1.4.0 source check with Codex](https://github.com/pineandpeat/fencectl/actions/runs/51924823212/job/160540285329) exercised an untrusted hook, observation mode, enforcement, `doctor --live codex` with `apply_patch` and removal. The untrusted and observation cases both produced files. Only the latter recorded an observed denial.
 
 A match is local evidence for these two operations. It does not authenticate the application or guarantee later enforcement. The check does not make trust decisions on your behalf.
 

@@ -20,11 +20,13 @@ Use fencectl to check tool calls before execution, inspect a repository before o
 
 This guide targets v1.4.0. Check `fencectl version` in the environment that launches your client.
 
-**Homebrew** on macOS or Linux
+**Homebrew** on Apple silicon or Linux
 
 ```sh
 brew install pineandpeat/tap/fencectl
 ```
+
+On an Intel Mac, use the `darwin_amd64.tar.gz` archive from [Releases](https://github.com/pineandpeat/fencectl/releases/tag/v1.4.0). [Homebrew classifies Intel macOS as Tier 3](https://docs.brew.sh/Support-Tiers).
 
 **Go 1.26**
 

@@ -20,11 +20,13 @@ fencectl は、リポジトリを開く前の設定、実行前のツール呼�
 
 このガイドは v1.4.0 向けです。インストール後、クライアントの起動環境で `fencectl version` を確認してください。
 
-**macOS と Linux** では Homebrew が使えます。
+**Apple シリコン搭載の Mac と Linux** では Homebrew が使えます。
 
 ```sh
 brew install pineandpeat/tap/fencectl
 ```
+
+**Intel Mac** では [リリースページ](https://github.com/pineandpeat/fencectl/releases/tag/v1.4.0)から末尾が `darwin_amd64.tar.gz` のファイルを選んでください。[Homebrew では Intel Mac は Tier 3 です](https://docs.brew.sh/Support-Tiers)。
 
 **Go 1.26** がある場合はバージョンを指定してインストールできます。
 

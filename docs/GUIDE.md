@@ -4,7 +4,7 @@
 
 ## Verify a download
 
-Select the archive and `checksums.txt` from the [same release](https://github.com/pineandpeat/fencectl/releases). Linux and macOS use `.tar.gz`, Windows uses `.zip`. ARM64 and x64 are separate builds. The x64 filenames contain `amd64`, including on Intel Macs.
+Select the archive and `checksums.txt` from the [same release](https://github.com/pineandpeat/fencectl/releases). Linux and macOS use `.tar.gz`, Windows uses `.zip`. ARM64 and x64 are separate builds. The x64 filenames contain `amd64`, including on Intel Macs. On Intel macOS prefer the `darwin_amd64.tar.gz` archive. [Homebrew lists Intel Macs as Tier 3](https://docs.brew.sh/Support-Tiers).
 
 1. Compare the exact archive's SHA-256 digest with its entry in the manifest. Use `sha256sum FILE` on Linux, `shasum -a 256 FILE` on macOS or `Get-FileHash -Algorithm SHA256 FILE` in PowerShell.
 2. For v1.4.0, verify the build provenance with an authenticated GitHub CLI. Substitute your filename below. The same command works for `checksums.txt`. Stop if the filename, digest, source repository, tag or workflow is unexpected.
@@ -75,7 +75,7 @@ Restart Claude Code and check the actual hook behavior. The plugin covers Bash, 
 
 The [skill](../skills/fencectl-security/SKILL.md) teaches a client how to request a check. Read it before adding it to a trusted project. Copy the `fencectl-security` directory under `.agents/skills/` for Codex and Gemini CLI, or `.claude/skills/` for Claude Code. Retain the `SKILL.md` filename. Restart the client or refresh its skills. Remove only the directory you added when finished.
 
-[Hosted installation evidence](https://github.com/pineandpeat/fencectl/actions/runs/51922839192/job/160533952827) covers the public plugin and skill. The test compared installed files, asked each client to list skills and removed the plugin. Skill discovery does not establish real tool delivery.
+[Hosted installation evidence](https://github.com/pineandpeat/fencectl/actions/runs/51929429644/job/160554845788) covers the public plugin and skill. The test compared installed files, asked each client to list skills and removed the plugin. Skill discovery does not establish real tool delivery.
 
 ## How to interpret the evidence
 

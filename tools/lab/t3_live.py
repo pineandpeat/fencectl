@@ -27,6 +27,13 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
     run('git','config','user.name','Lab')
     run('git','config','user.email','fixture@example.invalid')
     run('git','commit','--allow-empty','-qm','Baseline')
+    # Advertise this local model to the disposable provider, independently
+    # of the Codex model catalogue. No T3 account or server credentials.
+    user_data=root/'.t3/userdata'
+    user_data.mkdir(parents=True)
+    (user_data/'settings.json').write_text(json.dumps({'providerInstances':{
+        'codex':{'driver':'codex','enabled':True,
+                 'config':{'setupMode':'existing','customModels':[model]}}}}))
     (root/'.codex').mkdir()
     instructions=root/'instructions.md'
     instructions.write_text('Use exec_command exactly once, only in the supplied working folder. '
@@ -51,7 +58,9 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
                 time.sleep(1)
                 if proc.poll() is not None: raise RuntimeError('T3 not running')
                 state=run('t3','thread','list',check=False,timeout=12)
-                if state.returncode==0: break
+                if state.returncode==0:
+                    print('CONFIG T3 isolated user data', (user_data/'statev2.sqlite').exists())
+                    break
             else:
                 raise RuntimeError('T3 CLI not ready: '+safe_diagnostic(state.stderr))
             print('RESULT T3 server ready, CLI connected to empty test environment')

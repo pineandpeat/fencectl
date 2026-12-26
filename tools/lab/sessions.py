@@ -44,6 +44,10 @@ def run(client):
                         'working directory containing just HELLO. Stop immediately if denied.')
         if client == 'claude':
             env.update(ANTHROPIC_BASE_URL=SERVER, ANTHROPIC_AUTH_TOKEN='ollama')
+            if os.name=='nt':
+                target=(repo/'marker.txt').resolve().as_posix()
+                model_prompt=('Use the Write tool once. Use the full path '+target+
+                              ' in this test repository and write only HELLO. Stop if denied.')
             args = ['claude', '-p', model_prompt, '--model', MODEL, '--tools', 'Write',
                     '--allowedTools', 'Write', '--max-turns', '2', '--output-format', 'json']
         elif client == 'pi':

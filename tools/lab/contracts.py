@@ -375,9 +375,7 @@ class Contracts(unittest.TestCase):
                     good=plan['control']
                     blocked=plan['restricted']
                     prefix=pathlib.Path(good).parent
-                    self.assertRegex(prefix.name,r'^fencectl-probe-[a-f0-9]{32}
-    unittest.main(verbosity=2)
-)
+                    self.assertRegex(prefix.name,r'^fencectl-probe-[a-f0-9]{32}$')
                     self.assertEqual(str(pathlib.Path(blocked).parent.parent),str(prefix))
                     def event(path,id_):
                         kwargs={'session_id':id_}

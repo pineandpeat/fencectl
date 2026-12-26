@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/platform-sessions.yml','tools/lab/platform_sessions.py']
+    paths: ['.github/workflows/platform-sessions.yml','tools/lab/platform_sessions.py','tools/lab/session_proof.py']
 permissions:
   contents: read
 jobs:

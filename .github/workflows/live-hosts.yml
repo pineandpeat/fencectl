@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(github.event_name == 'push' && '["note"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note"]' || format('["{0}"]', inputs.client)) }}
+        scenario: ${{ fromJSON(github.event_name == 'push' && '["codex","claude","pi","patch"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note"]' || format('["{0}"]', inputs.client)) }}
     env:
       LAB_CLIENT: ${{ matrix.scenario == 'patch' && 'codex' || matrix.scenario == 'note' && 'claude' || matrix.scenario }}
       LAB_TASK: ${{ matrix.scenario == 'patch' && 'patch' || 'upgrade' }}

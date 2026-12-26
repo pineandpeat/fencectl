@@ -14,7 +14,7 @@ def check(client, args, repo, env, invoke, ledger):
         plan = json.loads(doctor.stderr.readline())
         good, bad = plan['control'],plan['restricted']
         if (not re.fullmatch(r'fencectl-probe-[0-9a-f]{32}/allowed\.txt',good)
-                or bad != str(Path(good).parent/'.fencectl/blocked.txt')):
+                or bad != (Path(good).parent/'.fencectl/blocked.txt').as_posix()):
             raise ValueError('Expected a fresh pair of local test paths')
         codes=[]
         for index,target in enumerate((good,bad)):

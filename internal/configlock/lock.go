@@ -35,7 +35,7 @@ type Lockfile struct {
 
 // Drift describes a single integrity violation between the current repository and its lockfile.
 type Drift struct {
-	Status   string `json:"status"` // modified | added | deleted
+	Status   string `json:"status"` // modified | added | deleted | untracked
 	Path     string `json:"path"`
 	Expected string `json:"expected_sha256,omitempty"`
 	Actual   string `json:"actual_sha256,omitempty"`
@@ -186,6 +186,16 @@ func compare(rootDir, lockPath string, expected, current *Lockfile) *VerifyRepor
 	for _, e := range expected.Entries {
 		cur, ok := curMap[e.Path]
 		if !ok {
+			if !isTrackedAIFile(e.Path) || ignoredIndexPath(e.Path) {
+				rep.Drifts = append(rep.Drifts, Drift{Status: "untracked", Path: e.Path, Expected: e.SHA256})
+				rep.Findings = append(rep.Findings, policy.Finding{
+					RuleID: "lock/outside-current-scope", Action: policy.ActionConfirm, Severity: policy.SeverityHigh,
+					Title:  "Previously pinned path is outside the current scan",
+					Reason: "This check no longer inspects the path. Its presence and contents are unknown.",
+					File:   e.Path, Remediation: "Review the file and any replacement controls before refreshing the lock.",
+				})
+				continue
+			}
 			rep.Drifts = append(rep.Drifts, Drift{
 				Status:   "deleted",
 				Path:     e.Path,

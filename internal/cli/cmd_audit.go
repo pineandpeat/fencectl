@@ -23,7 +23,7 @@ func runWatch(args []string) int {
 	limit := fs.Int("limit", 12, "recent events to display")
 	once := fs.Bool("once", false, "render a single frame and exit")
 	noColor := fs.Bool("no-color", false, "disable ANSI colors")
-	if err := fs.Parse(args); err != nil {
+	if !parseOptions(fs, args) {
 		return 2
 	}
 
@@ -100,7 +100,7 @@ func runAudit(args []string) int {
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	limit := fs.Int("limit", 20, "number of recent entries to display")
 	asJSON := fs.Bool("json", false, "emit JSON output")
-	if err := fs.Parse(args); err != nil {
+	if !parseOptions(fs, args) {
 		return 2
 	}
 
@@ -153,11 +153,25 @@ func runAttest(args []string) int {
 	outPath := fs.String("out", "", "write signed attestation JSON to file (defaults to stdout)")
 	verifyPath := fs.String("verify", "", "verify an existing signed attestation JSON file offline")
 	pubKeyPath := fs.String("pubkey", "", "trusted Ed25519 public key file (signing.pub) to pin verification against")
-	if err := fs.Parse(args); err != nil {
+	if !parseOptions(fs, args) {
 		return 2
 	}
 
-	if strings.TrimSpace(*verifyPath) != "" {
+	verify := strings.TrimSpace(*verifyPath) != ""
+	invalid := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "verify", "pubkey":
+			invalid = invalid || !verify || strings.TrimSpace(f.Value.String()) == ""
+		default:
+			invalid = invalid || verify
+		}
+	})
+	if invalid {
+		fmt.Fprintln(os.Stderr, "choose attest [--config path] [--key-dir dir] [--out file] or attest --verify file [--pubkey file]")
+		return 2
+	}
+	if verify {
 		raw, err := os.ReadFile(*verifyPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "read attestation %q: %v\n", *verifyPath, err)
@@ -226,7 +240,7 @@ func runAttest(args []string) int {
 func runVerify(args []string) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
-	if err := fs.Parse(args); err != nil {
+	if !parseOptions(fs, args) {
 		return 2
 	}
 	_, ledger, err := loadRuntime(*cfgPath, "", "")

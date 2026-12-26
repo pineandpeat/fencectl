@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -68,6 +69,19 @@ custom_rules:
     reason: Destructive SQL statements require explicit manual execution.
     remediation: Use reviewed migration scripts instead of direct agent queries.
 `
+
+// parseOptions is for commands that take only flags. A stray path must
+// never make verification silently fall back to a different input.
+func parseOptions(fs *flag.FlagSet, args []string) bool {
+	if fs.Parse(args) != nil {
+		return false
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(fs.Output(), "%s: unexpected positional argument, use --help for supported flags\n", fs.Name())
+		return false
+	}
+	return true
+}
 
 // Run executes the fencectl CLI and returns an OS exit code.
 func Run(args []string) int {

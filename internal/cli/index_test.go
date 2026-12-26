@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -128,7 +127,7 @@ func TestVerifyingOlderLockNeverRewritesOrDeletesFiles(t *testing.T) {
 	if raw, err := os.ReadFile(configlock.DefaultLockFile); err != nil || string(raw) != string(orig) {
 		t.Fatal("lock changed without review")
 	}
-	if raw, err := os.ReadFile(filepath.Clean(path)); err != nil || string(raw) != "keep me" {
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != "keep me" {
 		t.Fatal("fixture changed")
 	}
 }

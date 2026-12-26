@@ -26,6 +26,10 @@ func runPolicyCmd(args []string) int {
 	}
 	switch args[0] {
 	case "list":
+		if len(args) != 1 {
+			fmt.Fprintln(os.Stderr, "usage: fencectl policy list")
+			return 2
+		}
 		fmt.Println("Built-in fencectl Policy Profiles:")
 		for _, p := range policy.BuiltinProfiles() {
 			fmt.Printf("  %-10s (strict_confirm=%-5v)  %s\n", p.Name, p.Strict, p.Description)
@@ -38,7 +42,7 @@ func runPolicyCmd(args []string) int {
 	case "validate":
 		fs := flag.NewFlagSet("policy validate", flag.ContinueOnError)
 		cfgPath := fs.String("config", "", "path to .fencectl.yaml")
-		if err := fs.Parse(args[1:]); err != nil {
+		if !parseOptions(fs, args[1:]) {
 			return 2
 		}
 		cfg, attempts, err := policy.LoadEffectiveConfig("", *cfgPath)
@@ -64,8 +68,18 @@ func runPolicyCmd(args []string) int {
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
+		named := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "file" {
+				named = true
+			}
+		})
+		if fs.NArg() > 1 || (named && fs.NArg() > 0) {
+			fmt.Fprintln(os.Stderr, "choose one test file")
+			return 2
+		}
 		tf := *testFile
-		if fs.NArg() > 0 {
+		if fs.NArg() == 1 {
 			tf = fs.Arg(0)
 		}
 		engine, _, err := loadRuntime(*cfgPath, "", *profile)
@@ -107,7 +121,7 @@ func runPolicyCmd(args []string) int {
 		profile := fs.String("profile", "", "candidate policy profile (balanced|strict|ci)")
 		auditPath := fs.String("audit", "", "override audit.jsonl path")
 		asJSON := fs.Bool("json", false, "emit JSON output")
-		if err := fs.Parse(args[1:]); err != nil {
+		if !parseOptions(fs, args[1:]) {
 			return 2
 		}
 		engine, ledger, err := loadRuntime(*cfgPath, "", *profile)
@@ -359,7 +373,7 @@ func runDiffGate(args []string) int {
 func runRedact(args []string) int {
 	fs := flag.NewFlagSet("redact", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "emit JSON redaction report")
-	if err := fs.Parse(args); err != nil {
+	if !parseOptions(fs, args) {
 		return 2
 	}
 	raw, err := io.ReadAll(os.Stdin)
@@ -381,7 +395,7 @@ func runRedact(args []string) int {
 func runEval(args []string) int {
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "emit JSON benchmark report")
-	if err := fs.Parse(args); err != nil {
+	if !parseOptions(fs, args) {
 		return 2
 	}
 

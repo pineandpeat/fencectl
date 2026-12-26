@@ -4,13 +4,13 @@
 
 **The Local-First Security Control Plane & OS Kernel Sandbox for AI Coding Agents**
 
-*OS Kernel Sandbox (macOS Seatbelt · Linux bwrap/Landlock+seccomp-bpf) · Windows Process Containment (Win32 Job Object) · Zero-Secret Credential Broker · Sandboxed MCP Firewall · Policy Roles · 12-Agent Repo/CI Scanner · Ed25519 Attestations · 345-Case Built-in Eval*
+*OS Kernel Sandbox (macOS Seatbelt · Linux bwrap/Landlock+seccomp-bpf) · Windows Process Containment (Win32 Job Object) · Zero-Secret Credential Broker · Sandboxed MCP Firewall · Policy Roles · Repo/CI Scanner · Ed25519 Attestations · 345-Case Built-in Eval*
 
 [![CI](https://img.shields.io/github/actions/workflow/status/pineandpeat/fencectl/ci.yml?style=flat-square&label=CI)](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/pineandpeat/fencectl?style=flat-square&color=2ea44f)](https://github.com/pineandpeat/fencectl/releases)
 [![Red-Team Eval](https://img.shields.io/badge/Built--in%20Eval-345%2F345%20%7C%20100%25%20TPR%20%7C%200%25%20FPR-brightgreen?style=flat-square)](#benchmarks--red-team-eval)
 [![Binary Size](https://img.shields.io/badge/Static%20Binary-8.3%20MB-blueviolet?style=flat-square)](#benchmarks--red-team-eval)
-[![AI Agents](https://img.shields.io/badge/AI%20Ecosystems-12%20Supported-orange?style=flat-square)](#supported-ai-coding-agent-ecosystems-12)
+[![AI Agents](https://img.shields.io/badge/AI%20Clients-10%20groups-orange?style=flat-square)](#client-integrations)
 [![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 
@@ -75,7 +75,7 @@ Claude Code / Codex CLI Plugin Marketplace:
 
 ## 🎯 Why `fencectl`?
 
-Autonomous coding agents (**Claude Code, OpenAI Codex CLI, Gemini CLI, Antigravity, Pi, T3 Code, Cursor, Windsurf, Copilot, OpenCode, Cline/Roo, Grok/Aider**) execute with your full OS privileges. In practice, single-layer defenses fail in four predictable ways:
+Autonomous coding agents (**Claude Code, OpenAI Codex CLI, Gemini CLI, Antigravity, Pi, T3 Code, Cursor, Copilot, OpenCode, Grok/Aider**) execute with your full OS privileges. In practice, single-layer defenses fail in four predictable ways:
 
 1. **"Hooks are a seatbelt, not a sandbox"** — AST/hook guardrails block dangerous commands, but a benign `npm test` or `python3 build.py` can still run a hidden script that reads `~/.ssh/id_rsa` or exfiltrates data unless confined by the **OS kernel**.
 2. **"Default sandboxes still read everything"** — Many built-in sandboxes restrict *writes* to the repo while leaving `~/.ssh`, `~/.aws`, `~/.kube`, and `~/.gnupg` readable, and run native `Read` / `WebFetch` / MCP tools completely outside the sandbox.
@@ -112,15 +112,15 @@ Instead of duct-taping 4 tools across Rust, Python, Node, and Bash, **`fencectl`
 
 ```mermaid
 flowchart LR
-    subgraph Agents["12 AI Coding Agent Ecosystems"]
+    subgraph Agents["Coding agent integrations"]
         A1["Claude Code · Codex CLI · Gemini CLI"]
         A2["Antigravity (agy) · Pi · T3 Code"]
-        A3["Cursor · Windsurf · Copilot · OpenCode · Cline · Grok"]
+        A3["Cursor · Copilot · OpenCode · Grok"]
     end
 
     subgraph ControlPlane["fencectl v1.0.0 (8.3 MB Static Go Binary · Fail-Closed · Local-First)"]
         direction TB
-        L1["1. Pre-Open Repo & CI Audit<br/>scan · lock · doctor --deep<br/>Unicode/Glassworm/ANSI · .git/config · package.json · GHA Clinejection · Skill Lock"]
+        L1["1. Pre-Open Repo & CI Audit<br/>scan · lock · doctor --deep<br/>Unicode/Glassworm/ANSI · .git/config · package.json · Workflow inputs · Skill Lock"]
         L2["2. Full-Tool AST, Env & Arg-Injection Guard<br/>hook · check · exec · policy<br/>Bash/PowerShell AST · LD_PRELOAD/NODE_OPTIONS · go test -exec/rg --pre · DuneSlide/CBSE/SSRF"]
         L3["3. OS Kernel Sandbox & Anti-SSRF Egress Proxy<br/>sandbox · exec --sandbox --allow-host<br/>macOS Seatbelt · Linux bwrap/Landlock · Vault Read-Deny · --no-net · Domain Allowlist"]
         L4["4. Stateful Cross-Step Defense<br/>unlock · watch<br/>Escalation Circuit-Breaker (3 DENYs/60s) · Secret Taint Tracking · Blast-Radius Burst Guard"]
@@ -140,7 +140,7 @@ flowchart LR
 | **Full-Tool AST, Env, Policy Roles & CVE-2026 Guard** | `hook`, `check`, `exec` | Real `mvdan.cc/sh/v3` POSIX/Bash AST (constant propagation, ANSI-C, Trail of Bits allowlist bypasses: `go test -exec`, `rg --pre`, `find -exec`, `git -c`, `npm --script-shell`, env-var poisoning), PowerShell, non-shell `Read`/`Write`/`Edit`/`WebFetch` & Codex `apply_patch` (`EvalSymlinks`, DuneSlide `cwd`, `dangerouslyDisableSandbox` `CVE-2026-42074`, `\x00` null-byte host smuggling, CBSE confirmations), **application-layer roles (`--role readonly\|reviewer\|coder`)**, and `--shadow` observe mode. |
 | **Stateful Cross-Step Defense** | `unlock`, `watch` | Atomic cross-process `Flock` state store: **Escalation Circuit-Breaker** (auto-lockdown after 3 DENYs in 60s), **Cross-Step Secret Taint Tracking** (secret read blocks subsequent network/MCP egress), and **Blast-Radius Write Burst Limiter**, with live `[LOCKDOWN]`/`[TAINTED]` banners in `fencectl watch`. |
 | **Monotonic Policy & Replay** | `policy list\|validate\|test\|replay` | Frozen `apiVersion: fencectl/v1` schema, `balanced`/`strict`/`ci` profiles, **Monotonic Policy Merge** (repo `.fencectl.yaml` can *only tighten* `~/.fencectl/policy.yaml`), YAML policy unit tests, and `policy replay` against historical `audit.jsonl`. |
-| **Repo/CI Scan & Integrity Locks** | `scan`, `lock`, `doctor --deep` | Audits 12 AI ecosystems + JSONC/BOM configs, Unicode Tags/BiDi/Glassworm Variation Selectors/ANSI-OSC 52, poisoned `.git/config` & nested bare repos (`CVE-2026-45033`), `package.json` lifecycle scripts, `.github/workflows` AI triage `Clinejection` (`CVE-2026-12537`), and untrusted remote `$schema`. `fencectl lock --verify` SHA-256 pins skills/rules/hooks. |
+| **Repo/CI Scan & Integrity Locks** | `scan`, `lock`, `doctor --deep` | Audits agent configuration + JSONC/BOM configs, Unicode Tags/BiDi/Glassworm Variation Selectors/ANSI-OSC 52, poisoned `.git/config` & nested bare repos (`CVE-2026-45033`), `package.json` lifecycle scripts, `.github/workflows` AI triage `workflow input injection` (`CVE-2026-12537`), and untrusted remote `$schema`. `fencectl lock --verify` SHA-256 pins skills/rules/hooks. |
 | **MCP Firewall (Stdio + HTTP/SSE)** | `mcp-proxy`, `redact` | Strict JSON key-collision/batch validation, gzip-bypass prevention, multi-line SSE frame reassembly, `tools/list` poisoning/shadowing & SHA-256 rug-pull lock, server→client `sampling/createMessage` & `elicitation/create` blocking, OAuth `WWW-Authenticate`/`Location` SSRF guard (`CVE-2025-6514`), indirect prompt-injection & CamoLeak/Mermaid-SVG XSS response scanning, `--read-only`, and secret redaction. |
 | **Git Diff Gate & Ed25519 Attestations** | `diff-gate`, `supply-chain`, `attest`, `verify` | Blocks hardcoded secrets, `.skip`/`t.Skip`/`@ts-ignore`, and TLS regressions in diffs; typosquatting & live `--verify-registry` checks; O(1) SHA-256 hash-chained `audit.jsonl` with offline `--pubkey`-pinned Ed25519 attestations. |
 
@@ -214,18 +214,18 @@ Specialized point tools excel at individual layers; `fencectl` unifies the full 
 | **Real POSIX/Bash + PowerShell AST Guardrail** | ✅ | ❌ | ✅ *(50+ Rust packs)* | ❌ | ❌ |
 | **Non-Shell Native Tools (`Read`/`Write`/`Edit`/`WebFetch` SSRF)** | ✅ | ❌ *(often outside sandbox)* | ❌ | ❌ | ❌ |
 | **Monotonic Global + Repo Policy Merge** | ✅ | ❌ | ❌ | ❌ | ❌ |
-| **12-Agent Repo Poisoning Scan + Skill SHA-256 Lock** | ✅ | ❌ | ❌ | ⚠️ MCP-focused | ❌ |
+| **Repo Poisoning Scan + Skill SHA-256 Lock** | ✅ | ❌ | ❌ | ⚠️ MCP-focused | ❌ |
 | **Runtime MCP Proxy (Shadowing + Rug-Pull Pin + Redact)** | ✅ | ❌ | ❌ | ⚠️ Mostly static | ❌ |
 | **Git `diff-gate`** (secrets, `.skip`/`@ts-ignore`, TLS regressions) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | **100% Local Single Binary (0 cloud APIs / 0 Python / 0 Node)** | ✅ (`8.3 MB`) | ✅ / ⚠️ Node | ✅ (Rust) | ❌ / ⚠️ Python | ⚠️ |
 
 ---
 
-## 🤖 Supported AI Coding Agent Ecosystems (12)
+## Client integrations
 
-Run `fencectl doctor` (or `fencectl doctor --deep` for a 0–100 global host audit) to inspect coverage:
+These ten groups use different integration paths. A detected configuration alone does not prove that a host runs the hook. Check the selected operation in a disposable repository before using it on your code.
 
-| # | AI Coding Agent | Audited by `scan` & `lock` | Runtime Protection |
+| # | AI Coding Agent | Audited by `scan` & `lock` | Integration path |
 |---:|---|---|---|
 | 1 | **Claude Code** | `.claude/*.json`, `CLAUDE.md`, `.mcp.json` | `fencectl install claude` (`Bash\|Read\|Write\|Edit\|MultiEdit\|WebFetch`) |
 | 2 | **OpenAI Codex CLI** | `.codex/hooks.json`, `.codex/config.toml`, `AGENTS.md` | `fencectl install codex` (`PreToolUse`: `Bash\|apply_patch\|...`, verify via `/hooks`) |
@@ -234,11 +234,9 @@ Run `fencectl doctor` (or `fencectl doctor --deep` for a 0–100 global host aud
 | 5 | **Pi (`pi-coding-agent`)** | `.pi/extensions/*.ts`, `.pi/*.json` | `fencectl install pi` ([fencectl-guard.ts](adapters/pi/fencectl-guard.ts)) |
 | 6 | **T3 Code** | `.t3/*.json`, MCP Gateway configs | `fencectl mcp-proxy` + provider hooks |
 | 7 | **Cursor** | `.cursor/hooks.json`, `.cursor/mcp.json`, `.cursor/rules/*.mdc`, `.cursorrules` | `fencectl install cursor` + `mcp-proxy` |
-| 8 | **Windsurf** | `.windsurfrules`, `.windsurf/rules/*.md` | `fencectl scan` + `mcp-proxy` |
-| 9 | **GitHub Copilot / VS Code** | `.github/copilot-instructions.md`, `.vscode/mcp.json` | `fencectl mcp-proxy` + GitHub Action SARIF |
-| 10 | **OpenCode** | `opencode.json`, `.opencode/*.json`, `AGENTS.md` | `fencectl hook opencode` + `mcp-proxy` |
-| 11 | **Cline / Roo Code** | `.clinerules`, `.roorules`, `.roo/mcp.json`, `.roomodes` | `fencectl scan` + `mcp-proxy` |
-| 12 | **Grok Build / Aider** | `.grok/*.json`, `.aider.conf.yml` | `fencectl sandbox` / `exec` + `install git-hook` |
+| 8 | **GitHub Copilot / VS Code** | `.github/copilot-instructions.md`, `.vscode/mcp.json` | `fencectl mcp-proxy` + GitHub Action SARIF |
+| 9 | **OpenCode** | `opencode.json`, `.opencode/*.json`, `AGENTS.md` | `fencectl mcp-proxy` |
+| 10 | **Grok Build / Aider** | `.grok/*.json`, `.aider.conf.yml` | `fencectl sandbox` / `exec` + `install git-hook` |
 
 ---
 

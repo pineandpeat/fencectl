@@ -46,7 +46,7 @@ fencectl sandbox --no-net -- npm test
 2. **全ツール面 AST・Codex `PreToolUse` / `apply_patch`・ポリシー役割（Tier 3、`hook` / `check` / `exec`）**：Claude/Codex 公式 `PreToolUse`（`Bash` + `apply_patch`）、`dangerouslyDisableSandbox`（`CVE-2026-42074`）、ヌルバイトホスト詐称、アプリケーション層 `--role readonly|reviewer|coder`、`install --global --shadow`、無損 `git-hook` チェーン/復元、`doctor --verify` を実装。
 3. **状態付き多段階防御（`unlock` / `watch`）**：エスカレーション遮断器（60 秒内 3 回 DENY で自動ロックダウン）、クロスステップ秘密テイント追跡、バースト書き込み制限。
 4. **サンドボックス対応 双方向 MCP 防火壁（`mcp-proxy --sandbox` / `--upstream`）**：ローカル stdio MCP サーバの OS 隔離と HTTP/SSE 応答スキャン・`sampling`/`elicitation` 遮断・OAuth SSRF 対策・SHA-256 ラグプル固定を統合。
-5. **12 生態リポジトリ・CI スキャナー & 整合性ロック（`scan` / `lock` / `diff-gate`）**：`CLAUDE.md`/`.mcp.json` の平文秘密検出、JSONC/BOM、Glassworm 変体選択符、`.git/config` 汚染、`package.json` ライフサイクル、`.github/workflows` Clinejection を監査。
+5. **リポジトリ・CI スキャナー & 整合性ロック（`scan` / `lock` / `diff-gate`）**：`CLAUDE.md`/`.mcp.json` の平文秘密検出、JSONC/BOM、Glassworm 変体選択符、`.git/config` 汚染、`package.json` ライフサイクル、`.github/workflows` workflow input injection を監査。
 6. **デフォルト秘密脱敏付き監査台帳 & 暗号署名証明（`audit` / `attest --pubkey` / `policy replay`）**：`audit.jsonl` および全出力をデフォルトで自動脱敏し、平文秘密を保存せず O(1) SHA-256 連鎖台帳と Ed25519 署名証明を提供。
 
 ---

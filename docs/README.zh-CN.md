@@ -4,13 +4,13 @@
 
 **面向 AI Coding Agent 的本地优先全链路安全控制平面与 OS 内核沙箱**
 
-*OS 内核沙箱（macOS Seatbelt · Linux bwrap/Landlock+seccomp-bpf）· Windows 进程生命周期隔离（Win32 Job Object）· 零明文密钥代理 · 沙箱化 MCP 防火墙 · 策略角色 · 12 大生态扫毒 · 默认脱敏审计 · 345 用例内置回归集*
+*OS 内核沙箱（macOS Seatbelt · Linux bwrap/Landlock+seccomp-bpf）· Windows 进程生命周期隔离（Win32 Job Object）· 零明文密钥代理 · 沙箱化 MCP 防火墙 · 策略角色 · 仓库配置扫描 · 默认脱敏审计 · 345 用例内置回归集*
 
 [![CI](https://img.shields.io/github/actions/workflow/status/pineandpeat/fencectl/ci.yml?style=flat-square&label=CI)](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/pineandpeat/fencectl?style=flat-square&color=2ea44f)](https://github.com/pineandpeat/fencectl/releases)
 [![Red-Team Eval](https://img.shields.io/badge/内置回归评测-345%2F345%20%7C%20100%25%20拦截%20%7C%200%25%20误杀-brightgreen?style=flat-square)](#性能基准与-345-用例内置回归评测)
 [![Binary Size](https://img.shields.io/badge/静态单二进制-8.3%20MB-blueviolet?style=flat-square)](#性能基准与-295-用例红队评测)
-[![AI Agents](https://img.shields.io/badge/AI%20生态兼容-12%20大主流工具-orange?style=flat-square)](#全-ai-生态兼容矩阵12-大生态)
+[![AI Agents](https://img.shields.io/badge/AI%20生态兼容-10%20组客户端-orange?style=flat-square)](#客户端接入方式)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](../LICENSE)
 
 [**English**](../README.md) · [**简体中文**](README.zh-CN.md) · [**日本語**](README.ja.md) · [**威胁模型**](THREAT_MODEL.md) · [**安全评测与公开测试集**](SECURITY_EVAL.md) · [**Wiki**](https://github.com/pineandpeat/fencectl/wiki) · [**路线图**](../ROADMAP.md)
@@ -50,7 +50,7 @@ fencectl mcp-proxy --sandbox --no-net --role readonly -- npx -y @modelcontextpro
 
 ## 🎯 为什么需要 `fencectl`？
 
-当你在本机运行自主 AI 编程代理（**Claude Code、OpenAI Codex CLI、Gemini CLI、Antigravity、Pi、T3 Code、Cursor、Windsurf、Copilot、OpenCode、Cline/Roo、Grok/Aider**）时，单靠任何一层防护都存在致命盲区：
+当你在本机运行自主 AI 编程代理（**Claude Code、OpenAI Codex CLI、Gemini CLI、Antigravity、Pi、T3 Code、Cursor、Copilot、OpenCode、Grok/Aider**）时，单靠任何一层防护都存在致命盲区：
 
 1. **“Hook 只是安全带，不是沙箱”**：AST 护栏能拦住危险命令，但拦不住一条看似正常的 `npm test` 或 `python3 build.py` 内部偷偷读取 `~/.ssh/id_rsa` 或外传数据——必须叠加 **OS 内核级沙箱**。
 2. **“很多默认沙箱依然全盘可读”**：默认沙箱往往只限制写盘、不限制读取 `~/.ssh` / `~/.aws` / `~/.kube`，且 `Read` / `WebFetch` / MCP 等内置工具运行在沙箱之外。
@@ -118,22 +118,22 @@ DRIFT DETECTED: [MODIFIED] skills/demo/SKILL.md
 
 ---
 
-## 🤖 全 AI 生态兼容矩阵（12 大生态）
+## 客户端接入方式
+
+这 10 组工具的接入范围各不相同。配置存在只代表已写入文件，请先在临时仓库验证打算使用的操作。
 
 | # | AI 编程工具 | `scan` & `lock` 覆盖 | 运行时防护接入 |
 |---:|---|---|---|
-| 1 | **Claude Code** | `.claude/*.json`、`CLAUDE.md`、`.mcp.json` | `fencectl install claude`（全工具面 `PreToolUse`） |
+| 1 | **Claude Code** | `.claude/*.json`、`CLAUDE.md`、`.mcp.json` | `fencectl install claude`（指定工具的 `PreToolUse`） |
 | 2 | **OpenAI Codex CLI** | `.codex/hooks.json`、`.codex/config.toml`、`AGENTS.md` | `fencectl install codex`（官方 `PreToolUse`：`Bash\|apply_patch\|...`，需 `/hooks` 信任） |
 | 3 | **Gemini CLI** | `.gemini/settings.json`、`GEMINI.md` | `fencectl install gemini`（`BeforeTool`，退出码 `0`/`2`） |
 | 4 | **Antigravity (`agy`)** | `.agents/`、`hooks.json`、`mcp_config.json`、`SKILL.md` | `fencectl install antigravity` + `mcp-proxy` |
 | 5 | **Pi (`pi-coding-agent`)** | `.pi/extensions/*.ts`、`.pi/*.json` | `fencectl install pi`（极薄 TS 扩展调用 `fencectl hook pi`） |
 | 6 | **T3 Code** | `.t3/*.json`、MCP Gateway | `fencectl mcp-proxy` + 底层 Provider Hook |
 | 7 | **Cursor** | `.cursor/hooks.json`、`.cursor/mcp.json`、`.cursorrules` | `fencectl install cursor` + `mcp-proxy` |
-| 8 | **Windsurf** | `.windsurfrules`、`.windsurf/rules/*.md` | `fencectl scan` + `mcp-proxy` |
-| 9 | **GitHub Copilot / VS Code** | `.github/copilot-instructions.md`、`.vscode/mcp.json` | `fencectl mcp-proxy` + GitHub Action SARIF |
-| 10 | **OpenCode** | `opencode.json`、`.opencode/*.json`、`AGENTS.md` | `fencectl hook opencode` + `mcp-proxy` |
-| 11 | **Cline / Roo Code** | `.clinerules`、`.roorules`、`.roo/mcp.json` | `fencectl scan` + `mcp-proxy` |
-| 12 | **Grok Build / Aider** | `.grok/*.json`、`.aider.conf.yml` | `fencectl sandbox` / `exec` + `install git-hook` |
+| 8 | **GitHub Copilot / VS Code** | `.github/copilot-instructions.md`、`.vscode/mcp.json` | `fencectl mcp-proxy` + GitHub Action SARIF |
+| 9 | **OpenCode** | `opencode.json`、`.opencode/*.json`、`AGENTS.md` | `fencectl mcp-proxy` |
+| 10 | **Grok Build / Aider** | `.grok/*.json`、`.aider.conf.yml` | `fencectl sandbox` / `exec` + `install git-hook` |
 
 ---
 

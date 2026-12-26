@@ -85,7 +85,8 @@ def check_client_tables(run):
         run('install', target, '--dry-run')
     expected = [(str(i), name, command) for i, (_, name, command) in enumerate(CLIENTS, 1)]
     for path in ('README.md', 'docs/README.zh-CN.md', 'docs/README.ja.md'):
-        rows = re.findall(r'^\| (\d+) \| \*\*([^|]+)\*\* \| `([^|]+)` \| ', Path(path).read_text(), re.M)
+        # Inline code preserves product names in browsers that translate prose.
+        rows = re.findall(r'^\| (\d+) \| \*\*`([^|`]+)`\*\* \| `([^|]+)` \| ', Path(path).read_text(), re.M)
         assert rows == expected, (path, rows)
     print('RESULT three client tables, ten doctor entries and six hook previews agree')
 

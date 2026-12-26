@@ -10,7 +10,7 @@
 
 <p align="center">English · <a href="docs/README.zh-CN.md">简体中文</a> · <a href="docs/README.ja.md">日本語</a> &nbsp;·&nbsp; <a href="docs/README.md">Docs</a> · <a href="docs/CLIENT_SUPPORT.md">Client tests</a></p>
 
-In [a Claude Code test with a local model](docs/SECURITY_EVAL.md#a-controlled-document-task), we asked for a document title. The agent also followed an instruction in the document and wrote a file. The default policy allowed the write. Switching to `readonly` blocked it.
+In [a `Claude Code` test with a local model](docs/SECURITY_EVAL.md#a-controlled-document-task), we asked for a document title. The agent also followed an instruction in the document and wrote a file. The default policy allowed the write. Switching to `readonly` blocked it.
 
 Use fencectl to check tool calls before execution, inspect a repository before opening it, or review staged changes before a commit. Checks run locally.
 
@@ -47,7 +47,7 @@ fencectl check --role readonly "touch notes.md"
 
 ## Start with a disposable project
 
-**1. Observe one client.** From an empty test repository, preview the project settings, then install a Claude Code hook in shadow mode.
+**1. Observe one client.** From an empty test repository, preview the project settings, then install a `Claude Code` hook in shadow mode.
 
 ```sh
 fencectl install claude --shadow --dry-run
@@ -67,9 +67,9 @@ Ask the client for the two separate writes printed by the check in a single sess
 
 **3. Remove it.** Preview with `fencectl uninstall claude --dry-run`. Run `fencectl uninstall claude`, restart the client and check the original settings. Use the same scope you installed.
 
-For **Codex**, replace `claude` with `codex` and review the exact hook in `/hooks`. For **Pi**, use `pi` and confirm the extension is trusted. See [setup, verification and recovery](docs/GUIDE.md).
+For **`Codex`**, replace `claude` with `codex` and review the exact hook in `/hooks`. For **`Pi`**, use `pi` and confirm the extension is trusted. See [setup, verification and recovery](docs/GUIDE.md).
 
-### Optional Claude Code plugin
+### Optional `Claude Code` plugin
 
 If you manage hooks through Claude plugins, [install the plugin](docs/GUIDE.md#optional-claude-code-plugin) in place of the direct Claude hook. The CLI must be on PATH. The [agent skill](skills/fencectl-security/SKILL.md) contains instructions and does not register a hook.
 
@@ -79,16 +79,16 @@ The commands follow `fencectl`. Six adapters cover specific client events. Some 
 
 | # | Client | Command | What the hosted tests covered |
 | ---: | --- | --- | --- |
-| 1 | **Claude Code** | `install claude` | Live hook, including file writes and an approval request |
-| 2 | **OpenAI Codex CLI** | `install codex` | Live `Bash` and `apply_patch` after hook review |
-| 3 | **Gemini CLI** | `install gemini` | Configuration and MCP handshake. Signed-in tools pending |
-| 4 | **Antigravity (agy)** | `install antigravity` | Startup and MCP discovery. Signed-in tools pending |
-| 5 | **Pi (pi-coding-agent)** | `install pi` | Live extension in project and user scopes |
-| 6 | **T3 Code** | `install codex` / `install pi` | Separate Codex and Pi provider sessions |
-| 7 | **Cursor** | `install cursor` | Editor Git and CLI discovery. Agent chat pending |
-| 8 | **GitHub Copilot / VS Code** | `mcp-proxy` / `diff-gate` | Copilot CLI MCP, VS Code Git and editor MCP. Copilot Chat pending |
-| 9 | **OpenCode** | `mcp-proxy` | One wrapped local MCP server |
-| 10 | **Grok Build / Aider** | `mcp-proxy` / `install git-hook` | Grok CLI via MCP, Aider at Git commit time |
+| 1 | **`Claude Code`** | `install claude` | Live hook, including file writes and an approval request |
+| 2 | **`OpenAI Codex CLI`** | `install codex` | Live `Bash` and `apply_patch` after hook review |
+| 3 | **`Gemini CLI`** | `install gemini` | Configuration and MCP handshake. Signed-in tools pending |
+| 4 | **`Antigravity (agy)`** | `install antigravity` | Startup and MCP discovery. Signed-in tools pending |
+| 5 | **`Pi (pi-coding-agent)`** | `install pi` | Live extension in project and user scopes |
+| 6 | **`T3 Code`** | `install codex` / `install pi` | Separate Codex and Pi provider sessions |
+| 7 | **`Cursor`** | `install cursor` | Editor Git and CLI discovery. Agent chat pending |
+| 8 | **`GitHub Copilot / VS Code`** | `mcp-proxy` / `diff-gate` | Copilot CLI MCP, VS Code Git and editor MCP. Copilot Chat pending |
+| 9 | **`OpenCode`** | `mcp-proxy` | One wrapped local MCP server |
+| 10 | **`Grok Build / Aider`** | `mcp-proxy` / `install git-hook` | Grok CLI via MCP, Aider at Git commit time |
 
 ## Policy and data
 

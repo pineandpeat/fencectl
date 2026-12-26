@@ -1,6 +1,6 @@
 # Contributing to fencectl
 
-Use a fresh test repository and synthetic data. Report sensitive issues privately through the [security policy](SECURITY.md). For ordinary bugs include the host and version, whether a hook was delivered and the observed effect. A false positive on a routine task is especially useful.
+Read our [code of conduct](CODE_OF_CONDUCT.md). Use a fresh test repository and synthetic data. Report sensitive issues privately through the [security policy](SECURITY.md). For ordinary bugs include the host and version, whether a hook was delivered and the observed effect. A false positive on a routine task is especially useful.
 
 ## Find the right place
 

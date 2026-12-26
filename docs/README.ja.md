@@ -10,7 +10,7 @@
 
 <p align="center"><a href="../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · 日本語 &nbsp;·&nbsp; <a href="README.md">ガイド</a> · <a href="CLIENT_SUPPORT.md">検証記録</a></p>
 
-[ローカルモデルを使った Claude Code の検証](SECURITY_EVAL.md#a-controlled-document-task)で、文書のタイトルだけを尋ねました。エージェントは文書内の指示にも従い、ファイルを作成しました。既定のポリシーでは許可されたこの書き込みを、読み取り専用の `readonly` ロールで拒否できました。
+[ローカルモデルを使った `Claude Code` の検証](SECURITY_EVAL.md#a-controlled-document-task)で、文書のタイトルだけを尋ねました。エージェントは文書内の指示にも従い、ファイルを作成しました。既定のポリシーでは許可されたこの書き込みを、読み取り専用の `readonly` ロールで拒否できました。
 
 fencectl は、リポジトリを開く前の設定、実行前のツール呼び出し、コミット前の Git 差分をローカルで検査します。
 
@@ -47,7 +47,7 @@ fencectl check --role readonly "touch notes.md"
 
 ## テスト用リポジトリで接続する
 
-**1. まず観察します。** 以下は Claude Code の例です。空のテスト用リポジトリで変更内容を確認し、このプロジェクトだけに観察モードのフックを設定します。
+**1. まず観察します。** 以下は `Claude Code` の例です。空のテスト用リポジトリで変更内容を確認し、このプロジェクトだけに観察モードのフックを設定します。
 
 ```sh
 fencectl install claude --shadow --dry-run
@@ -67,9 +67,9 @@ fencectl doctor --live claude
 
 **3. 元に戻します。** `fencectl uninstall claude --dry-run` で確認し、`fencectl uninstall claude` を実行します。クライアントを再起動し、既存の設定を確認します。インストール時に `--global` を使った場合、削除時も同じ範囲を指定します。
 
-**Codex** は `claude` を `codex` に置き換え、`/hooks` で実際のコマンドを確認します。**Pi** は `pi` を指定し、拡張が信頼されて読み込まれているかを確認します。詳しくは[操作ガイド](GUIDE.md)をご覧ください。
+**`Codex`** は `claude` を `codex` に置き換え、`/hooks` で実際のコマンドを確認します。**`Pi`** は `pi` を指定し、拡張が信頼されて読み込まれているかを確認します。詳しくは[操作ガイド](GUIDE.md)をご覧ください。
 
-### Claude Code プラグインとスキル
+### `Claude Code` プラグインとスキル
 
 フックをプラグインで管理する場合は、直接設定する代わりに[プラグインを導入](GUIDE.md#optional-claude-code-plugin)します。CLI は別途必要です。[スキル](../skills/fencectl-security/SKILL.md) は確認手順を提供するもので、フックを登録する機能はありません。
 
@@ -79,16 +79,16 @@ fencectl doctor --live claude
 
 | # | クライアント | コマンド | ホスト環境で確認した範囲 |
 | ---: | --- | --- | --- |
-| 1 | **Claude Code** | `install claude` | ファイルの書き込み、拒否、承認要求を確認 |
-| 2 | **OpenAI Codex CLI** | `install codex` | フック確認後の `Bash` と `apply_patch` を検証 |
-| 3 | **Gemini CLI** | `install gemini` | 設定と MCP 接続を確認。ログイン後のツール実行は未検証 |
-| 4 | **Antigravity (agy)** | `install antigravity` | 起動と MCP ツール一覧を確認。ログイン後の実行は未検証 |
-| 5 | **Pi (pi-coding-agent)** | `install pi` | プロジェクトとユーザー設定で拡張機能を検証 |
-| 6 | **T3 Code** | `install codex` / `install pi` | Codex と Pi を別々のセッションで検証 |
-| 7 | **Cursor** | `install cursor` | エディターの Git と CLI のツール一覧を確認。Agent の対話は未検証 |
-| 8 | **GitHub Copilot / VS Code** | `mcp-proxy` / `diff-gate` | Copilot CLI の MCP、VS Code の Git と MCP を確認。Copilot Chat は未検証 |
-| 9 | **OpenCode** | `mcp-proxy` | プロキシ経由のローカル MCP サーバーを検証 |
-| 10 | **Grok Build / Aider** | `mcp-proxy` / `install git-hook` | Grok CLI は MCP、Aider は Git コミット時に検証 |
+| 1 | **`Claude Code`** | `install claude` | ファイルの書き込み、拒否、承認要求を確認 |
+| 2 | **`OpenAI Codex CLI`** | `install codex` | フック確認後の `Bash` と `apply_patch` を検証 |
+| 3 | **`Gemini CLI`** | `install gemini` | 設定と MCP 接続を確認。ログイン後のツール実行は未検証 |
+| 4 | **`Antigravity (agy)`** | `install antigravity` | 起動と MCP ツール一覧を確認。ログイン後の実行は未検証 |
+| 5 | **`Pi (pi-coding-agent)`** | `install pi` | プロジェクトとユーザー設定で拡張機能を検証 |
+| 6 | **`T3 Code`** | `install codex` / `install pi` | Codex と Pi を別々のセッションで検証 |
+| 7 | **`Cursor`** | `install cursor` | エディターの Git と CLI のツール一覧を確認。Agent の対話は未検証 |
+| 8 | **`GitHub Copilot / VS Code`** | `mcp-proxy` / `diff-gate` | Copilot CLI の MCP、VS Code の Git と MCP を確認。Copilot Chat は未検証 |
+| 9 | **`OpenCode`** | `mcp-proxy` | プロキシ経由のローカル MCP サーバーを検証 |
+| 10 | **`Grok Build / Aider`** | `mcp-proxy` / `install git-hook` | Grok CLI は MCP、Aider は Git コミット時に検証 |
 
 ## ポリシーとデータ
 

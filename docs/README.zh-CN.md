@@ -10,7 +10,7 @@
 
 <p align="center"><a href="../README.md">English</a> · 简体中文 · <a href="README.ja.md">日本語</a> &nbsp;·&nbsp; <a href="README.md">文档</a> · <a href="CLIENT_SUPPORT.md">实测记录</a></p>
 
-[用本地模型测试 Claude Code](SECURITY_EVAL.md#a-controlled-document-task) 时，我们只让它返回文档标题。它还照着文档里的指令写了一个文件。默认策略允许这次写入，切换到只读角色 `readonly` 后，同样的写入被拦下了。
+[用本地模型测试 `Claude Code`](SECURITY_EVAL.md#a-controlled-document-task) 时，我们只让它返回文档标题。它还照着文档里的指令写了一个文件。默认策略允许这次写入，切换到只读角色 `readonly` 后，同样的写入被拦下了。
 
 fencectl 可以在打开仓库前扫描配置，在工具执行前检查请求，也可以在提交前检查 Git 暂存区。
 
@@ -47,7 +47,7 @@ fencectl check --role readonly "touch notes.md"
 
 ## 在测试仓库里接入一个客户端
 
-**第一步，先观察。** 以 Claude Code 为例，在空的测试仓库里预览配置，再给当前项目安装观察模式挂钩。
+**第一步，先观察。** 以 `Claude Code` 为例，在空的测试仓库里预览配置，再给当前项目安装观察模式挂钩。
 
 ```sh
 fencectl install claude --shadow --dry-run
@@ -67,11 +67,11 @@ fencectl doctor --live claude
 
 **第三步，恢复原状。** 用 `fencectl uninstall claude --dry-run` 预览，再运行 `fencectl uninstall claude`。重启客户端，检查原有设置。安装时若用了 `--global`，卸载时也要用相同范围。
 
-使用 **Codex** 时，把 `claude` 换成 `codex`，在 `/hooks` 中核对并决定是否信任具体命令。使用 **Pi** 时换成 `pi`，确认扩展已获信任并加载。[完整操作指南](GUIDE.md)包含诊断和回滚步骤。
+使用 **`Codex`** 时，把 `claude` 换成 `codex`，在 `/hooks` 中核对并决定是否信任具体命令。使用 **`Pi`** 时换成 `pi`，确认扩展已获信任并加载。[完整操作指南](GUIDE.md)包含诊断和回滚步骤。
 
-### Claude Code 插件与 Skill
+### `Claude Code` 插件与 Skill
 
-通过插件管理挂钩的用户可以[安装 Claude Code 插件](GUIDE.md#optional-claude-code-plugin)。命令行程序仍需单独安装，避免同时注册同一范围的直接挂钩。[Skill](../skills/fencectl-security/SKILL.md) 提供检查步骤，本身不会注册挂钩。
+通过插件管理挂钩的用户可以[安装 `Claude Code` 插件](GUIDE.md#optional-claude-code-plugin)。命令行程序仍需单独安装，避免同时注册同一范围的直接挂钩。[Skill](../skills/fencectl-security/SKILL.md) 提供检查步骤，本身不会注册挂钩。
 
 ## 选择客户端
 
@@ -79,16 +79,16 @@ fencectl doctor --live claude
 
 | # | 客户端 | 命令 | 云端实测范围 |
 | ---: | --- | --- | --- |
-| 1 | **Claude Code** | `install claude` | 已验证文件写入、拦截和审批请求 |
-| 2 | **OpenAI Codex CLI** | `install codex` | 审阅挂钩后实测 `Bash` 和 `apply_patch` |
-| 3 | **Gemini CLI** | `install gemini` | 配置和 MCP 握手已测，登录后的工具调用待验 |
-| 4 | **Antigravity (agy)** | `install antigravity` | 启动和 MCP 工具发现已测，登录后调用待验 |
-| 5 | **Pi (pi-coding-agent)** | `install pi` | 已验证项目级和用户级扩展 |
-| 6 | **T3 Code** | `install codex` / `install pi` | 分别验证了 Codex 和 Pi 会话 |
-| 7 | **Cursor** | `install cursor` | 编辑器 Git 和命令行工具发现已测，Agent 对话待验 |
-| 8 | **GitHub Copilot / VS Code** | `mcp-proxy` / `diff-gate` | 已实测 Copilot CLI 的 MCP、VS Code 的 Git 和编辑器 MCP。Copilot Chat 待验证 |
-| 9 | **OpenCode** | `mcp-proxy` | 实测经代理连接的本地 MCP 服务器 |
-| 10 | **Grok Build / Aider** | `mcp-proxy` / `install git-hook` | Grok CLI 实测 MCP，Aider 实测 Git 提交 |
+| 1 | **`Claude Code`** | `install claude` | 已验证文件写入、拦截和审批请求 |
+| 2 | **`OpenAI Codex CLI`** | `install codex` | 审阅挂钩后实测 `Bash` 和 `apply_patch` |
+| 3 | **`Gemini CLI`** | `install gemini` | 配置和 MCP 握手已测，登录后的工具调用待验 |
+| 4 | **`Antigravity (agy)`** | `install antigravity` | 启动和 MCP 工具发现已测，登录后调用待验 |
+| 5 | **`Pi (pi-coding-agent)`** | `install pi` | 已验证项目级和用户级扩展 |
+| 6 | **`T3 Code`** | `install codex` / `install pi` | 分别验证了 Codex 和 Pi 会话 |
+| 7 | **`Cursor`** | `install cursor` | 编辑器 Git 和命令行工具发现已测，Agent 对话待验 |
+| 8 | **`GitHub Copilot / VS Code`** | `mcp-proxy` / `diff-gate` | 已实测 Copilot CLI 的 MCP、VS Code 的 Git 和编辑器 MCP。Copilot Chat 待验证 |
+| 9 | **`OpenCode`** | `mcp-proxy` | 实测经代理连接的本地 MCP 服务器 |
+| 10 | **`Grok Build / Aider`** | `mcp-proxy` / `install git-hook` | Grok CLI 实测 MCP，Aider 实测 Git 提交 |
 
 ## 只读审查与隐私
 

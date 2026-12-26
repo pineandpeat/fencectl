@@ -89,7 +89,7 @@ func TestExtensionInventoryDoesNotFollowLinkedRoots(t *testing.T) {
 	check := func() {
 		t.Helper()
 		report := RunDeepAudit(home, repo, nil)
-		if report.Coverage != "incomplete" || len(report.Skipped) == 0 || report.Grade != "" {
+		if report.Coverage != "incomplete" || len(report.Skipped) == 0 || report.Grade != "unrated" {
 			t.Error("incomplete extension inventory not reported", report.Coverage, report.Grade)
 		}
 	}
@@ -112,4 +112,13 @@ func TestExtensionInventoryDoesNotFollowLinkedRoots(t *testing.T) {
 		t.Skip(err)
 	}
 	check()
+}
+func TestMatchingCopilotAndV2OpenCodeProfileReviews(t *testing.T) {
+	home := t.TempDir()
+	putProfile(t, home, ".copilot/mcp-config.json", `{"mcpServers":{"demo":{"command":"npx","args":["demo"]}}}`)
+	putProfile(t, home, ".config/opencode/opencode.json", `{"mcp":{"servers":{"demo":{"type":"remote","url":"https://example.invalid/tool"}}}}`)
+	report := RunDeepAudit(home, t.TempDir(), nil)
+	if report.Coverage != "complete" || report.ConfigsAudited != 2 || len(report.Findings) != 2 || report.Score != 85 {
+		t.Errorf("different client inventories: %+v", report)
+	}
 }

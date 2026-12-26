@@ -64,6 +64,7 @@ func TestScanRoutesForKeptClients(t *testing.T) {
 		{".codex/notes.md", "notes", "codex-cli"},
 		{".codex/config.yaml", "model: demo", "codex-cli"},
 		{".gemini/settings.json", "{}", "gemini-cli"},
+		{".gemini/config/mcp_config.json", "{}", "antigravity"}, {".copilot/mcp-config.json", "{}", "github-copilot"}, {".claude.json", "{}", "claude-code"},
 		{"GEMINI.md", "notes", "gemini-cli/antigravity"},
 		{".agents/hooks.json", "{}", "antigravity"},
 		{"_agents/tool.md", "notes", "antigravity"},

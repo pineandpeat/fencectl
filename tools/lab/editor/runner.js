@@ -9,7 +9,7 @@ const { setTimeout: wait } = require('node:timers/promises')
 const vscode = require('vscode')
 
 exports.activate = () => {
-  if (process.env.LAB_EDITOR_MODE !== 'local' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted'
+  if (!['local','mcp'].includes(process.env.LAB_EDITOR_MODE) || process.env.RUNNER_ENVIRONMENT !== 'github-hosted'
       || process.env.GITHUB_ACTIONS !== 'true' || !process.env.LAB_EDITOR_ROOT) return
   fs.appendFileSync(process.env.LAB_TRACE,'RESULT normal window driver activated\n')
   // This is the packaged test driver in a normal, isolated editor window.
@@ -46,6 +46,7 @@ async function runTest() {
     assert.ok(vscode.workspace.isTrusted,'Temporary test folder not trusted by editor')
     record('temporary empty fixture trusted by editor')
   }
+  if (process.env.LAB_EDITOR_MODE === 'mcp') return require('./mcp').verify(root,record)
   const local = process.env.LAB_EDITOR_MODE === 'local'
   const label = local ? await require('./local').request(record) : 'Changed project instructions.'
   let extension

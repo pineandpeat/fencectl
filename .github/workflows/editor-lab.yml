@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        editor: ${{ fromJSON(github.event_name == 'push' && '["vscode-local"]' || '["vscode","windsurf","cursor-desktop","antigravity-desktop","vscode-local"]') }}
+        editor: ${{ fromJSON(github.event_name == 'push' && '["vscode-mcp"]' || '["vscode","windsurf","cursor-desktop","antigravity-desktop","vscode-local","vscode-mcp"]') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -24,7 +24,7 @@ jobs:
           go-version-file: go.mod
           cache: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        if: matrix.editor == 'vscode-local'
+        if: startsWith(matrix.editor, 'vscode-')
         with:
           node-version: 24
           package-manager-cache: false
@@ -32,12 +32,15 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
           case "${{ matrix.editor }}" in
-            vscode-local) bash tools/lab/install.sh vscode ;;
+            vscode-local|vscode-mcp) bash tools/lab/install.sh vscode ;;
             *-desktop) bash tools/lab/extra_desktops.sh "${{ matrix.editor }}" ;;
             *) bash tools/lab/install.sh "${{ matrix.editor }}" ;;
           esac
+      - name: Exercise the VS Code MCP registry and Language Model Tools API
+        if: matrix.editor == 'vscode-mcp'
+        run: bash tools/lab/editor.sh vscode-mcp
       - name: Use the editor Git API and verify commits independently
-        if: matrix.editor != 'antigravity-desktop' && matrix.editor != 'vscode-local'
+        if: matrix.editor != 'antigravity-desktop' && !startsWith(matrix.editor, 'vscode-')
         run: bash tools/lab/editor.sh "${{ matrix.editor }}"
       - name: Confirm a response via the official Ollama provider in a normal VS Code window
         if: matrix.editor == 'vscode-local'

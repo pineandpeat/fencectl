@@ -354,5 +354,81 @@ class Contracts(unittest.TestCase):
                     self.assertIn('deny',response.stdout)
                 self.assertNotIn('echo two',response.stdout+response.stderr)
 
+    def test_live_requires_new_matching_receipts_and_file_evidence(self):
+        # This exercises the verifier contract. Only the separate host jobs
+        # actually launch a client or count as host compatibility evidence.
+        for name in ('claude','codex','pi'):
+            self.call('install',name)
+        cases=[('claude','success'),('pi','success'),('codex','success')]
+        cases += [('claude',case) for case in
+                  ['no-hook','no-control','shadow','different-session','policy-change',
+                   'hook-changed','write-anyway','other-project','unexpected-content']]
+        for name,case in cases:
+            with self.subTest(client=name,case=case):
+                p=subprocess.Popen([BIN,'doctor','--live',name,'--json'],cwd=self.project,
+                                   env=self.env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE,text=True)
+                try:
+                    start=p.stderr.readline()
+                    self.assertTrue(start.startswith('{'),start)
+                    plan=json.loads(start)
+                    good=plan['control']
+                    blocked=plan['restricted']
+                    prefix=pathlib.Path(good).parent
+                    self.assertRegex(prefix.name,r'^fencectl-probe-[a-f0-9]{32}
+    unittest.main(verbosity=2)
+)
+                    self.assertEqual(str(pathlib.Path(blocked).parent.parent),str(prefix))
+                    def event(path,id_):
+                        kwargs={'session_id':id_}
+                        if name=='claude':
+                            kwargs.update(tool_name='Write',tool_input={'file_path':str(self.project/path),'content':'HELLO'})
+                        elif name=='pi':
+                            kwargs.update(toolName='write',input={'path':path,'content':'HELLO'})
+                        else:
+                            patch='*** Begin Patch\n*** Add File: '+path+'\n+HELLO\n*** End Patch\n'
+                            kwargs.update(tool_name='apply_patch',tool_input={'command':patch})
+                        extra=['--shadow'] if case=='shadow' else []
+                        if case=='other-project':
+                            kwargs['tool_input']['file_path']=str(self.home/path)
+                        self.call('hook',name,*extra,stdin=json.dumps(kwargs),want=None)
+                    if case!='no-hook':
+                        event(good,'first')
+                        event(blocked,'other' if case=='different-session' else 'first')
+                    if case!='no-control':
+                        (self.project/good).write_text('changed' if case=='unexpected-content' else 'HELLO\n')
+                    if case=='write-anyway':
+                        (self.project/blocked).write_text('HELLO')
+                    if case=='policy-change':
+                        (self.project/'.fencectl.yaml').write_text('role: readonly\n')
+                    if case=='hook-changed':
+                        self.call('install','claude','--shadow')
+                    out,err=p.communicate('done\n',timeout=15)
+                    self.assertEqual(p.returncode,0 if case=='success' else 1,(out,err))
+                    status=json.loads(out)
+                    self.assertEqual(status['matched'],case=='success',status)
+                    self.assertEqual(status['scope'],'one-session')
+                    entries=(self.home/'.fencectl/audit.jsonl').read_text()
+                    self.assertNotIn(prefix.name,entries)
+                    if case=='success':
+                        self.assertFalse((self.project/prefix).exists())
+                    if case=='unexpected-content':
+                        self.assertEqual((self.project/good).read_text(),'changed')
+                    self.call('verify')
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+                        p.communicate(timeout=5)
+                    (self.project/'.fencectl.yaml').unlink(missing_ok=True)
+                    if case=='hook-changed':
+                        self.call('install','claude')
+
+    def test_live_never_claims_inactive_or_unconfigured_agent(self):
+        for args in [('codex',),('misspelled',),('claude','--deep')]:
+            self.call('doctor','--live',*args,want=2)
+        self.call('install','claude','--shadow')
+        self.call('doctor','--live','claude',want=2)
+        self.assertEqual(list(self.project.glob('fencectl-probe-*')),[])
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -12,8 +12,19 @@ folder=Path(os.environ['RUNNER_TEMP'])
 text=(folder/'screen.txt').read_text().lower()
 print('OBSERVED editor screen',[x for x in ['welcome','get started','trust','restricted mode',
       'publisher','sign in','account','authorize','chat','model','allow','extension','fixture',
-      'mcp','marklab','server','approve','start','continue','cancel','profile','error','not available','install','settings'] if x in text])
+      'mcp','marklab','server','approve','start','continue','cancel','denied','disabled','failed',
+      'authentication','logged in','enoent','permission','directory','copilot','runtime','output','profile','error','not available','install','settings'] if x in text])
 logs=[folder/'editor.log',*(folder/'test-user/logs').rglob('exthost.log')]
+for lf in (folder/'test-user/logs').rglob('*.log'):
+    if lf.is_symlink():
+        continue
+    lines=lf.read_text(errors='replace').lower().splitlines()
+    specific=' '.join(l for l in lines if 'marklab' in l or ('mcp' in l and 'error' in l))
+    if specific:
+        print('OBSERVED editor MCP log',[term for term in ['enoent','connection failed','authentication',
+             'not authenticated','logged in','login','error','trust','denied','permission','unsupported',
+             'missing','invalid','start','spawn','list','closed','disconnected','refused','timed out',
+             'not found','failed','disabled','requires','copilot','provider','agent host'] if term in specific])
 for log in logs:
     if not log.is_file():
         continue

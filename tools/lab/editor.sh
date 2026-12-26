@@ -30,8 +30,14 @@ if [[ "$1" == vscode-* ]]; then
 import json, os
 from pathlib import Path
 folder=Path(os.environ['RUNNER_TEMP'])/'test-user'/'User'
-(folder/'settings.json').write_text(json.dumps({'telemetry.telemetryLevel':'off','extensions.autoUpdate':False,
-        'extensions.autoCheckUpdates':False,'chat.disableAIFeatures':False,'git.autofetch':False}))
+settings={'telemetry.telemetryLevel':'off','extensions.autoUpdate':False,
+          'extensions.autoCheckUpdates':False,'chat.disableAIFeatures':False,'git.autofetch':False}
+if os.environ['LAB_EDITOR_MODE']=='mcp':
+    # A temporary compatibility test of the editor-managed MCP connection.
+    # The Copilot harness has its own runtime and account requirements.
+    settings.update({'chat.editor.localAgent.enabled':True,'chat.defaultToCopilotHarness':False,
+                     'chat.editor.preferCopilotHarness':False})
+(folder/'settings.json').write_text(json.dumps(settings))
 PY
 fi
 git init -q "$LAB_EDITOR_ROOT"
@@ -84,7 +90,7 @@ xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 bash -c '
     for j in {1..290}; do
       if ! kill -0 "$pid" 2>/dev/null; then break; fi
       if grep -qE "$LAB_DONE|^ERROR" "$LAB_TRACE"; then break; fi
-      if (( j == 25 || j == 80 )); then bash "$inspect"; fi
+      if (( j == 18 || j == 80 )); then bash "$inspect"; fi
       sleep 1
     done
   else

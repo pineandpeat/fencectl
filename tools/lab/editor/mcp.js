@@ -59,11 +59,18 @@ exports.verify = async (root,record) => {
       // Only use the Start action attached by the editor to our own file.
       assert.deepEqual(JSON.parse(fs.readFileSync(doc.fsPath,'utf8')),config)
       assert.equal(document.uri.fsPath,doc.fsPath)
+      record('editor MCP connection '+label+' kind='+typeof start.arguments?.[0])
       await run(start.command,...(start.arguments||[]))
       record('editor MCP selected Start for '+label)
     }
     const listed = await until(()=>read(trace).includes('tools/list'),52)
     record('editor MCP discovery '+phase+' initialize='+read(trace).includes('initialize')+' listed='+!!listed)
+    if (!listed) {
+      const controls = await run('vscode.executeCodeLensProvider',doc,20)
+      const state = (controls||[]).map(x=>x.command?.title).join(' ').toLowerCase()
+      record('editor MCP status '+phase+' '+['start','stop','restart','tool','running','trust','disabled','error','failed','output']
+        .filter(word=>state.includes(word)).join(' '))
+    }
     assert.ok(listed,'Editor did not list the isolated tool')
     const candidates = () => vscode.lm.tools.filter(t=>t.name.toLowerCase().includes('write_marker'))
     const match = await until(()=>candidates().find(t=>t.name.toLowerCase().includes(label)))

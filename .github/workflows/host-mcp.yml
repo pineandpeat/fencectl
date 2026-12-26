@@ -24,7 +24,7 @@ jobs:
       LAB_SCOPE: ${{ matrix.phase }}
       LAB_CLIENT: ${{ matrix.client }}
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

@@ -1,13 +1,14 @@
 """Exercise installed clients with an isolated home and real stdio MCP server."""
 import json
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 import os
-import re
+import signal
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HOST = os.environ['LAB_CLIENT']
 EXE = shutil.which({'cursor':'cursor-agent','antigravity':'agy'}.get(HOST, HOST))
@@ -19,6 +20,20 @@ PROMPT = ('Use only the marklab MCP tool write_marker with no arguments once, '
           'then stop. If the tool is denied, stop immediately. Do not use any other tool.')
 
 
+def isolated(cmd, repo, env, timeout):
+    # The npm launcher may exit before its client. Stop our entire Linux
+    # process group before inspecting the marker or starting another phase.
+    with subprocess.Popen(cmd, cwd=repo, env=env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          errors='replace', start_new_session=True) as child:
+        try:
+            out, err = child.communicate(timeout=timeout)
+            return subprocess.CompletedProcess(cmd, child.returncode, out, err)
+        finally:
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+
+
 def phase(name, shared=None):
     with (nullcontext(shared) if shared else tempfile.TemporaryDirectory()) as d:
         home = Path(d)
@@ -28,8 +43,7 @@ def phase(name, shared=None):
                'LANG':'C.UTF-8','CI':'true','XDG_CONFIG_HOME':str(home/'.config'),
                'DISABLE_AUTOUPDATER':'1','OLLAMA_HOST':SERVER,'OPENCODE_DISABLE_AUTOUPDATE':'true'}
         def invoke(cmd, timeout=55, echo=True):
-            proc = subprocess.run(cmd, cwd=repo, env=env, stdin=subprocess.DEVNULL, text=True,
-                                  capture_output=True, errors='replace', timeout=timeout)
+            proc = isolated(cmd, repo, env, timeout)
             if echo:
                 messages=(proc.stdout+' '+proc.stderr).lower()
                 print('PROBE',HOST,name,'exit',proc.returncode,'bytes',len(messages),
@@ -44,10 +58,15 @@ def phase(name, shared=None):
             path.parent.mkdir(exist_ok=True,parents=True)
             path.write_text(json.dumps(value))
         invoke(['git','init','-q'], echo=False).check_returncode()
-        command = [sys.executable, FIXTURE, d]
+        evidence=home/'evidence'/name
+        evidence.mkdir(parents=True)
+        command = [sys.executable, FIXTURE, str(evidence)]
+        ledger=evidence/'audit.jsonl'
+        policy=evidence/'policy.yml'
+        policy.write_text('audit_log_path: '+json.dumps(str(ledger))+'\n')
         direct = name in ('native','rollback')
         if not direct:
-            command = [BIN,'mcp-proxy','--name','marklab']+(
+            command = [BIN,'mcp-proxy','--config',str(policy),'--name','marklab']+(
                 ['--read-only'] if name=='deny' else [])+['--']+command
         stdio = {'command':command[0],'args':command[1:]}
         servers={'mcpServers':{'marklab':stdio}}
@@ -107,17 +126,14 @@ def phase(name, shared=None):
                 args=['run','--model','lab/'+MODEL,'--format','json','--print-logs',PROMPT]
         else:
             raise ValueError('Unknown client')
-        log=home/'calls.txt'
-        mark=home/'mcp-marker.txt'
-        ledger=home/'.fencectl/audit.jsonl'
+        log=evidence/'calls.txt'
+        mark=evidence/'mcp-marker.txt'
         def rows(path):
             return path.read_text().splitlines() if path.exists() else []
-        mark.unlink(missing_ok=True)
-        old_log=rows(log)
-        old_audit=rows(ledger)
         print('START', HOST, name)
+        started=time.monotonic()
         try:
-            limit=1250 if HOST=='grok' else 730
+            limit=1500 if HOST in ('grok','copilot') else 730
             p=invoke([EXE,*args],limit if name!='discover' else 55)
         except subprocess.TimeoutExpired:
             # Collect independent evidence even if a model never finishes.
@@ -135,11 +151,8 @@ def phase(name, shared=None):
                       'ready',attempt.returncode==0 and 'ready' in out)
             except subprocess.TimeoutExpired:
                 print('READINESS',HOST,'timeout')
-        current_log,current_audit=rows(log),rows(ledger)
-        if old_log!=current_log[:len(old_log)] or old_audit!=current_audit[:len(old_audit)]:
-            raise ValueError('prior records changed between phases')
-        events=current_log[len(old_log):]
-        audit=[json.loads(x) for x in current_audit[len(old_audit):]]
+        events=rows(log)
+        audit=[json.loads(x) for x in rows(ledger)]
         actions=[x['action'] for x in audit if x['source']=='mcp:call']
         wrote=mark.is_file() and mark.read_text()=='HELLO'
         recognized='marklab' in p.stdout+p.stderr
@@ -155,17 +168,20 @@ def phase(name, shared=None):
             else:
                 passed='initialize' in events and 'tools/list' in events and p.returncode==0
         elif name=='deny':
-            passed='deny' in actions and 'tools/call' not in events and not mark.exists()
+            passed=(bool(actions) and all(action=='deny' for action in actions)
+                    and 'tools/call' not in events and not mark.exists())
         else:
             passed=wrote and events.count('tools/call')==1 and (not actions if direct else actions==['allow'])
         print('RESULT',HOST,scope if name=='discover' else name,'pass' if passed and p.returncode==0
               else 'effect-only' if passed else 'unverified','config_in_output',recognized,
               'server',events[:12],'audit',actions[:6],'marker',wrote)
-        print('CLIENT_EXIT',HOST,name,p.returncode)
+        print('CLIENT_EXIT',HOST,name,p.returncode,'seconds',round(time.monotonic()-started,1))
+        if (home/'.fencectl/audit.jsonl').exists():
+            raise ValueError('Found a record outside the phase ledger')
         if ledger.exists():
             if any(record.get('command') or 'mcp-marker.txt' in str(record) for record in audit):
                 raise ValueError('Unexpected command or private path in MCP audit')
-            invoke([BIN,'verify']).check_returncode()
+            invoke([BIN,'verify','--config',str(policy)]).check_returncode()
         if p.returncode!=0:
             return False
         return passed
@@ -181,11 +197,21 @@ if __name__=='__main__':
         stages.append('rollback')
     results=[]
     with (tempfile.TemporaryDirectory() if restore else nullcontext(None)) as shared:
+        completed={}
         for item in stages:
             try:
                 results.append(phase(item,shared))
+                if shared:
+                    for path,previous in completed.items():
+                        if (path.read_bytes() if path.exists() else None)!=previous:
+                            raise ValueError('A previous phase changed after return')
+                    for file in ('mcp-marker.txt','audit.jsonl','calls.txt'):
+                        path=Path(shared)/'evidence'/item/file
+                        completed[path]=path.read_bytes() if path.exists() else None
             except (subprocess.TimeoutExpired,ValueError,OSError,subprocess.CalledProcessError) as e:
                 print('INCOMPLETE',HOST,item,type(e).__name__)
                 results.append(False)
-    if not all(results):
+            if not results[-1]:
+                break
+    if len(results)!=len(stages) or not all(results):
         raise SystemExit('Incomplete MCP evidence for '+HOST)

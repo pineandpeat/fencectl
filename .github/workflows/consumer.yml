@@ -1,9 +1,9 @@
 name: Independent Action consumer
 on:
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: [".github/workflows/consumer.yml"]
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['action.yml', '.github/workflows/consumer.yml', 'internal/diffgate/**', 'internal/sarif/**']
   pull_request:
     paths: ['action.yml', '.github/workflows/consumer.yml', 'internal/diffgate/**', 'internal/sarif/**']
 permissions:
@@ -138,6 +138,7 @@ jobs:
   pinned-example:
     name: Consume the reviewed reference build without a checkout
     # This is a fixed reference exercise. The consumer job above tests the checkout.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -154,7 +155,7 @@ jobs:
           git add notes.txt
           git commit -qm Update
       - id: consumer
-        uses: pineandpeat/fencectl@bbfd58cb93ad39fd3c466e224b4d581514f9c516
+        uses: pineandpeat/fencectl@8d75e3cd1dd1de019275cd35011cffbeae9b0a72
         with:
           base-ref: HEAD^
           sarif-file: accepted.sarif
@@ -173,7 +174,7 @@ jobs:
           git add sample_test.go
           git commit -qm 'Test change'
       - id: rejected
-        uses: pineandpeat/fencectl@bbfd58cb93ad39fd3c466e224b4d581514f9c516
+        uses: pineandpeat/fencectl@8d75e3cd1dd1de019275cd35011cffbeae9b0a72
         continue-on-error: true
         with:
           mode: diff-gate

@@ -9,7 +9,7 @@ on:
       channel:
         type: choice
         description: Draft verifies only the six staged assets
-        options: [draft, public, homebrew, go]
+        options: [draft, public, homebrew, homebrew-macos-26, go]
         default: public
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
           [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           case "$CHANNEL" in
             draft) test "$GITHUB_REF" = refs/heads/main ;;
-            public|homebrew|go) ;;
+            public|homebrew|homebrew-macos-26|go) ;;
             *) exit 2 ;;
           esac
           source=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
@@ -154,12 +154,15 @@ jobs:
             echo "RESULT go install @$requested resolved to $TAG"
           done
   homebrew:
-    if: inputs.channel == 'public' || inputs.channel == 'homebrew'
+    if: inputs.channel == 'public' || inputs.channel == 'homebrew' || inputs.channel == 'homebrew-macos-26'
     needs: identify
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, ubuntu-latest, ubuntu-24.04-arm]
+        # Use the same formula checks for the optional second Apple silicon image.
+        os: >-
+          ${{ inputs.channel == 'homebrew-macos-26' && fromJSON('["macos-26"]') ||
+              fromJSON('["macos-15","macos-15-intel","ubuntu-latest","ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 16
     env:
@@ -180,8 +183,21 @@ jobs:
             echo "$RUNNER_TEMP/brew/bin" >> "$GITHUB_PATH"
           fi
       - name: Install the public formula, test and remove it
+        env:
+          IMAGE: ${{ matrix.os }}
         run: |
           set -euo pipefail
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            os=$(sw_vers -productVersion)
+            cpu=$(uname -m)
+            echo "RESULT Apple platform $os $cpu"
+            case "$IMAGE" in
+              macos-15-intel) [[ "$os" = 15.* && "$cpu" = x86_64 ]] ;;
+              macos-15) [[ "$os" = 15.* && "$cpu" = arm64 ]] ;;
+              macos-26) [[ "$os" = 26.* && "$cpu" = arm64 ]] ;;
+              *) exit 2 ;;
+            esac
+          fi
           brew --version
           brew install pineandpeat/tap/fencectl
           test "$(fencectl version)" = "fencectl $VERSION"

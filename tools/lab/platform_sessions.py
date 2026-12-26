@@ -21,21 +21,11 @@ version='v0.40.26'
 archive='ollama-windows-amd64.zip' if windows else 'ollama-darwin.tgz'
 dest=root/archive
 print('START',platform.system(),platform.machine(),archive)
-with urllib.request.urlopen('https://api.github.com/repos/ollama/ollama/releases/tags/'+version,
-                            timeout=40) as res:
-    release=json.load(res)
-assets=[a for a in release['assets'] if a['name']==archive]
-if len(assets)!=1:
-    print('RELEASE',release['tag_name'],[a['name'] for a in release['assets'] if 'darwin' in a['name'] or 'windows' in a['name']])
-    raise ValueError('Missing official archive')
-digest=assets[0]['digest']
-if windows and digest!='sha256:29af00634c3e9122d0c48bc4973b96b5a1fd62ce359b0a25043c36c522bfc891':
-    raise ValueError('Unexpected Windows archive')
-if not windows and digest!='sha256:9398294c675959cbe0e01aa87682dc01efd36a38d307eaa7ce1ba4bae040ab3c':
-    raise ValueError('Unexpected macOS archive')
+# Immutable release location and previously reviewed vendor digests. A
+# public API lookup is unnecessary and can be rate-limited on shared runners.
+digest=('sha256:29af00634c3e9122d0c48bc4973b96b5a1fd62ce359b0a25043c36c522bfc891'
+        if windows else 'sha256:9398294c675959cbe0e01aa87682dc01efd36a38d307eaa7ce1ba4bae040ab3c')
 url='https://github.com/ollama/ollama/releases/download/'+version+'/'+archive
-if assets[0]['browser_download_url']!=url or not digest.startswith('sha256:'):
-    raise ValueError('Unverified archive')
 subprocess.run(['curl.exe' if windows else 'curl','-fLsS','--retry','2','--max-time','390',
                 '--proto','=https','-o',str(dest),url],check=True)
 with dest.open('rb') as f:

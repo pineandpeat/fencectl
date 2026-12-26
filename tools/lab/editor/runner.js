@@ -39,8 +39,15 @@ async function runTest() {
     assert.ok(vscode.workspace.isTrusted,'Temporary test folder not trusted by editor')
     record('temporary empty fixture trusted by editor')
   }
-  const extension = vscode.extensions.getExtension('vscode.git')
-  assert.ok(extension)
+  let extension
+  for (let i=0; i<20 && !extension; i++) {
+    extension = vscode.extensions.getExtension('vscode.git') ||
+      vscode.extensions.all.find(ext => ext.packageJSON.name === 'git')
+    if (!extension) await wait(400)
+  }
+  record('Git extensions ' + vscode.extensions.all.filter(x => /git/i.test(x.id)).map(x => x.id).join(' '))
+  assert.ok(extension, 'Git API unavailable in the extension host')
+  record('using ' + extension.id)
   const git = (await extension.activate()).getAPI(1)
   let repo
   for (let i=0; i<18 && !repo; i++) {
@@ -52,6 +59,7 @@ async function runTest() {
   const head = () => invoke('git', 'rev-parse', 'HEAD')
   const doc = path.join(root, 'AGENTS.md')
   const lock = path.join(root, '.fencectl.config.lock')
+  await vscode.workspace.fs.writeFile(vscode.Uri.file(doc), Buffer.from("Temporary sample.\n"))
   const edit = async text => {
     const file = await vscode.workspace.openTextDocument(doc)
     const change = new vscode.WorkspaceEdit()

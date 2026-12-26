@@ -1,8 +1,5 @@
 name: Real local-model host sessions
 on:
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: [".github/workflows/live-hosts.yml"]
   workflow_dispatch:
     inputs:
       client:
@@ -18,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON('all' == 'files' && '["codex-files","pi-files","claude-files"]' || 'all' == 'locale' && '["claude-locale","codex-locale","pi-locale"]' || 'all' == 'all' && '["codex","claude","pi","patch","note","plugin","claude-locale","codex-locale","pi-locale","claude-project","pi-project","codex-project","shared","approval","codex-files","claude-files","pi-files"]' || format('["{0}"]', 'all')) }}
+        scenario: ${{ fromJSON(inputs.client == 'files' && '["codex-files","pi-files","claude-files"]' || inputs.client == 'locale' && '["claude-locale","codex-locale","pi-locale"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note","plugin","claude-locale","codex-locale","pi-locale","claude-project","pi-project","codex-project","shared","approval","codex-files","claude-files","pi-files"]' || format('["{0}"]', inputs.client)) }}
     env:
       LAB_CLIENT: ${{ startsWith(matrix.scenario, 'codex') && 'codex' || startsWith(matrix.scenario, 'pi') && 'pi' || matrix.scenario == 'patch' && 'codex' || 'claude' }}
       LAB_SCOPE: ${{ matrix.scenario == 'plugin' && 'plugin' || endsWith(matrix.scenario, '-project') && 'project' || 'global' }}

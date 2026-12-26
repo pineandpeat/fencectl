@@ -1,0 +1,38 @@
+name: Statement coverage
+on:
+  push:
+    branches: [main, hardening/verified-client-integrations]
+    paths:
+      - '**/*.go'
+      - 'go.*'
+      - '.github/workflows/coverage.yml'
+      - 'tools/lab/coverage.py'
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  measure:
+    name: Go tests and cross-package coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test all packages and record statement coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go mod verify
+          file="$RUNNER_TEMP/cover.out"
+          go test -count=1 -coverpkg=./... -coverprofile="$file" ./... || { status=$?; if [[ ! -s "$file" ]]; then exit "$status"; fi; }
+          go tool cover -func="$file" > "$RUNNER_TEMP/functions.txt"
+          tail -1 "$RUNNER_TEMP/functions.txt"
+          sed '1d' "$file" | awk '{hits[$1]+=$3; size[$1]=$2} END {for (k in hits) print "BLOCK",k,size[k],hits[k]}' | LC_ALL=C sort
+          if [[ -n "${status:-}" ]]; then exit "$status"; fi

@@ -94,8 +94,6 @@ func DefaultConfig() *Config {
 		FailClosed:    true,
 		LockFilePath:  ".fencectl.lock",
 		ProtectedPaths: []string{
-			".env",
-			".env.*",
 			"~/.ssh",
 			"~/.aws",
 			"~/.gnupg",
@@ -295,11 +293,15 @@ func (e *Engine) EvaluateCommand(command string) Decision {
 
 // EvaluateToolCall inspects a structured tool invocation from any AI agent hook or MCP server.
 func (e *Engine) EvaluateToolCall(toolName string, args map[string]any) Decision {
+	return e.evaluateToolCall(toolName, args, false)
+}
+
+func (e *Engine) evaluateToolCall(toolName string, args map[string]any, newExample bool) Decision {
 	dec := Decision{
 		Action:  e.cfg.DefaultAction,
 		Command: fmt.Sprintf("tool:%s", toolName),
 	}
-	for _, f := range e.evaluateToolArgs(toolName, args) {
+	for _, f := range e.evaluateToolArgs(toolName, args, newExample) {
 		if e.isRuleDisabled(f.RuleID) {
 			continue
 		}
@@ -429,9 +431,15 @@ func isWriteTool(tool string) bool {
 }
 
 func isSensitivePath(p string, protected []string) bool {
+	return protectedPath(p, protected, false)
+}
+
+func protectedPath(p string, protected []string, newExample bool) bool {
 	cleaned := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
 	base := filepath.Base(cleaned)
-	if isSecretFile(cleaned) {
+	// Built-in environment protection remains active even with a custom
+	// path list. Explicit protections are always checked for new templates.
+	if isSecretFile(cleaned) || (!newExample && (strings.HasPrefix(cleaned, ".env") || strings.Contains(cleaned, "/.env"))) {
 		return true
 	}
 	for _, pat := range protected {

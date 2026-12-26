@@ -111,7 +111,7 @@ func TestPatchPathsIncludeBothSides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d, paths := evaluateApplyPatch(e, "apply_diff", map[string]any{"text": "+++ b/file.txt", "version": 1}); d.Action != policy.ActionAllow || len(paths) != 1 {
+	if d, paths := evaluateApplyPatch(e, "apply_diff", map[string]any{"text": "+++ b/file.txt", "version": 1}, false); d.Action != policy.ActionAllow || len(paths) != 1 {
 		t.Fatal("could not evaluate alternate patch format")
 	}
 	if _, _, touched, source := classifyHookAction("read", "", map[string]any{"paths": []any{"readme", map[string]any{"path": ".env"}}}, policy.Decision{}); !touched || source != "sensitive-path" {

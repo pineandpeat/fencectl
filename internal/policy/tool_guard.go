@@ -110,7 +110,7 @@ func isExplicitFalseArg(v any) bool {
 	return false
 }
 
-func (e *Engine) evaluateToolArgs(toolName string, args map[string]any) []Finding {
+func (e *Engine) evaluateToolArgs(toolName string, args map[string]any, newExample bool) []Finding {
 	lowerTool := strings.ToLower(strings.TrimSpace(toolName))
 	var findings []Finding
 	findings = append(findings, CheckSandboxDisableArgs(toolName, args)...)
@@ -185,7 +185,7 @@ func (e *Engine) evaluateToolArgs(toolName string, args map[string]any) []Findin
 				if resolvedCWD != "" && !filepath.IsAbs(trimmed) && !strings.HasPrefix(trimmed, "/") && !strings.HasPrefix(trimmed, "~") && !strings.HasPrefix(trimmed, "$") {
 					targetPath = filepath.Join(resolvedCWD, trimmed)
 				}
-				findings = append(findings, e.inspectToolPath(toolName, lowerTool, k, targetPath)...)
+				findings = append(findings, e.inspectToolPath(toolName, lowerTool, k, targetPath, newExample)...)
 			}
 
 			if isURLParam(lk, lowerTool) || looksLikeURL(trimmed) {
@@ -199,7 +199,7 @@ func (e *Engine) evaluateToolArgs(toolName string, args map[string]any) []Findin
 	return findings
 }
 
-func (e *Engine) inspectToolPath(toolName, lowerTool, paramKey, rawPath string) []Finding {
+func (e *Engine) inspectToolPath(toolName, lowerTool, paramKey, rawPath string, newExample bool) []Finding {
 	var out []Finding
 	effectivePath := resolveToolSymlinkPath(rawPath)
 	cleaned := filepath.Clean(effectivePath)
@@ -266,7 +266,7 @@ func (e *Engine) inspectToolPath(toolName, lowerTool, paramKey, rawPath string) 
 	}
 
 	// 4. Protected paths (write deny / secret file read confirm).
-	if isSensitivePath(effectivePath, e.cfg.ProtectedPaths) || isSensitivePath(rawPath, e.cfg.ProtectedPaths) {
+	if protectedPath(effectivePath, e.cfg.ProtectedPaths, newExample) || protectedPath(rawPath, e.cfg.ProtectedPaths, newExample) {
 		if isWriteTool(lowerTool) {
 			out = append(out, Finding{
 				RuleID:      "tool/protected-path-write",

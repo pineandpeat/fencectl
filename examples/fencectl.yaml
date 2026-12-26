@@ -7,8 +7,8 @@ lock_file_path: .fencectl.lock
 # workspace_root: "."
 
 protected_paths:
-  - .env
-  - .env.*
+  # Environment files are protected by default. To also block new example templates, add
+  # - .env.example
   - ~/.ssh
   - ~/.aws
   - ~/.gnupg

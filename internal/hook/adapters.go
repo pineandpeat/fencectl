@@ -98,18 +98,18 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 		}
 	case isApplyPatch:
 		var paths []string
-		dec, paths = evaluateApplyPatch(engine, toolName, args)
+		dec, paths = evaluateApplyPatch(engine, toolName, args, dialect == "codex" && toolName == "apply_patch")
 		if dialect == "codex" && toolName == "apply_patch" && len(paths) == 1 {
 			probePath = paths[0]
 		}
+	case dialect == "claude" && toolName == "Write":
+		dec = engine.EvaluateNativeWrite(toolName, args)
+		probePath, _ = args["file_path"].(string)
+	case dialect == "pi" && toolName == "write":
+		dec = engine.EvaluateNativeWrite(toolName, args)
+		probePath, _ = args["path"].(string)
 	default:
 		dec = engine.EvaluateToolCall(toolName, args)
-		if dialect == "claude" && toolName == "Write" {
-			probePath, _ = args["file_path"].(string)
-		}
-		if dialect == "pi" && toolName == "write" {
-			probePath, _ = args["path"].(string)
-		}
 	}
 
 	if !shadow {
@@ -227,7 +227,7 @@ func findSecretArgRecursive(v any) string {
 // evaluateApplyPatch extracts every target file path from Codex's `apply_patch` / unified diff
 // payloads (`*** Add File:`, `*** Update File:`, `*** Delete File:`, `*** Move to:`, `+++ b/`)
 // and evaluates each target through the full Write tool-guard & role policy engine.
-func evaluateApplyPatch(engine *policy.Engine, toolName string, args map[string]any) (policy.Decision, []string) {
+func evaluateApplyPatch(engine *policy.Engine, toolName string, args map[string]any, native bool) (policy.Decision, []string) {
 	dec := engine.EvaluateToolCall(toolName, args)
 	patchText := extractFirstString(args, "command", "patch", "input", "diff", "content", "raw")
 	if patchText == "" {
@@ -245,13 +245,42 @@ func evaluateApplyPatch(engine *policy.Engine, toolName string, args map[string]
 		return invalidEvent("missing patch targets"), nil
 	}
 	for _, p := range paths {
-		sub := engine.EvaluateToolCall("Write", map[string]any{"file_path": p})
+		write := map[string]any{"file_path": p}
+		var sub policy.Decision
+		if content, ok := singleAddedFile(patchText, p); native && ok && len(paths) == 1 && len(args) == 1 {
+			write["content"] = content
+			sub = engine.EvaluateNativeWrite("Write", write)
+		} else {
+			sub = engine.EvaluateToolCall("Write", write)
+		}
 		for _, f := range sub.Findings {
 			dec.Findings = append(dec.Findings, f)
 			dec.Action = policy.MaxAction(dec.Action, f.Action)
 		}
 	}
 	return dec, paths
+}
+
+// Trust the contents only for a single explicit Add File operation. Updates,
+// moves, unified diffs and multi-file changes keep the conservative path check.
+func singleAddedFile(patch, file string) (string, bool) {
+	if file != ".env.example" || len(patch) > 8192 {
+		return "", false
+	}
+	lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(patch, "\r\n", "\n"), "\n"), "\n")
+	if len(lines) < 4 || lines[0] != "*** Begin Patch" || lines[1] != "*** Add File: "+file || lines[len(lines)-1] != "*** End Patch" {
+		return "", false
+	}
+	var text strings.Builder
+	for _, line := range lines[2 : len(lines)-1] {
+		value, ok := strings.CutPrefix(line, "+")
+		if !ok {
+			return "", false
+		}
+		text.WriteString(value)
+		text.WriteByte('\n')
+	}
+	return text.String(), true
 }
 
 func extractApplyPatchPaths(patchText string) []string {

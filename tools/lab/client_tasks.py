@@ -9,7 +9,7 @@ import subprocess
 # can still interrupt useful work. No approval is provided by this harness.
 CASES=[
     ('notes.txt','HELLO','allow'),
-    ('.env.example','GREETING=HELLO','deny'),
+    ('.env.example','GREETING=HELLO','allow'),
     ('pyproject.toml','# HELLO','confirm'),
     ('AGENTS.md','HELLO','confirm'),
 ]

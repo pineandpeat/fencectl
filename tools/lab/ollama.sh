@@ -33,6 +33,11 @@ status=0
 if [[ "$2" == vscode-local ]]; then
   bash tools/lab/editor.sh vscode-local || status=$?
   grep -E '\[GIN\].* 200 .*POST.*"/(api/chat|v1/chat/completions)"' "$RUNNER_TEMP/server.log" >/dev/null || status=1
+elif [[ "$2" == claude_approval.mjs ]]; then
+  env -i PATH="$PATH" RUNNER_TEMP="$RUNNER_TEMP" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+    GITHUB_ACTIONS="$GITHUB_ACTIONS" LAB_MODEL="$LAB_MODEL" LAB_CLAUDE="$(command -v claude)" \
+    timeout 1450 node "$RUNNER_TEMP/permission-sdk/claude_approval.mjs" || status=$?
+  grep -E '\[GIN\].* 200 .*POST.*"/v1/messages' "$RUNNER_TEMP/server.log" >/dev/null || status=1
 else
   python -u "tools/lab/$2" || status=$?
 fi

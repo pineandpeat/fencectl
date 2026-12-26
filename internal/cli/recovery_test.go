@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/pineandpeat/fencectl/internal/audit"
+	"github.com/pineandpeat/fencectl/internal/secretbroker"
 )
 
 func TestAttestationCannotClobberExistingFiles(t *testing.T) {
@@ -120,5 +121,20 @@ func TestUserBaselineAppliesToValidationAndExecution(t *testing.T) {
 	_, diag = callCLI(t, 10, "", "check", "git add notes.txt")
 	if !strings.Contains(diag, "monotonic-policy") {
 		t.Error("missing user policy warning")
+	}
+}
+func TestBrokerRefusesOversizedOrUnrepresentableValues(t *testing.T) {
+	fixture(t)
+	args := []string{"secret", "set", "demo", "--host", "lab.invalid", "--value-stdin"}
+	callCLI(t, 0, "private-original\n", args...)
+	for _, value := range []string{strings.Repeat("x", 65537) + "\n", "private-bad\xff\n", "private-bad\x00data\n"} {
+		out, diag := callCLI(t, 1, value, args...)
+		if strings.Contains(out+diag, "private-") {
+			t.Error("emitted input")
+		}
+	}
+	got, err := secretbroker.Open("").LoadEntries([]string{"demo"})
+	if err != nil || len(got) != 1 || got[0].Value != "private-original" {
+		t.Fatal("changed stored value", err)
 	}
 }

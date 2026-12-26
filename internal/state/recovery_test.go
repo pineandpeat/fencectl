@@ -13,6 +13,9 @@ func TestUnknownOrInconsistentStateIsPreserved(t *testing.T) {
 	for _, data := range []string{
 		"{", "null", "{}", `{"version":1,"sessions":{"a":{"session_id":"a","LOCKED":false}}}`, `{"version":2,"sessions":{}}`,
 		`{"version":1,"sessions":null}`,
+		`{"version":1,"sessions":{"a":{"session_id":"a","locked":false,"future_lock":true}}}`,
+		`{"version":1,"sessions":{"a":{"session_id":"a","locked":null}}}`,
+		`{"version":1,"sessions":{"a":{"session_id":"a"}}}`,
 		`{"version":1,"sessions":{"a":null}}`,
 		`{"version":1,"sessions":{"a":{"session_id":"b","locked":true}}}`,
 		`{"version":1,"sessions":{"a":{"session_id":"a","locked":true}},"sessions":{}}`,

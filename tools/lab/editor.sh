@@ -6,6 +6,7 @@ export PATH="$RUNNER_TEMP/bin:$PATH"
 case "$1" in
   vscode) app=code ;;
   windsurf) app=windsurf ;;
+  cursor-desktop) app=cursor ;;
   *) exit 2 ;;
 esac
 git init -q "$LAB_EDITOR_ROOT"

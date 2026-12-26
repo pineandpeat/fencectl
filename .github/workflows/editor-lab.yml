@@ -1,9 +1,6 @@
 name: Editor Git controls and desktop setup
 on:
   workflow_dispatch:
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/editor-lab.yml']
 permissions:
   contents: read
 jobs:
@@ -14,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        editor: [vscode-cline]
+        editor: [vscode, windsurf, cursor-desktop, antigravity-desktop, vscode-local]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -24,7 +21,7 @@ jobs:
           go-version-file: go.mod
           cache: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        if: startsWith(matrix.editor, 'vscode-')
+        if: matrix.editor == 'vscode-local'
         with:
           node-version: 24
           package-manager-cache: false
@@ -32,18 +29,18 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
           case "${{ matrix.editor }}" in
-            vscode-local|vscode-cline) bash tools/lab/install.sh vscode ;;
+            vscode-local) bash tools/lab/install.sh vscode ;;
             *-desktop) bash tools/lab/extra_desktops.sh "${{ matrix.editor }}" ;;
             *) bash tools/lab/install.sh "${{ matrix.editor }}" ;;
           esac
       - name: Use the editor Git API and verify commits independently
-        if: matrix.editor != 'antigravity-desktop' && !startsWith(matrix.editor, 'vscode-')
+        if: matrix.editor != 'antigravity-desktop' && matrix.editor != 'vscode-local'
         run: bash tools/lab/editor.sh "${{ matrix.editor }}"
-      - name: Use a fresh VS Code profile and the selected extension with local Ollama
-        if: startsWith(matrix.editor, 'vscode-')
+      - name: Confirm a response via the official Ollama provider in a normal VS Code window
+        if: matrix.editor == 'vscode-local'
         env:
           LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
         run: |
           bash tools/lab/ollama.sh install
           bash tools/lab/ollama.sh model
-          bash tools/lab/ollama.sh run "${{ matrix.editor }}"
+          bash tools/lab/ollama.sh run vscode-local

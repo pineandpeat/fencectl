@@ -41,6 +41,8 @@ The [Ubuntu](https://github.com/pineandpeat/fencectl/actions/runs/51890948038/jo
 
 An [initial hour on Linux](https://github.com/pineandpeat/fencectl/actions/runs/51883794140/job/160409130379) included 360 pairs of Git staging attempts, 360 pairs of synthetic hook requests and 2,880 independent command decisions. The monitor displayed 1,800 frames while the ledger grew to 4,320 records. The count never decreased and the final view matched the verified ledger. Its sampled resident memory rose from 11,196 KiB to 17,868 KiB. This observation alone does not establish a leak.
 
+A [second hour on a fresh Linux VM](https://github.com/pineandpeat/fencectl/actions/runs/51890841182/job/160431660958) exercised the new reader. It completed the same 360 cycles, 4,320 records and 1,800 frames with the final count and chain intact. First and last resident samples were 11,112 and 16,280 KiB. The command time at the 95th percentile was 13.22 ms in this run and 8.39 ms in the first. These observations cover one hour per VM. Different hardware and runner load can affect both metrics. Use the interleaved comparison below to assess this reader change.
+
 The [same-machine comparison](https://github.com/pineandpeat/fencectl/actions/runs/51890841182/job/160431660626) generated a shared ledger with the earlier CLI. The [test](../tools/lab/history.py) checked the full history and the same three recent records with both readers. Each sample below is the median over five interleaved processes per version after one warmup. The time includes process startup. Different machines or distributions of rule and source names can give different results.
 
 | Records | Peak RSS before / after (KiB) | One frame before / after (ms) |

@@ -12,21 +12,18 @@ on:
         type: choice
         options: [claude, pi, codex-shell, codex-patch]
         default: pi
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/platform-sessions.yml','tools/lab/platform_sessions.py','tools/lab/session_proof.py','tools/lab/windows_client.py']
 permissions:
   contents: read
 jobs:
   session:
-    name: ${{ inputs.client || 'codex-patch' }} on ${{ inputs.platform || 'macos-15-intel' }}
-    runs-on: ${{ github.event_name == 'push' && 'macos-15-intel' || inputs.platform == 'macos-15' && 'macos-15' || inputs.platform == 'windows-latest' && 'windows-latest' || 'macos-15-intel' }}
+    name: ${{ inputs.client }} on ${{ inputs.platform }}
+    runs-on: ${{ inputs.platform == 'macos-15' && 'macos-15' || inputs.platform == 'macos-15-intel' && 'macos-15-intel' || 'windows-latest' }}
     timeout-minutes: 70
     env:
       PYTHONUTF8: '1'
       LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
       LAB_CLIENT: ${{ inputs.client == 'pi' && 'pi' || inputs.client == 'claude' && 'claude' || 'codex' }}
-      LAB_TASK: ${{ (github.event_name == 'push' || inputs.client == 'codex-patch') && 'patch' || 'write' }}
+      LAB_TASK: ${{ inputs.client == 'codex-patch' && 'patch' || 'write' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

@@ -101,7 +101,7 @@ func TestPolicySuiteAndAuditRecovery(t *testing.T) {
 
 func TestSafeReportsAndLocalVault(t *testing.T) {
 	fixture(t)
-	secret := "sk-" + strings.Repeat("X", 35)
+	secret := "sk-" + strings.Repeat("Zq2pV", 7)
 	for _, opts := range [][]string{{}, {"--json"}} {
 		out, _ := callCLI(t, 0, "public "+secret, append([]string{"redact"}, opts...)...)
 		if !strings.Contains(out, "public") || strings.Contains(out, secret) {

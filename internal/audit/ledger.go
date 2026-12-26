@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,23 +23,24 @@ import (
 const (
 	genesisHash        = "0000000000000000000000000000000000000000000000000000000000000000"
 	maxAuditCmdBytes   = 8192
-	maxAuditReasonLen  = 2048
+	maxLabelBytes      = 128
 	maxAuditFindings   = 64
 	tailReadWindowSize = 256 * 1024
 )
 
 // Entry is a single tamper-evident record in the JSONL audit ledger.
 type Entry struct {
-	Seq        int64            `json:"seq"`
-	Timestamp  string           `json:"timestamp"`
-	Source     string           `json:"source"`
-	Command    string           `json:"command"`
-	Action     policy.Action    `json:"action"`
-	Findings   []policy.Finding `json:"findings,omitempty"`
-	DurationMs int64            `json:"duration_ms,omitempty"`
-	ExitCode   *int             `json:"exit_code,omitempty"`
-	PrevHash   string           `json:"prev_hash"`
-	Hash       string           `json:"hash"`
+	Seq         int64              `json:"seq"`
+	Timestamp   string             `json:"timestamp"`
+	Source      string             `json:"source"`
+	Command     string             `json:"command"`
+	Action      policy.Action      `json:"action"`
+	Findings    []policy.Finding   `json:"findings,omitempty"`
+	DurationMs  int64              `json:"duration_ms,omitempty"`
+	ExitCode    *int               `json:"exit_code,omitempty"`
+	Disposition policy.Disposition `json:"disposition,omitempty"`
+	PrevHash    string             `json:"prev_hash"`
+	Hash        string             `json:"hash"`
 }
 
 // Summary aggregates statistics over the audit ledger.
@@ -65,7 +67,8 @@ func getPathMutex(path string) *sync.Mutex {
 
 // Ledger manages an append-only, SHA-256 hash-chained JSONL audit log.
 type Ledger struct {
-	path string
+	path           string
+	retainCommands bool
 }
 
 // DefaultPath returns ~/.fencectl/audit.jsonl.
@@ -85,8 +88,27 @@ func Open(path string) *Ledger {
 	return &Ledger{path: path}
 }
 
+// OpenForReplay explicitly opts into retaining redacted commands. Findings
+// always omit parameters, paths and input-derived descriptions.
+func OpenForReplay(path string) *Ledger {
+	l := Open(path)
+	l.retainCommands = true
+	return l
+}
+
+// Record reports missing evidence without writing user data into error logs.
+func (l *Ledger) Record(w io.Writer, source string, dec policy.Decision, duration int64, exit *int, effect policy.Disposition) {
+	if _, err := l.appendEntry(source, dec, duration, exit, effect); err != nil {
+		fmt.Fprintln(w, "fencectl warning: audit incomplete (could not persist decision)")
+	}
+}
+
 // Append writes a new hash-chained entry to disk safely across concurrent goroutines and processes.
 func (l *Ledger) Append(source string, dec policy.Decision, durationMs int64, exitCode *int) (Entry, error) {
+	return l.appendEntry(source, dec, durationMs, exitCode, "")
+}
+
+func (l *Ledger) appendEntry(source string, dec policy.Decision, durationMs int64, exitCode *int, effect policy.Disposition) (Entry, error) {
 	pm := getPathMutex(l.path)
 	pm.Lock()
 	defer pm.Unlock()
@@ -106,22 +128,29 @@ func (l *Ledger) Append(source string, dec policy.Decision, durationMs int64, ex
 		return Entry{}, err
 	}
 
-	// Redact secrets by default before writing to audit.jsonl so the audit ledger never
-	// becomes a plaintext credential store, while preserving command syntax for `policy replay`.
-	cleanCmd := redact.Text(dec.Command).Text
-	boundedCmd := capString(cleanCmd, maxAuditCmdBytes)
+	var boundedCmd string
+	if l.retainCommands {
+		boundedCmd = capString(redact.Text(dec.Command).Text, maxAuditCmdBytes)
+	}
 	boundedFindings := capAndSortFindings(dec.Findings)
+	source = capString(redact.Text(source).Text, maxLabelBytes)
+	// MCP names can be supplied by remote servers. Keep only event type.
+	if strings.HasPrefix(source, "mcp:") {
+		fields := strings.SplitN(source, ":", 3)
+		source = strings.Join(fields[:2], ":")
+	}
 
 	entry := Entry{
-		Seq:        seq + 1,
-		Timestamp:  time.Now().UTC().Format(time.RFC3339Nano),
-		Source:     source,
-		Command:    boundedCmd,
-		Action:     dec.Action,
-		Findings:   boundedFindings,
-		DurationMs: durationMs,
-		ExitCode:   exitCode,
-		PrevHash:   prevHash,
+		Seq:         seq + 1,
+		Timestamp:   time.Now().UTC().Format(time.RFC3339Nano),
+		Source:      source,
+		Disposition: effect,
+		Command:     boundedCmd,
+		Action:      dec.Action,
+		Findings:    boundedFindings,
+		DurationMs:  durationMs,
+		ExitCode:    exitCode,
+		PrevHash:    prevHash,
 	}
 	h, err := computeHash(entry)
 	if err != nil {
@@ -138,10 +167,12 @@ func (l *Ledger) Append(source string, dec policy.Decision, durationMs int64, ex
 	if err != nil {
 		return Entry{}, fmt.Errorf("open audit ledger: %w", err)
 	}
-	defer f.Close()
-
 	if _, err := f.Write(append(line, '\n')); err != nil {
+		_ = f.Close()
 		return Entry{}, fmt.Errorf("write audit entry: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return Entry{}, fmt.Errorf("close audit entry: %w", err)
 	}
 	return entry, nil
 }
@@ -299,15 +330,16 @@ func (l *Ledger) tailState() (int64, string, error) {
 
 func computeHash(e Entry) (string, error) {
 	canonical := Entry{
-		Seq:        e.Seq,
-		Timestamp:  e.Timestamp,
-		Source:     e.Source,
-		Command:    e.Command,
-		Action:     e.Action,
-		Findings:   e.Findings,
-		DurationMs: e.DurationMs,
-		ExitCode:   e.ExitCode,
-		PrevHash:   e.PrevHash,
+		Seq:         e.Seq,
+		Timestamp:   e.Timestamp,
+		Source:      e.Source,
+		Disposition: e.Disposition,
+		Command:     e.Command,
+		Action:      e.Action,
+		Findings:    e.Findings,
+		DurationMs:  e.DurationMs,
+		ExitCode:    e.ExitCode,
+		PrevHash:    e.PrevHash,
 	}
 	raw, err := json.Marshal(canonical)
 	if err != nil {
@@ -335,10 +367,7 @@ func capAndSortFindings(in []policy.Finding) []policy.Finding {
 	out := make([]policy.Finding, n)
 	for i := 0; i < n; i++ {
 		f := in[i]
-		f.Reason = capString(redact.Text(f.Reason).Text, maxAuditReasonLen)
-		f.Command = capString(redact.Text(f.Command).Text, maxAuditReasonLen)
-		f.File = redact.Text(f.File).Text
-		out[i] = f
+		out[i] = policy.Finding{RuleID: capString(redact.Text(f.RuleID).Text, maxLabelBytes), Action: f.Action, Severity: f.Severity}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].RuleID != out[j].RuleID {

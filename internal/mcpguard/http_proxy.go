@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -254,7 +255,7 @@ func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					Findings: findings,
 				}
 				if hp.Proxy.Ledger != nil {
-					_, _ = hp.Proxy.Ledger.Append("mcp:oauth:"+hp.Proxy.ServerKey, dec, 0, nil)
+					hp.Proxy.Ledger.Record(os.Stderr, "mcp:oauth:"+hp.Proxy.ServerKey, dec, 0, nil, "")
 				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusForbidden)

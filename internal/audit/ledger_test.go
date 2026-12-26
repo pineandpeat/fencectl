@@ -26,7 +26,7 @@ func TestLedgerHashChainAndTamperDetection(t *testing.T) {
 	}
 
 	raw, _ := os.ReadFile(path)
-	_ = os.WriteFile(path, []byte(strings.Replace(string(raw), "git status", "git log", 1)), 0o600)
+	_ = os.WriteFile(path, []byte(strings.Replace(string(raw), "hook:codex:bash", "hook:codex:read", 1)), 0o600)
 	if _, err := ledger.Verify(); err == nil {
 		t.Fatal("expected tamper error, got nil")
 	}

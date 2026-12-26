@@ -14,6 +14,9 @@ import (
 // ScanReport holds findings and metadata from scanning a repository across all AI agent ecosystems.
 type ScanReport struct {
 	RootDir        string           `json:"root_dir"`
+	Coverage       string           `json:"coverage"`
+	FilesSelected  int              `json:"files_selected"`
+	FilesSkipped   int              `json:"files_skipped"`
 	FilesScanned   int              `json:"files_scanned"`
 	AgentsDetected []string         `json:"agents_detected,omitempty"`
 	Findings       []policy.Finding `json:"findings,omitempty"`
@@ -59,20 +62,43 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 		return nil, err
 	}
 
-	report := &ScanReport{RootDir: absRoot}
+	root, err := os.Lstat(absRoot)
+	if err != nil {
+		return nil, err
+	}
+	if !root.IsDir() {
+		return nil, fmt.Errorf("expected a directory as scan root: %s", absRoot)
+	}
+	report := &ScanReport{RootDir: absRoot, Coverage: "complete"}
+	skip := func(path, reason string) {
+		report.FilesSkipped++
+		report.Coverage = "incomplete"
+		report.Findings = append(report.Findings, policy.Finding{RuleID: "scan/incomplete", Severity: policy.SeverityHigh, Action: policy.ActionConfirm, File: path, Title: "Selected file could not be inspected", Reason: reason})
+	}
 	agentSet := make(map[string]bool)
 
 	// Explicitly inspect root .git/config for poisoned execution directives (CVE-2026-45033)
 	// before skipping .git/ during the general directory walk.
 	gitCfgPath := filepath.Join(absRoot, ".git", "config")
-	if rawGitCfg, gErr := os.ReadFile(gitCfgPath); gErr == nil {
-		report.FilesScanned++
-		report.Findings = append(report.Findings, ScanGitConfig(".git/config", string(rawGitCfg))...)
+	if d, e := os.Lstat(filepath.Join(absRoot, ".git")); e == nil && d.IsDir() {
+		if info, e := os.Lstat(gitCfgPath); !os.IsNotExist(e) {
+			report.FilesSelected++
+			if e != nil || !info.Mode().IsRegular() || info.Size() > 2*1024*1024 {
+				skip(".git/config", "unreadable, non-regular or oversized file")
+			} else if raw, e := os.ReadFile(gitCfgPath); e != nil {
+				skip(".git/config", "read failed")
+			} else {
+				report.FilesScanned++
+				report.Findings = append(report.Findings, ScanGitConfig(".git/config", string(raw))...)
+			}
+		}
+	} else if e != nil && !os.IsNotExist(e) {
+		return nil, e
 	}
 
 	err = filepath.WalkDir(absRoot, func(fullPath string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return nil
+			return walkErr
 		}
 		if d.IsDir() {
 			if d.Name() == ".git" {
@@ -111,14 +137,16 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 			return nil
 		}
 
-		// Skip files larger than 2MB to stay fast.
+		report.FilesSelected++
 		info, err := d.Info()
-		if err != nil || info.Size() > 2*1024*1024 {
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 2*1024*1024 {
+			skip(relSlash, "unreadable, non-regular or larger than 2 MiB")
 			return nil
 		}
 
 		rawBytes, err := os.ReadFile(fullPath)
 		if err != nil {
+			skip(relSlash, "read failed")
 			return nil
 		}
 		text := string(rawBytes)
@@ -158,6 +186,10 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 	for a := range agentSet {
 		report.AgentsDetected = append(report.AgentsDetected, a)
 	}
+	if report.FilesSelected == 0 {
+		report.Coverage = "no-targets"
+	}
+	report.Findings = policy.PublicFindings(report.Findings)
 	sort.Strings(report.AgentsDetected)
 	return report, nil
 }

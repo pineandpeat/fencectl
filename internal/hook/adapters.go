@@ -138,12 +138,13 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 		}
 	}
 
+	disposition := policy.Resolve(dec.Action, dialect == "claude", shadow)
 	if ledger != nil {
 		source := "hook:" + dialect + ":" + toolName
 		if shadow {
 			source = "hook:shadow:" + dialect + ":" + toolName
 		}
-		_, _ = ledger.Append(source, dec, 0, nil)
+		ledger.Record(stderr, source, dec, 0, nil, disposition)
 	}
 
 	safeDec := sanitizeDecision(dec)
@@ -175,11 +176,11 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 	//   or bypasses the agent's native interactive approval prompts.
 	switch dialect {
 	case "claude":
-		if safeDec.Action == policy.ActionAllow {
+		if disposition == policy.Proceed {
 			return 0
 		}
 		perm := "ask"
-		if safeDec.Action == policy.ActionDeny {
+		if disposition == policy.Block {
 			perm = "deny"
 		}
 		_ = json.NewEncoder(stdout).Encode(ClaudeOutput{
@@ -195,14 +196,14 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 		// Official Codex CLI PreToolUse contract:
 		// - ALLOW: exit 0 + empty stdout.
 		// - DENY/CONFIRM: exit 2 + stderr reason (empty stdout so no unknown JSON keys trigger hook parse failures).
-		if safeDec.Action == policy.ActionAllow {
+		if disposition == policy.Proceed {
 			return 0
 		}
 		fmt.Fprintln(stderr, reason)
 		return 2
 
 	case "pi":
-		blocked := safeDec.Action == policy.ActionDeny || safeDec.Action == policy.ActionConfirm
+		blocked := disposition == policy.Block
 		_ = json.NewEncoder(stdout).Encode(PiOutput{
 			Block:     blocked,
 			Reason:    reason,
@@ -214,7 +215,7 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 	default:
 		// Gemini CLI, Antigravity, Cursor, OpenCode, Generic:
 		// Exit 0 on allow, exit 2 + stderr explanation on deny/confirm (standard BeforeTool block contract).
-		if safeDec.Action == policy.ActionDeny || safeDec.Action == policy.ActionConfirm {
+		if disposition == policy.Block {
 			fmt.Fprintln(stderr, reason)
 			_ = json.NewEncoder(stdout).Encode(safeDec)
 			return 2
@@ -320,7 +321,7 @@ func findSecretArgRecursive(v any) string {
 			strings.Contains(ls, "id_rsa") || strings.Contains(ls, "id_ed25519") ||
 			strings.Contains(ls, ".netrc") || strings.Contains(ls, ".git-credentials") ||
 			strings.Contains(ls, ".docker/config.json") || strings.Contains(ls, ".kube/config") {
-			return x
+			return "sensitive-path"
 		}
 	case []any:
 		for _, item := range x {
@@ -349,27 +350,14 @@ func formatDecisionReason(dec policy.Decision) string {
 	return "fencectl: " + strings.Join(parts, "; ")
 }
 
-func sanitizeDecision(dec policy.Decision) policy.Decision {
-	out := dec
-	out.Command = redact.Text(dec.Command).Text
-	if len(dec.Findings) > 0 {
-		out.Findings = make([]policy.Finding, len(dec.Findings))
-		for i, f := range dec.Findings {
-			f.Reason = redact.Text(f.Reason).Text
-			f.Command = redact.Text(f.Command).Text
-			f.File = redact.Text(f.File).Text
-			out.Findings[i] = f
-		}
-	}
-	return out
-}
+func sanitizeDecision(dec policy.Decision) policy.Decision { return dec.ForOutput() }
 
 // evaluateApplyPatch extracts every target file path from Codex's `apply_patch` / unified diff
 // payloads (`*** Add File:`, `*** Update File:`, `*** Delete File:`, `*** Move to:`, `+++ b/`)
 // and evaluates each target through the full Write tool-guard & role policy engine.
 func evaluateApplyPatch(engine *policy.Engine, toolName string, args map[string]any) policy.Decision {
 	dec := engine.EvaluateToolCall(toolName, args)
-	patchText := extractFirstString(args, "patch", "input", "diff", "content", "raw")
+	patchText := extractFirstString(args, "command", "patch", "input", "diff", "content", "raw")
 	if patchText == "" {
 		// Fall back to scanning all string arguments for patch headers.
 		var parts []string

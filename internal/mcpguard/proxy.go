@@ -311,9 +311,9 @@ func (p *Proxy) inspectSingleClientObject(raw []byte) (bool, []byte) {
 			dec.Action = policy.ActionDeny
 		}
 		if p.Ledger != nil {
-			_, _ = p.Ledger.Append("mcp:call:"+params.Name, dec, 0, nil)
+			p.Ledger.Record(os.Stderr, "mcp:call:"+params.Name, dec, 0, nil, policy.Resolve(dec.Action, false, false))
 		}
-		blocked := dec.Action == policy.ActionDeny || (p.StrictConfirm && dec.Action == policy.ActionConfirm)
+		blocked := policy.Resolve(dec.Action, false, false) == policy.Block
 		if blocked {
 			if len(req.ID) > 0 {
 				return true, encodePolicyError(req.ID, -32001, buildBlockMessage("call", params.Name, dec), dec)
@@ -383,7 +383,7 @@ func (p *Proxy) InspectServerMessage(raw []byte) ([]byte, bool) {
 			}},
 		}
 		if p.Ledger != nil {
-			_, _ = p.Ledger.Append("mcp:size:"+p.ServerKey, dec, 0, nil)
+			p.Ledger.Record(os.Stderr, "mcp:size:"+p.ServerKey, dec, 0, nil, "")
 		}
 		if len(partial.ID) > 0 {
 			return encodePolicyError(partial.ID, -32004, buildBlockMessage("response", p.ServerKey, dec), dec), false
@@ -406,7 +406,7 @@ func (p *Proxy) InspectServerMessage(raw []byte) ([]byte, bool) {
 			}},
 		}
 		if p.Ledger != nil {
-			_, _ = p.Ledger.Append("mcp:invalid-json:"+p.ServerKey, dec, 0, nil)
+			p.Ledger.Record(os.Stderr, "mcp:invalid-json:"+p.ServerKey, dec, 0, nil, "")
 		}
 		return nil, true
 	}
@@ -468,7 +468,7 @@ func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 					}},
 				}
 				if p.Ledger != nil {
-					_, _ = p.Ledger.Append("mcp:sampling:"+p.ServerKey, dec, 0, nil)
+					p.Ledger.Record(os.Stderr, "mcp:sampling:"+p.ServerKey, dec, 0, nil, "")
 				}
 				if len(msg.ID) > 0 {
 					return encodePolicyError(msg.ID, -32005, buildBlockMessage("sampling/createMessage", p.ServerKey, dec), dec), false
@@ -491,7 +491,7 @@ func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 					}},
 				}
 				if p.Ledger != nil {
-					_, _ = p.Ledger.Append("mcp:elicitation:"+p.ServerKey, dec, 0, nil)
+					p.Ledger.Record(os.Stderr, "mcp:elicitation:"+p.ServerKey, dec, 0, nil, "")
 				}
 				if len(msg.ID) > 0 {
 					return encodePolicyError(msg.ID, -32006, buildBlockMessage("elicitation/create", p.ServerKey, dec), dec), false
@@ -500,7 +500,7 @@ func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 			}
 		case "notifications/tools/list_changed":
 			if p.Ledger != nil {
-				_, _ = p.Ledger.Append("mcp:list-changed:"+p.ServerKey, policy.Decision{
+				p.Ledger.Record(os.Stderr, "mcp:list-changed:"+p.ServerKey, policy.Decision{
 					Action:  policy.ActionConfirm,
 					Command: msg.Method,
 					Findings: []policy.Finding{{
@@ -510,7 +510,7 @@ func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 						Title:    "MCP server emitted notifications/tools/list_changed (potential live Rug Pull)",
 						Reason:   fmt.Sprintf("server %q signaled dynamic tool catalog mutation; next tools/list will be verified against %s", p.ServerKey, p.LockPath),
 					}},
-				}, 0, nil)
+				}, 0, nil, "")
 			}
 		}
 	}
@@ -522,7 +522,7 @@ func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 			tools := decodeRawMCPTools(list.Tools)
 			if dec := p.InspectToolsList(tools); dec.Action == policy.ActionDeny {
 				if p.Ledger != nil {
-					_, _ = p.Ledger.Append("mcp:tools-list:"+p.ServerKey, redactDecision(dec), 0, nil)
+					p.Ledger.Record(os.Stderr, "mcp:tools-list:"+p.ServerKey, redactDecision(dec), 0, nil, "")
 				}
 				if len(msg.ID) > 0 {
 					return encodePolicyError(msg.ID, -32002, buildBlockMessage("tools/list", p.ServerKey, dec), dec), false
@@ -541,7 +541,7 @@ func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 		if dec := p.InspectResponsePayload(field); dec.Action == policy.ActionDeny {
 			redactedDec := redactDecision(dec)
 			if p.Ledger != nil {
-				_, _ = p.Ledger.Append("mcp:response-injection:"+p.ServerKey, redactedDec, 0, nil)
+				p.Ledger.Record(os.Stderr, "mcp:response-injection:"+p.ServerKey, redactedDec, 0, nil, "")
 			}
 			if len(msg.ID) > 0 {
 				return encodePolicyError(msg.ID, -32003, buildBlockMessage("response", p.ServerKey, redactedDec), redactedDec), false
@@ -556,10 +556,10 @@ func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 		if res.Total > 0 {
 			out = []byte(res.Text)
 			if p.Ledger != nil {
-				_, _ = p.Ledger.Append("mcp:redact:"+p.ServerKey, policy.Decision{
+				p.Ledger.Record(os.Stderr, "mcp:redact:"+p.ServerKey, policy.Decision{
 					Action:  policy.ActionAllow,
 					Command: fmt.Sprintf("redacted %d secret(s) in MCP server response", res.Total),
-				}, 0, nil)
+				}, 0, nil, "")
 			}
 		}
 	}
@@ -868,18 +868,7 @@ func isMutatingMCPTool(name string) bool {
 	return false
 }
 
-func redactDecision(dec policy.Decision) policy.Decision {
-	out := dec
-	if len(dec.Findings) > 0 {
-		out.Findings = make([]policy.Finding, len(dec.Findings))
-		for i, f := range dec.Findings {
-			f.Reason = redact.Text(f.Reason).Text
-			f.Command = redact.Text(f.Command).Text
-			out.Findings[i] = f
-		}
-	}
-	return out
-}
+func redactDecision(dec policy.Decision) policy.Decision { return dec.ForOutput() }
 
 func encodePolicyError(id json.RawMessage, code int, msg string, dec policy.Decision) []byte {
 	cleanMsg := redact.Text(msg).Text

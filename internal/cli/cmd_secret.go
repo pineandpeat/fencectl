@@ -25,10 +25,15 @@ func runSecret(args []string) int {
 		value := fs.String("value", "", "secret value (omit or pass --value-stdin to read securely from stdin)")
 		valueStdin := fs.Bool("value-stdin", false, "read secret value from stdin")
 		vaultDir := fs.String("vault-dir", "", "override encrypted vault directory (default ~/.fencectl)")
-		if err := fs.Parse(args[1:]); err != nil {
+		// Accept both documented name-first and flag-first invocations.
+		options := args[1:]
+		if len(options) > 0 && !strings.HasPrefix(options[0], "-") {
+			options = append(append([]string{}, options[1:]...), options[0])
+		}
+		if err := fs.Parse(options); err != nil {
 			return 2
 		}
-		if fs.NArg() < 1 {
+		if fs.NArg() != 1 || (*valueStdin && *value != "") {
 			fmt.Fprintln(os.Stderr, "usage: fencectl secret set <name> --env GITHUB_TOKEN --host api.github.com [--value-stdin]")
 			return 2
 		}

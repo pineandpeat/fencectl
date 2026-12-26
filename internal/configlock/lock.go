@@ -58,9 +58,16 @@ func Snapshot(rootDir string) (*Lockfile, error) {
 	}
 
 	var entries []Entry
+	root, err := os.Lstat(absRoot)
+	if err != nil {
+		return nil, err
+	}
+	if !root.IsDir() {
+		return nil, fmt.Errorf("expected directory: %s", absRoot)
+	}
 	err = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return nil
+			return walkErr
 		}
 		rel, err := filepath.Rel(absRoot, path)
 		if err != nil || rel == "." {
@@ -80,6 +87,9 @@ func Snapshot(rootDir string) (*Lockfile, error) {
 			return nil
 		}
 
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("non-regular tracked config: %s", relSlash)
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err

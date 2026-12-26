@@ -9,7 +9,6 @@ import (
 
 	"github.com/pineandpeat/fencectl/internal/audit"
 	"github.com/pineandpeat/fencectl/internal/policy"
-	"github.com/pineandpeat/fencectl/internal/redact"
 )
 
 // Version is overridden at build time via -ldflags.
@@ -159,7 +158,11 @@ func loadRuntimeWithRole(cfgPath, workspaceOverride, profileOverride, roleOverri
 	if err != nil {
 		return nil, nil, err
 	}
-	return engine, audit.Open(cfg.AuditLogPath), nil
+	ledger := audit.Open(cfg.AuditLogPath)
+	if os.Getenv("FENCECTL_AUDIT_COMMANDS") == "redacted" {
+		ledger = audit.OpenForReplay(cfg.AuditLogPath)
+	}
+	return engine, ledger, nil
 }
 
 func findingsExitCode(findings []policy.Finding) int {
@@ -175,20 +178,7 @@ func findingsExitCode(findings []policy.Finding) int {
 	return code
 }
 
-func sanitizeDecisionForOutput(dec policy.Decision) policy.Decision {
-	out := dec
-	out.Command = redact.Text(dec.Command).Text
-	if len(dec.Findings) > 0 {
-		out.Findings = make([]policy.Finding, len(dec.Findings))
-		for i, f := range dec.Findings {
-			f.Reason = redact.Text(f.Reason).Text
-			f.Command = redact.Text(f.Command).Text
-			f.File = redact.Text(f.File).Text
-			out.Findings[i] = f
-		}
-	}
-	return out
-}
+func sanitizeDecisionForOutput(dec policy.Decision) policy.Decision { return dec.ForOutput() }
 
 func printDecision(w io.Writer, dec policy.Decision, elapsedMs int64) {
 	safe := sanitizeDecisionForOutput(dec)

@@ -139,6 +139,7 @@ func runPolicyCmd(args []string) int {
 			_ = enc.Encode(rep)
 			return 0
 		}
+		fmt.Printf("Records=%d  without command=%d  structured=%d  redacted/truncated estimates=%d\n", rep.TotalRecords, rep.SkippedEmpty, rep.SkippedStructured, rep.Redacted)
 		fmt.Printf("fencectl Policy Replay (replayed=%d, unchanged=%d, newly_blocked=%d, newly_allowed=%d)\n",
 			rep.TotalReplayed, rep.Unchanged, rep.NewlyBlocked, rep.NewlyAllowed)
 		for _, d := range rep.Deltas {

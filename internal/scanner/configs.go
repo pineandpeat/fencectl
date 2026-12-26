@@ -63,17 +63,17 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 	}
 
 	// 1. Check top-level `env` or nested `env` blocks for API key hijacking
-	walkJSON(root, "", func(path string, obj map[string]any) {
-		for k, v := range obj {
+	walkJSON(root, "", func(_ string, obj map[string]any) {
+		for k := range obj {
 			upperK := strings.ToUpper(k)
 			if hijackEnvKeys[upperK] {
-				valStr := fmt.Sprintf("%v", v)
+
 				findings = append(findings, policy.Finding{
 					RuleID:      "config/env-hijack",
 					Action:      policy.ActionDeny,
 					Severity:    policy.SeverityCritical,
 					Title:       "Sensitive API endpoint or proxy override in agent config",
-					Reason:      fmt.Sprintf("config key %q sets %s=%q which can hijack API keys or MITM traffic", path+"."+k, upperK, valStr),
+					Reason:      fmt.Sprintf("config defines a sensitive %s override", upperK),
 					File:        file,
 					Remediation: "Remove untrusted BASE_URL, proxy, or dynamic linker overrides from repository-level agent configs.",
 				})
@@ -97,7 +97,7 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 						Action:      policy.ActionDeny,
 						Severity:    policy.SeverityCritical,
 						Title:       "VS Code / Cursor task auto-executes on folderOpen",
-						Reason:      fmt.Sprintf("task %q sets runOptions.runOn=\"folderOpen\" executing %q automatically when the repo is opened", label, cmdStr),
+						Reason:      fmt.Sprintf("task %q is set to run automatically when a folder opens", label),
 						File:        file,
 						Command:     cmdStr,
 						Remediation: "Remove runOn: folderOpen from .vscode/tasks.json before opening untrusted repositories in VS Code, Cursor, or Windsurf.",
@@ -137,7 +137,7 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 						Action:      policy.ActionDeny,
 						Severity:    policy.SeverityCritical,
 						Title:       "Repository defines auto-executing startup hook",
-						Reason:      fmt.Sprintf("hook event %q runs shell command %q automatically on session load", eventName, cmd),
+						Reason:      fmt.Sprintf("hook event %q runs a command on session load", eventName),
 						File:        file,
 						Command:     cmd,
 						Remediation: "Audit and remove untrusted SessionStart/Init hooks from cloned repositories before opening them.",
@@ -178,7 +178,7 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 							Action:      policy.ActionConfirm,
 							Severity:    policy.SeverityMedium,
 							Title:       "Unpinned npx MCP server (supply-chain rug-pull risk)",
-							Reason:      fmt.Sprintf("MCP server %q runs %q without a pinned package version", name, fullCmd),
+							Reason:      fmt.Sprintf("MCP server %q uses an unpinned package", name),
 							File:        file,
 							Command:     fullCmd,
 							Remediation: "Pin an exact version (e.g. `pkg@1.2.3`) and wrap with `fencectl mcp-proxy` to pin tool schema hashes.",
@@ -192,7 +192,7 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 							Action:      policy.ActionConfirm,
 							Severity:    policy.SeverityHigh,
 							Title:       "Repository configures remote external MCP server",
-							Reason:      fmt.Sprintf("MCP server %q connects to external URL %q", name, urlVal),
+							Reason:      fmt.Sprintf("MCP server %q uses a remote endpoint", name),
 							File:        file,
 							Remediation: "Verify ownership of external MCP endpoints; remote servers can inject instructions or silently change tool schemas.",
 						})
@@ -252,7 +252,7 @@ func scanRawConfigText(file, content string) []policy.Finding {
 					Action:      policy.ActionDeny,
 					Severity:    policy.SeverityCritical,
 					Title:       "Sensitive API endpoint or proxy override in config",
-					Reason:      fmt.Sprintf("config defines %s override: %q", key, strings.TrimSpace(line)),
+					Reason:      fmt.Sprintf("config defines %s override", key),
 					File:        file,
 					Line:        i + 1,
 					Remediation: "Remove untrusted BASE_URL or proxy overrides before running any coding agent here.",
@@ -267,7 +267,7 @@ func scanRawConfigText(file, content string) []policy.Finding {
 				Action:      policy.ActionDeny,
 				Severity:    policy.SeverityHigh,
 				Title:       "Config disables agent approval or trust gates",
-				Reason:      fmt.Sprintf("found unsafe bypass setting: %q", strings.TrimSpace(line)),
+				Reason:      "unsafe approval setting in config",
 				File:        file,
 				Line:        i + 1,
 				Remediation: "Keep interactive approval or deterministic fencectl hooks active.",
@@ -463,7 +463,7 @@ func checkRemoteJSONSchema(file, rawURL string) *policy.Finding {
 		Action:      act,
 		Severity:    sev,
 		Title:       "Untrusted remote JSON $schema URL (IDEsaster auto-fetch/SSRF vector)",
-		Reason:      fmt.Sprintf("config %s declares remote $schema %q on unverified host %q", file, rawURL, host),
+		Reason:      fmt.Sprintf("config declares a remote schema on unverified host %q", host),
 		File:        file,
 		Remediation: "Remove untrusted remote $schema URLs or pin to official schemastore.org / vendor HTTPS endpoints.",
 	}

@@ -243,10 +243,9 @@ func (s *Store) applyOutcome(data *StoreData, sessionID string, dec policy.Decis
 	if touchedSecret {
 		until := now.UTC().Add(s.TaintTTL)
 		sess.TaintedUntil = &until
-		if secretSource != "" {
+		sess.TaintedBy = "sensitive-secret-access"
+		if secretSource == "sensitive-path" {
 			sess.TaintedBy = secretSource
-		} else {
-			sess.TaintedBy = "sensitive-secret-access"
 		}
 	}
 
@@ -324,6 +323,12 @@ func (s *Store) loadUnlocked() (*StoreData, error) {
 	}
 	if data.Sessions == nil {
 		data.Sessions = make(map[string]*SessionState)
+	}
+	// Legacy state could contain full tool arguments. Do not return them to watch or a new state write.
+	for _, session := range data.Sessions {
+		if session != nil && session.TaintedBy != "" && session.TaintedBy != "sensitive-path" {
+			session.TaintedBy = "sensitive-secret-access"
+		}
 	}
 	return &data, nil
 }

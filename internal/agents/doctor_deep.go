@@ -174,6 +174,7 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 		score = 0
 	}
 
+	rep.Findings = policy.PublicFindings(rep.Findings)
 	rep.Score = score
 	rep.Grade = scoreToGrade(score)
 

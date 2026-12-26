@@ -57,7 +57,7 @@ var patterns = []secretPattern{
 	},
 	{
 		name:  "secret-param",
-		regex: regexp.MustCompile(`(?i)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|password)\s*[:=]\s*["']?[A-Za-z0-9._/+=-]{12,}["']?`),
+		regex: regexp.MustCompile(`(?i)\b(?:api[_-]?key|token|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|password)\s*[:=]\s*["']?[A-Za-z0-9._/+=-]{12,}["']?`),
 	},
 }
 

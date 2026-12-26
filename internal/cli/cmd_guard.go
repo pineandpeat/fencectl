@@ -30,10 +30,17 @@ func runScan(args []string) int {
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	asJSON := fs.Bool("json", false, "emit JSON output")
 	asSARIF := fs.Bool("sarif", false, "emit SARIF 2.1.0 output")
+	if len(args) > 1 && !strings.HasPrefix(args[0], "-") {
+		args = append(append([]string{}, args[1:]...), args[0])
+	}
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
+	if fs.NArg() > 1 || (*asJSON && *asSARIF) {
+		fmt.Fprintln(os.Stderr, "usage: fencectl scan [--json|--sarif] [dir]")
+		return 2
+	}
 	targetDir := "."
 	if fs.NArg() > 0 {
 		targetDir = fs.Arg(0)
@@ -70,6 +77,7 @@ func runScan(args []string) int {
 		fmt.Printf("fencectl Repo Scan (%dms)\n", elapsedMs)
 		fmt.Printf("  Target         : %s\n", report.RootDir)
 		fmt.Printf("  Files Scanned  : %d\n", report.FilesScanned)
+		fmt.Printf("  Coverage       : %s (selected=%d, skipped=%d)\n", report.Coverage, report.FilesSelected, report.FilesSkipped)
 		if len(report.AgentsDetected) > 0 {
 			fmt.Printf("  Agents Found   : %s\n", strings.Join(report.AgentsDetected, ", "))
 		}
@@ -88,6 +96,10 @@ func runScan(args []string) int {
 		}
 	}
 
+	if report.FilesSkipped > 0 {
+		fmt.Fprintln(os.Stderr, "scan incomplete: selected files could not be checked")
+		return 2
+	}
 	return findingsExitCode(report.Findings)
 }
 
@@ -134,7 +146,7 @@ func runCheck(args []string) int {
 		if isShadow {
 			src = "cli:check:shadow"
 		}
-		_, _ = ledger.Append(src, dec, elapsedMs, nil)
+		ledger.Record(os.Stderr, src, dec, elapsedMs, nil, policy.Resolve(dec.Action, false, isShadow))
 	}
 
 	if *asJSON {
@@ -196,21 +208,9 @@ func runExec(args []string) int {
 	}
 
 	dec := engine.EvaluateCommand(cmdStr)
-	if dec.Action == policy.ActionDeny {
-		_, _ = ledger.Append("cli:exec", dec, 0, nil)
-		printDecision(os.Stderr, dec, 0)
-		return 10
+	if code := authorizeExecution(ledger, "cli:exec", dec, *nonInteractive); code != 0 {
+		return code
 	}
-	if dec.Action == policy.ActionConfirm {
-		printDecision(os.Stderr, dec, 0)
-		if *nonInteractive || !confirmPrompt(os.Stdin, os.Stderr) {
-			dec.Action = policy.ActionDeny
-			_, _ = ledger.Append("cli:exec", dec, 0, nil)
-			fmt.Fprintln(os.Stderr, "fencectl: execution aborted.")
-			return 11
-		}
-	}
-
 	start := time.Now()
 	var outBuf, errBuf bytes.Buffer
 	var stdoutW io.Writer = os.Stdout
@@ -280,7 +280,7 @@ func runExec(args []string) int {
 	if *useSandbox {
 		source = "cli:exec:sandbox"
 	}
-	_, _ = ledger.Append(source, dec, elapsedMs, &exitCode)
+	ledger.Record(os.Stderr, source, dec, elapsedMs, &exitCode, policy.Proceed)
 	return exitCode
 }
 
@@ -299,6 +299,7 @@ func runSandbox(args []string) int {
 	fs.Var(&secretNames, "secret", "specific vault secret name(s) to load with --secret-broker (defaults to all)")
 	vaultDir := fs.String("vault-dir", "", "override encrypted vault directory (default ~/.fencectl)")
 	redactOut := fs.Bool("redact", false, "redact leaked secrets from stdout/stderr")
+	nonInteractive := fs.Bool("non-interactive", false, "stop if a command requires human confirmation")
 	skipAST := fs.Bool("skip-ast", false, "skip pre-execution AST check and enforce OS kernel sandbox only")
 	printProf := fs.Bool("print-profile", false, "print generated OS sandbox profile and exit")
 	if err := fs.Parse(args); err != nil {
@@ -351,10 +352,8 @@ func runSandbox(args []string) int {
 		dec = policy.Decision{Action: policy.ActionAllow, Command: cmdStr}
 	} else {
 		dec = engine.EvaluateCommand(cmdStr)
-		if dec.Action == policy.ActionDeny {
-			_, _ = ledger.Append("cli:sandbox", dec, 0, nil)
-			printDecision(os.Stderr, dec, 0)
-			return 10
+		if code := authorizeExecution(ledger, "cli:sandbox", dec, *nonInteractive); code != 0 {
+			return code
 		}
 	}
 
@@ -384,7 +383,7 @@ func runSandbox(args []string) int {
 		fmt.Fprintf(os.Stderr, "fencectl sandbox error (%s): %v\n", res.Backend, sbErr)
 	}
 	exitCode := res.ExitCode
-	_, _ = ledger.Append("cli:sandbox:"+res.Backend, dec, elapsedMs, &exitCode)
+	ledger.Record(os.Stderr, "cli:sandbox:"+res.Backend, dec, elapsedMs, &exitCode, policy.Proceed)
 	return exitCode
 }
 
@@ -454,6 +453,10 @@ func runMCPProxy(args []string) int {
 	var allowHosts multiStringFlag
 	fs.Var(&allowHosts, "allow-host", "domain allowlist for egress proxy inside sandboxed MCP server (repeatable)")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if !*strictConfirm {
+		fmt.Fprintln(os.Stderr, "fencectl: unattended MCP calls require --strict-confirm")
 		return 2
 	}
 	upstream := fs.Args()

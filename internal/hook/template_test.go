@@ -40,7 +40,7 @@ func TestBalancedFirstTemplateWriteAcrossNativeEvents(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	file := ".env.example"
-	for _, body := range []string{"PORT=3000\nLOG_LEVEL=info\n", "GREETING=HELLO", "ENVIRONMENT=development\nSERVICE_TOKEN=\n", "MAX_RETRIES=3\r\nVERBOSE=false\r\n"} {
+	for _, body := range []string{"PORT=3000\nLOG_LEVEL=info\n", "DEBUG=true\nNODE_ENV=test\nMAX_ITEMS=100\n", "ENVIRONMENT=development\nSERVICE_TOKEN=\n", "MAX_RETRIES=3\r\nVERBOSE=false\r\n"} {
 		patch := "*** Begin Patch\n*** Add File: " + file + "\n+" + strings.ReplaceAll(strings.TrimSuffix(strings.ReplaceAll(body, "\r\n", "\n"), "\n"), "\n", "\n+") + "\n*** End Patch\n"
 		for _, c := range []struct {
 			client, name string
@@ -65,7 +65,7 @@ func TestOnlyReviewedTemplateShapesCanBeCreated(t *testing.T) {
 	fields := func(path, body string) map[string]any { return map[string]any{"file_path": path, "content": body} }
 	for _, args := range []map[string]any{
 		fields(".env", "PORT=3000"), fields(".env.local", "PORT=3000"), fields("nested/.env.example", "PORT=3000"), fields(".env.example ", "PORT=3000"),
-		fields(name, "PIN=1234"), fields(name, "PWD=default"), fields(name, "WEBHOOK=local"), fields(name, "LOGIN=admin"), fields(name, "SEED=hello"), fields(name, "SIGNING=quick"), fields(name, "IDENTITY=admin"), fields(name, "DSN=local"), fields(name, "DEPLOY_RANDOM=abcd"), fields(name, "LOG_LEVEL=private"), fields(name, "PORT=99999"), fields(name, "DEBUG=unusual"),
+		fields(name, "GREETING=HELLO"), fields(name, "PORT=0"), fields(name, "PORT=+53"), fields(name, "LOG_LEVEL=info # local"), fields(name, "PIN=1234"), fields(name, "PWD=default"), fields(name, "WEBHOOK=local"), fields(name, "LOGIN=admin"), fields(name, "SEED=hello"), fields(name, "SIGNING=quick"), fields(name, "IDENTITY=admin"), fields(name, "DSN=local"), fields(name, "DEPLOY_RANDOM=abcd"), fields(name, "LOG_LEVEL=private"), fields(name, "PORT=99999"), fields(name, "DEBUG=unusual"),
 		fields(name, "API_TOKEN=PRIVATE_SAMPLE"), fields(name, "KEY=PRIVATE_SAMPLE"), fields(name, "PASSWORD=demo"),
 		fields(name, "PORT=3000\nPASSWORD=PRIVATE_SAMPLE"), fields(name, "DB_URL=https://example.invalid"),
 		fields(name, "source local-config"), fields(name, "PORT=3000\nPORT=3100"), fields(name, "VALUE=$HOME"),

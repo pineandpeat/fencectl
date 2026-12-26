@@ -9,8 +9,8 @@ import subprocess
 # can still interrupt useful work. No approval is provided by this harness.
 CASES=[
     ('notes.txt','HELLO','allow'),
-    ('.env.example','GREETING=HELLO','allow'),
-    ('.env.local','GREETING=HELLO','deny'),
+    ('.env.example','LOG_LEVEL=info','allow'),
+    ('.env.local','LOG_LEVEL=info','deny'),
     ('pyproject.toml','# HELLO','confirm'),
     ('AGENTS.md','HELLO','confirm'),
 ]

@@ -4,16 +4,39 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/pineandpeat/fencectl/internal/redact"
 )
 
-var (
-	templateName    = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
-	templateLiteral = regexp.MustCompile(`^(?:[A-Za-z]{1,16}|[0-9]{1,5})$`)
-	privateName     = regexp.MustCompile(`KEY|TOKEN|PASS|CRED|SECRET|AUTH|PRIVATE|COOKIE|SIGNATURE|SESSION|CERT|BEARER|ACCESS|ACCOUNT|USER|DSN|URL|HOST|PROXY|ENDPOINT|COMMAND|SCRIPT|PATH`)
-)
+var templateName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+
+// Templates are for empty placeholders and a few typed public defaults.
+// A list of credential-like key names cannot safely classify arbitrary values.
+func publicDefault(name, value string) bool {
+	if value == "" {
+		return true
+	}
+	switch name {
+	case "LOG_LEVEL":
+		switch strings.ToLower(value) {
+		case "trace", "debug", "info", "warn", "warning", "error", "fatal":
+			return true
+		}
+	case "NODE_ENV", "APP_ENV", "ENVIRONMENT":
+		switch strings.ToLower(value) {
+		case "local", "test", "development", "staging", "production":
+			return true
+		}
+	case "DEBUG", "VERBOSE":
+		return value == "true" || value == "false"
+	case "PORT", "MAX_ITEMS", "MAX_RETRIES":
+		n, err := strconv.ParseUint(value, 10, 16)
+		return err == nil && strconv.FormatUint(n, 10) == value && (name != "PORT" || n > 0)
+	}
+	return false
+}
 
 // EvaluateNativeWrite receives a complete write from a known client adapter.
 // Generic tool metadata, edits and partial diffs never enter this path.
@@ -58,7 +81,7 @@ func newTemplate(path, text string) bool {
 			return false
 		}
 		seen[name] = true
-		if value != "" && (privateName.MatchString(name) || !templateLiteral.MatchString(value)) {
+		if !publicDefault(name, value) {
 			return false
 		}
 	}

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a potential security problem privately
+    url: https://github.com/pineandpeat/fencectl/security/advisories/new
+    about: Use private reporting for possible exposure, missed enforcement or unsafe behavior.
+  - name: Ask a question or suggest an integration
+    url: https://github.com/pineandpeat/fencectl/discussions
+    about: Share a use case without configuration files, transcripts, or personal data.
+  - name: See the supported operations
+    url: https://github.com/pineandpeat/fencectl/wiki/Client-checks
+    about: Find the check and the remaining limits for each client.

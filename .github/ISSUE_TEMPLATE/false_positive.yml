@@ -1,18 +1,35 @@
-name: False Positive Report
-description: Report a benign command, config, or diff that fencectl incorrectly blocked
-labels: ["false-positive"]
+name: Ordinary work interrupted
+description: Help reproduce a false positive using an invented example.
+labels: ["bug"]
 body:
-  - type: textarea
-    id: input
+  - type: markdown
     attributes:
-      label: Benign Input
-      placeholder: |
-        fencectl check --json '...'
+      value: |
+        **This is a public issue.** Keep reports synthetic. Never paste a private command, transcript or audit file.
+        Use [private reporting](https://github.com/pineandpeat/fencectl/security/advisories/new) for a missed restriction or exposed data.
+  - type: input
+    id: setup
+    attributes:
+      label: Versions and policy
+      description: Include OS, fencectl version or commit, client version, policy profile, role and mode.
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Rule ID and decision if known
+      placeholder: "Rule ID, confirm or deny, and whether the action completed"
+  - type: textarea
+    id: example
+    attributes:
+      label: Harmless task in a disposable project
+      description: Give the smallest made-up example that reproduces this interruption. Which part was legitimate?
     validations:
       required: true
   - type: textarea
-    id: output
+    id: result
     attributes:
-      label: Actual fencectl Output
+      label: What did the client do?
+      description: Separate the displayed warning, any approval prompt and the actual file or Git result.
     validations:
       required: true

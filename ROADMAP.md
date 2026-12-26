@@ -1,5 +1,17 @@
 # Roadmap
 
+[Public board](https://github.com/users/pineandpeat/projects/6) · [Current milestone](https://github.com/pineandpeat/fencectl/milestone/17) · [Release history](https://github.com/pineandpeat/fencectl/milestones?state=closed)
+
+The board tracks five pieces of release evidence. Check the issue for the latest state.
+
+| Evidence | What counts |
+| --- | --- |
+| [Coverage and missing paths](https://github.com/pineandpeat/fencectl/issues/11) | Reproducible counts and a failing threshold on a clean runner |
+| [Client scope](https://github.com/pineandpeat/fencectl/issues/15) | Each supported route has a defined boundary, a test and a rollback procedure |
+| [Signed-in clients](https://github.com/pineandpeat/fencectl/issues/12) | A private cloud session with a native control, an allowed task, a denial and a rollback |
+| [Independent reproduction](https://github.com/pineandpeat/fencectl/issues/13) | A separate maintainer reproduces the workflow without coaching |
+| [Two-client pilot](https://github.com/pineandpeat/fencectl/issues/14) | Seven days of voluntary use with interruption and removal results |
+
 ## First users
 
 A team already using more than one coding client needs to know which actions were checked in a particular session. The first workflow is a read-only review in a disposable repository followed by a reviewed change and a Git gate. The operator should be able to reproduce a denial, inspect its reason and remove the integration without losing existing settings.
@@ -14,6 +26,6 @@ A team already using more than one coding client needs to know which actions wer
 
 ## Product validation
 
-Recruit developers using at least two clients. Observe setup without coaching, time to a first verified decision, normal tasks interrupted, useful incremental interventions, successful removal and voluntary continued use. Ask for sanitized counts and reasons. Keep command history local by default. Compare the same tasks with native client permissions and other tools. Revisit the value of each check when the native host already handles it.
+Use the [pilot procedure and recording sheet](docs/PILOT.md) with developers using at least two clients. Observe setup without coaching, time to a first verified decision, normal tasks interrupted, useful incremental interventions, successful removal and voluntary continued use. Ask for sanitized counts and reasons. Keep command history local by default. Compare the same tasks with native client permissions and other tools. Revisit the value of each check when the native host already handles it.
 
 Hold new adapters and defenses until existing integrations meet their stated scope. Retire instructions for discontinued products. New claims need an implementation owner, a runnable test and evidence from the relevant host. Use the [requirements map](docs/SECURITY_REQUIREMENTS.md) for review.

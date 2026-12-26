@@ -1,9 +1,13 @@
-## Summary
+## User-visible change
 
-- What does this PR change or add?
+Describe the affected command or client, expected outcome, migration needs and how to undo the change. Link the relevant issue or test.
 
-## Security & Regression Checklist
+## Evidence
 
-- [ ] Added unit / adversarial regression tests (`internal/policy/policy_test.go`, `internal/scanner/scan_test.go`, etc.)
-- [ ] Preserves fail-closed semantics (invalid/malformed input never defaults to `allow`)
-- [ ] `go vet ./...` and `go test -v -race ./...` pass locally
+- [ ] I reproduced the original behavior in a disposable project and checked an ordinary control.
+- [ ] I recorded the build, operating system, test command or CI run, and the result. I listed any untested paths.
+- [ ] For a client change I distinguished a protocol fixture from a real client, and reported whether a tool actually ran.
+- [ ] For a persistent change I checked existing user settings, failure recovery and removal.
+- [ ] I removed private paths, credentials, raw logs, account identifiers and transcripts.
+
+Mark irrelevant checks as inapplicable. Use the [private reporting channel](https://github.com/pineandpeat/fencectl/security/advisories/new) for undisclosed security problems.

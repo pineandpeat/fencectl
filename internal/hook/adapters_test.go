@@ -30,8 +30,8 @@ func TestMultiAgentHookAdapters(t *testing.T) {
 		}
 	})
 
-	t.Run("codex/gemini BeforeTool exit 2 block", func(t *testing.T) {
-		for _, dialect := range []string{"codex", "gemini", "antigravity", "cursor"} {
+	t.Run("Codex and Gemini exit 2 block", func(t *testing.T) {
+		for _, dialect := range []string{"codex", "gemini"} {
 			var out, errBuf bytes.Buffer
 			code := Handle(dialect, strings.NewReader(`{"tool":"bash","arguments":{"command":"rm -r -f /"}}`), &out, &errBuf, engine, nil)
 			if code != 2 {

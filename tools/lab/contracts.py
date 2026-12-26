@@ -183,7 +183,7 @@ class Contracts(unittest.TestCase):
 
     def test_vendor_decisions(self):
         for client, data, key in [
-                ('antigravity', {'toolCall':{'name':'write_file','args':{'TargetFile':'marker.txt'}}},'decision'),
+                ('antigravity', {'toolCall':{'name':'write_file','args':{'Path':'marker.txt','Content':'HELLO'}}},'decision'),
                 ('cursor', {'tool_name':'Write','tool_input':{'file_path':'marker.txt'}},'permission')]:
             with self.subTest(client=client):
                 enforce = self.call('hook',client,'--role','readonly',stdin=json.dumps(data))
@@ -192,6 +192,13 @@ class Contracts(unittest.TestCase):
                 self.assertEqual(json.loads(shadow.stdout)[key],'allow')
                 bad = self.call('hook',client,stdin='{')
                 self.assertEqual(json.loads(bad.stdout)[key],'deny')
+
+    def test_failed_policy_load_uses_client_deny_shape(self):
+        (self.project/'.fencectl.yaml').write_text('role: [unfinished')
+        for client, key in [('cursor','permission'),('antigravity','decision')]:
+            p = self.call('hook',client,stdin='{}')
+            self.assertEqual(json.loads(p.stdout)[key],'deny')
+            self.assertEqual(json.loads(self.call('hook',client,'--shadow',stdin='{}').stdout)[key],'allow')
 
     def test_invalid_shell_payload_has_no_allow(self):
         for payload in ['null', '{}', '{"tool_name":"Bash","tool_input":{}}']:

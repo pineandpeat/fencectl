@@ -33,6 +33,9 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 	if homeDir == "" {
 		homeDir, _ = os.UserHomeDir()
 	}
+	if root, err := filepath.EvalSymlinks(homeDir); err == nil {
+		homeDir = root
+	}
 	if engine == nil {
 		engine, _ = policy.NewEngine(policy.DefaultConfig())
 	}

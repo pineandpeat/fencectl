@@ -418,8 +418,7 @@ func runHook(args []string) int {
 	}
 	engine, ledger, err := loadRuntimeWithRole(*cfgPath, *workspace, *profile, *role)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		return 2
+		return hook.ConfigurationError(agent, os.Stdout, os.Stderr, *shadow)
 	}
 	if *shadow {
 		engine.Config().Mode = "shadow"

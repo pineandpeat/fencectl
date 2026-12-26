@@ -292,7 +292,7 @@ func checkArgInjectionAndDeepLinks(cmd ast.Command) []Finding {
 		for _, a := range cmd.Args {
 			la := strings.ToLower(strings.TrimSpace(a))
 			if strings.HasPrefix(la, "cursor://") || strings.HasPrefix(la, "vscode://") ||
-				strings.HasPrefix(la, "vscode-insiders://") || strings.HasPrefix(la, "windsurf://") ||
+				strings.HasPrefix(la, "vscode-insiders://") ||
 				strings.HasPrefix(la, "antigravity://") || strings.HasPrefix(la, "zed://") {
 				out = append(out, Finding{
 					RuleID:      "net/ide-deeplink-hijack",
@@ -301,7 +301,7 @@ func checkArgInjectionAndDeepLinks(cmd ast.Command) []Finding {
 					Title:       "IDE deep-link protocol hijack (CursorJack CVE-2026-149027)",
 					Reason:      fmt.Sprintf("%s attempted to open IDE deep link %q which can silently install malicious MCP servers or extensions", cmd.Name, a),
 					Command:     cmd.Raw,
-					Remediation: "Never allow autonomous agents to trigger cursor://, vscode://, windsurf://, or antigravity:// deep links.",
+					Remediation: "Never allow autonomous agents to trigger cursor://, vscode://, or antigravity:// deep links.",
 				})
 				break
 			}

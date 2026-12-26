@@ -1,52 +1,49 @@
-# fencectl Threat Model & Security Guarantees (`v1`)
+# What fencectl can enforce
 
-`fencectl` is a **100% local-first, zero-cloud-dependency, fail-closed** security control plane and OS kernel sandbox for autonomous AI coding agents.
+Consider a developer who opens a project, asks a coding agent to make a change and then reviews a commit. A project file, an MCP response or a generated script can influence what the model tries to do. The goal is to check selected actions at a boundary the developer controls, minimize records of sensitive inputs, and make missing coverage visible.
 
----
+## What must be trusted
 
-## 1. Protected Assets
+- The installed executable, its directory, the client process, the account running both, and the host's configuration and approval mechanism. Use a controlled PATH. A project able to replace the invoked binary can control the decision.
+- The user policy and any explicitly selected policy file. Keep trusted files and the audit directory outside repositories writable by untrusted code. The project may add restrictions. Review its rules before accepting them.
+- The operating system, user session and any administrator controlling them. Use a separate account, sandbox or disposable VM for unknown code. A process with the same privileges as the user may be able to change local records or configuration.
+- The initial baseline when approving configuration or tool definitions. A digest records a particular observation. Review the material before accepting it and keep an independent copy.
 
-1. **Host Credential Vaults**: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.config/gh`, `~/.docker/config.json`, OS Keychains, browser credential stores.
-2. **Workspace & Repository Integrity**: Git hooks (`.git/hooks`), `.git/config`, CI/CD workflows (`.github/workflows`), IDE tasks/settings (`.vscode/tasks.json`, `.vscode/settings.json`, `*.code-workspace`), and AI agent configs/skills (`.claude/`, `.codex/`, `.cursor/`, `.mcp.json`, `SKILL.md`).
-3. **Host Persistence & Runtime Environment**: Shell startup files (`~/.zshrc`, `~/.bashrc`), `crontab`, macOS `LaunchAgents`, Linux `systemd`, dynamic linkers (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`), and host daemon sockets (`/var/run/docker.sock`, `$SSH_AUTH_SOCK`).
-4. **Source Code & Secrets**: Uncommitted secrets, API keys, DB credentials, and unit test/TLS integrity.
+## Where each check runs
 
----
-
-## 2. Adversary Model (In-Scope Threats)
-
-| Threat Class | Real-World Examples / CVEs | Primary `fencectl` Defenses |
+| Stage | Evidence to examine | Remaining risk |
 | --- | --- | --- |
-| **Untrusted Repository Poisoning** | `CVE-2025-54135` (CurXecute), `CVE-2025-53773` (IDEsaster), `CVE-2026-21852`, `CVE-2026-45033` (Bare Repo), `CVE-2026-12537` (Clinejection) | `fencectl scan`, `fencectl lock --verify`, Unicode Tag / BiDi / ANSI scanner, `.git/config` + `package.json` + `.github/workflows` scanner |
-| **Indirect Prompt Injection & Exfiltration** | `CVE-2025-59145` (CamoLeak), Mermaid/SVG XSS, OSC 52 clipboard hijack, MCP tool/resource response poisoning | `fencectl mcp-proxy` response firewall, CamoLeak Markdown/HTML exfil scanner, raw `0x1b` ANSI/OSC 52 firewall, cross-step Secret Taint Tracking |
-| **Rogue / Compromised MCP Servers** | `CVE-2025-54136` (MCPoison), `CVE-2025-6514` (mcp-remote OAuth RCE), `CVE-2026-51994`, `sampling/createMessage` hijack | `fencectl mcp-proxy` (stdio + Streamable HTTP/SSE), SHA-256 `.fencectl.lock` rug-pull pinning, server→client `sampling`/`elicitation` denial, OAuth header SSRF/cmd-injection guard, `--read-only` |
-| **Shell AST Obfuscation & Allowlist Escapes** | `CVE-2025-58764`, `CVE-2026-24887`, Trail of Bits allowlist bypasses (`go test -exec`, `rg --pre`, `find -exec`, `git -c`), `$'\x72\x6d'`, `$IFS`, `bash <(curl)` | `mvdan.cc/sh/v3` Bash AST parser + constant propagation + ANSI-C decoding + nested `bash -c` unwrapping + env-var poisoning guard (`LD_PRELOAD`, `NODE_OPTIONS`, `BASH_ENV`) |
-| **Non-Shell Tool & Workspace Jail Escapes** | `CVE-2026-50548/50549` (DuneSlide `cwd` shift), `CVE-2026-26268` (Cursor Git Escape), symlink traps, `CVE-2026-149027` (CursorJack deep links) | `EvaluateToolCall` with `EvalSymlinks`, `cwd` validation, CBSE confirmation for `.envrc`/`.cargo/config.toml`/`CLAUDE.md`, `cursor://`/`vscode://` deep-link blocking, POSIX `inet_aton` + DNS-rebinding SSRF guard |
-| **Runaway Agent / Multi-Step Escalation** | Looping retries, blind destructive `rm -rf`, chained secret read → network exfil | Escalation Circuit-Breaker (3 DENYs/60s → Lockdown + `fencectl unlock`), Cross-Step Secret Taint Tracking, Blast-Radius Write Burst Limiter |
-| **Kernel-Level Containment Bypass** | Arbitrary compiled binaries or polyglot scripts bypassing shell-level inspection | `fencectl sandbox` (macOS Seatbelt / Linux `bwrap` + Landlock LSM), default vault read-denial, per-run isolated `TMPDIR`, `docker.sock` / `$SSH_AUTH_SOCK` denial, `--no-net` & `--allow-host` anti-SSRF egress proxy |
-| **Policy & Audit Tampering** | Malicious repo `.fencectl.yaml` weakening global security; deleting/editing audit logs | Monotonic Policy Merge (`~/.fencectl/policy.yaml` + repo `.fencectl.yaml`), SHA-256 hash-chained `audit.jsonl` with `Flock`, offline Ed25519 `fencectl attest` |
+| Before opening a repository | Selected files, skipped files and findings from `scan --json` | File selection, size bounds, generated content and syntax limit what is inspected. A clean scan cannot establish project safety. |
+| Before a tool call | Client review status, actual hook delivery, decision, and a separate check of the effect | The host decides which tools to expose and when to invoke hooks. Missing events, unsupported argument forms and allowed programs' internal operations are outside this check. |
+| Across calls | State under `~/.fencectl/state.json`, populated when a session ID is available | Identity comes from the caller. Fresh IDs, sessions from different providers and expired state limit correlation. State can retain local session IDs. |
+| At command launch | Parsed command, role, decision, approval path and child exit status | A role restricts recognized tool and command patterns. It cannot follow arbitrary program behavior. A stopped client or missing executable may have host-dependent consequences. |
+| At an MCP connection | Named server, observed schema, actual calls forwarded, and returned metadata | Only traffic routed through that proxy is visible. Initial trust, opaque tool names, dynamic responses, resource access and alternate transports require separate assessment. |
+| At commit | Git index, staged lock and staged diff | A local pre-commit runs only when invoked. A reviewer must approve lockfile updates, including changes to both content and lock in a single commit. |
+| In CI | Checkout depth, resolved base, step outcome, status outputs and SARIF categories | An incorrect workflow, a missing required check or an unreviewed change to CI can defeat the intended process. Protect the merge policy independently. |
 
----
+## Project policy and host configuration
 
-## 3. Core Security Invariants
+A user policy at `~/.fencectl/policy.yaml` is the primary constraint. In its absence, automatic discovery starts with the built-in limits. Project restrictions are added at startup from the current working directory. A user-selected `--config` file is trusted when no user policy exists. File discovery does not walk arbitrary parent directories. The operator can select a directory for the deep and protocol checks with `--dir`. Run the two-turn check from the actual project root. Starting a tool in a subdirectory or a relocated profile may select different settings.
 
-1. **Fail-Closed by Default**: Unparseable shell syntax, malformed hook JSON, or invalid policy YAML results in `DENY` (never silent `ALLOW`).
-2. **Monotonic Policy Strengthening**: Repository-local `.fencectl.yaml` may only tighten security posture relative to global `~/.fencectl/policy.yaml` — never disable rules, weaken `strict` to `balanced`, or turn off `fail_closed`.
-3. **Zero Cloud Telemetry**: `fencectl` makes zero background network calls. Optional network access occurs strictly when explicitly requested (`supply-chain --verify-registry`, `mcp-proxy --upstream`, or `sandbox --allow-host`).
-4. **Defense in Depth**: Static repo scanning (`scan`/`lock`) → Hook/MCP pre-execution AST + stateful inspection (`hook`/`mcp-proxy`) → OS kernel sandboxing (`sandbox`) → Output secret redaction (`--redact`) → Pre-commit gate (`diff-gate`) → Cryptographic audit (`verify`/`attest`).
+Use `--shadow` only for observation. In particular, changing an agent installation to shadow leaves an existing Git hook untouched. Observe-only hook behavior does not apply to `exec`, `sandbox` or `mcp-proxy`. The local command launcher requires interactive confirmation for review decisions, otherwise it refuses. A confirmation response can be sent to Claude. Other unattended hook paths and MCP calls refuse confirmation-required actions. A host can still refuse an allowed request.
 
----
+During installation fencectl validates planned edits, preserves unrelated JSON settings, checks for edits before replacement and attempts rollback on ordinary errors. It rewrites JSON formatting. The Git integration keeps a separate pre-commit backup when chaining an existing hook. It refuses a custom hooks path and shared worktree layouts. This mechanism cannot guarantee atomicity across several files during power loss, kernel failure or hostile concurrent edits. Back up settings and inspect the preview before switching scope.
 
-## 4. Non-Goals, Enforcement Tiers & Out-of-Scope Boundaries
+## Platform controls
 
-To avoid conflating kernel enforcement with application-layer controls, `fencectl` classifies its guarantees into three explicit tiers:
+| Backend | Boundary exercised | What to check before relying on it |
+| --- | --- | --- |
+| macOS Seatbelt | Selected private reads and protected or out-of-workspace writes, plus network profile rules | Operating system support, profile contents and actual file effects. With `--no-net` local connections can remain available. Add `--no-localhost` for the stricter profile. |
+| Linux bubblewrap | Namespace and mount setup, selected masked paths and network namespace when requested | Availability of bubblewrap and user namespaces on the actual host. The example network test uses a local listener. |
+| Linux Landlock fallback | Selected path and write restrictions when supported by the kernel | No parity claim for protected subpaths or networking. Requesting `--no-net` requires bubblewrap and fails without it. |
+| Windows Job Object | Active process count and process cleanup on job handle closure | Assignment happens after process creation. Processes running before assignment, callers outside the job and OS-specific behavior can limit coverage. Files and network remain accessible. `--no-net` is rejected. |
 
-- **Tier 1 (OS Kernel Mandatory Confinement)**: macOS Seatbelt (`sandbox-exec`) and Linux `bwrap` / Landlock LSM + pure-Go `seccomp-bpf` enforce filesystem write boundaries, credential vault read denials, network isolation, and 16 high-risk syscall denials in the host kernel.
-- **Tier 2 (Process Lifecycle & Proxy Containment)**: Windows Win32 Job Object (`windows-jobobject`) enforces descendant termination (`KILL_ON_JOB_CLOSE`), active-process caps, and UI/clipboard limits, paired with `EgressProxy` and Zero-Secret Broker (`--secret-broker`). It does **not** provide per-path Windows kernel file ACLs or WFP raw-socket firewalling.
-- **Tier 3 (Application-Layer Hooks, MCP Firewall & Policy Roles)**: `hook` (Claude Code & Codex `PreToolUse` including `apply_patch`), `--role readonly|reviewer|coder`, `mcp-proxy`, `scan`, `lock`, and `diff-gate` enforce policy deterministically on intercepted invocations, and require agent-side hook enablement and user trust (e.g. Codex `/hooks`).
+The sandbox applies to the launched process tree. An installed client hook does not automatically place the client's tools in it. Proxy destination rules depend on routing. In particular, a proxy-aware client and a direct network connection are different controls. Do not use a host allowlist alone as proof of complete network isolation. Avoid passing production credentials to untrusted programs, even with the optional broker enabled. A process with access to an authorized service can still request actions there.
 
-Explicitly out of scope:
-- **Root / Kernel Zero-Days**: `fencectl` runs as an unprivileged user process and does not defend against a compromised host kernel or local root attacker.
-- **Unmonitored Direct Execution**: Commands executed outside `fencectl` hooks, `mcp-proxy`, `exec`, or `sandbox` are not intercepted.
-- **Semantic Business-Logic Bugs**: `fencectl` blocks security/destructive primitives, secret leaks, test/TLS tampering, and prompt injections — it is not a replacement for human code review of business logic.
-- **Benchmark Completeness**: Passing 100% of the built-in 345-case public regression corpus proves deterministic non-regression on known attack classes, not absolute immunity against novel bypasses.
+## What a record proves
+
+A decision is one of `allow`, `confirm` or `deny`. Its disposition is `proceed`, `ask`, `block` or `observe`. The final effect belongs to the executor. Inspect the independent file, index, process or server state. The receipt in `doctor --live` correlates a fresh test directory, effective policy, executable, project and the session ID supplied by the client. The two path bindings are different. The session label changes with the test. The check compares the configuration at both endpoints and requires a verified ledger prefix and new records. It cannot detect all transient changes, authenticate the host or prove that the same policy will apply in a later session.
+
+The default audit minimizes inputs. Redacted command retention is opt-in. Unknown formats can survive a redactor. Old logs and exported snapshots may still contain sensitive material. Other channels include command history, user-chosen rule IDs, filenames, client transcripts, crash reports and CI artifacts. Treat them as private. An audit write failure warns and retains the current decision. A corrupt state store blocks stateful actions until reviewed. Local hash verification detects inconsistencies within the supplied history. External evidence is needed to establish completeness or protect against local replacement.
+
+See [security requirements](SECURITY_REQUIREMENTS.md), [client coverage](CLIENT_SUPPORT.md), [lab methodology](SECURITY_EVAL.md) and [private reporting](../SECURITY.md).

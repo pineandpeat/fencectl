@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/pineandpeat/fencectl/internal/secretbroker"
 )
+
+var errPrivateAddress = errors.New("SSRF blocked: private, loopback or metadata address")
 
 // EgressProxy is a lightweight loopback HTTP/HTTPS CONNECT proxy that enforces a strict
 // domain allowlist with anti-SSRF IP validation (blocking DNS rebinding to loopback,
@@ -31,10 +34,16 @@ type EgressProxy struct {
 	transport *http.Transport
 	conns     map[net.Conn]struct{}
 	wg        sync.WaitGroup
+	closed    bool
 }
 
 // Start binds the proxy on 127.0.0.1:0 and starts serving in the background.
 func (ep *EgressProxy) Start() (string, error) {
+	ep.mu.Lock()
+	defer ep.mu.Unlock()
+	if ep.closed || ep.listener != nil {
+		return "", fmt.Errorf("egress proxy already started or closed")
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", fmt.Errorf("egress proxy listen: %w", err)
@@ -43,12 +52,11 @@ func (ep *EgressProxy) Start() (string, error) {
 		Handler:           ep,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	ep.mu.Lock()
 	ep.listener = ln
 	ep.server = srv
-	ep.transport = &http.Transport{DialContext: ep.safeDialContext}
-	ep.conns = make(map[net.Conn]struct{})
-	ep.mu.Unlock()
+	if ep.transport == nil {
+		ep.transport = &http.Transport{DialContext: ep.safeDialContext}
+	}
 
 	go func() {
 		_ = srv.Serve(ln)
@@ -59,6 +67,7 @@ func (ep *EgressProxy) Start() (string, error) {
 // Close shuts down the egress proxy and tears down all active hijacked CONNECT tunnels.
 func (ep *EgressProxy) Close() error {
 	ep.mu.Lock()
+	ep.closed = true
 	srv := ep.server
 	tr := ep.transport
 	active := make([]net.Conn, 0, len(ep.conns))
@@ -67,43 +76,40 @@ func (ep *EgressProxy) Close() error {
 	}
 	ep.mu.Unlock()
 
+	for _, c := range active {
+		_ = c.Close()
+	}
 	var err error
 	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		err = srv.Shutdown(ctx)
-	}
-	for _, c := range active {
-		_ = c.Close()
+		if err != nil {
+			_ = srv.Close()
+		}
 	}
 	if tr != nil {
 		tr.CloseIdleConnections()
 	}
-	done := make(chan struct{})
-	go func() {
-		ep.wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(1 * time.Second):
-	}
+	ep.wg.Wait()
 	return err
 }
 
-func (ep *EgressProxy) trackConn(c net.Conn) {
+// Commit the pair and register both copies before Close can take a snapshot.
+// A handler between Hijack and registration owns both connections itself.
+func (ep *EgressProxy) registerTunnel(client, target net.Conn) bool {
 	ep.mu.Lock()
+	defer ep.mu.Unlock()
+	if ep.closed {
+		return false
+	}
 	if ep.conns == nil {
 		ep.conns = make(map[net.Conn]struct{})
 	}
-	ep.conns[c] = struct{}{}
-	ep.mu.Unlock()
-}
-
-func (ep *EgressProxy) untrackConn(c net.Conn) {
-	ep.mu.Lock()
-	delete(ep.conns, c)
-	ep.mu.Unlock()
+	ep.conns[client] = struct{}{}
+	ep.conns[target] = struct{}{}
+	ep.wg.Add(2)
+	return true
 }
 
 // IsHostAllowed checks whether host matches at least one entry in AllowedHosts.
@@ -185,33 +191,39 @@ func (ep *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "fencectl: proxy hijacking unsupported", http.StatusInternalServerError)
 		return
 	}
-	clientConn, _, err := hj.Hijack()
+	clientConn, buffered, err := hj.Hijack()
 	if err != nil {
 		_ = targetConn.Close()
 		return
 	}
 
-	_, _ = clientConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
-
-	ep.trackConn(clientConn)
-	ep.trackConn(targetConn)
-	ep.wg.Add(2)
-	go func() {
+	if !ep.registerTunnel(clientConn, targetConn) {
+		_ = clientConn.Close()
+		_ = targetConn.Close()
+		return
+	}
+	closeBoth := sync.OnceFunc(func() {
+		_ = clientConn.Close()
+		_ = targetConn.Close()
+		ep.mu.Lock()
+		delete(ep.conns, clientConn)
+		delete(ep.conns, targetConn)
+		ep.mu.Unlock()
+	})
+	if _, err := io.WriteString(clientConn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+		closeBoth()
+		ep.wg.Done()
+		ep.wg.Done()
+		return
+	}
+	relay := func(dst io.Writer, src io.Reader) {
 		defer ep.wg.Done()
-		defer ep.untrackConn(targetConn)
-		defer ep.untrackConn(clientConn)
-		defer targetConn.Close()
-		defer clientConn.Close()
-		_, _ = io.Copy(targetConn, clientConn)
-	}()
-	go func() {
-		defer ep.wg.Done()
-		defer ep.untrackConn(clientConn)
-		defer ep.untrackConn(targetConn)
-		defer clientConn.Close()
-		defer targetConn.Close()
-		_, _ = io.Copy(clientConn, targetConn)
-	}()
+		defer closeBoth()
+		_, _ = io.Copy(dst, src)
+	}
+	// Hijack can return a reader with application bytes already in its buffer.
+	go relay(targetConn, buffered.Reader)
+	go relay(clientConn, targetConn)
 }
 
 func (ep *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
@@ -268,6 +280,11 @@ func (ep *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ep.mu.Lock()
+	if ep.closed {
+		ep.mu.Unlock()
+		http.Error(w, "fencectl egress proxy: closed", http.StatusServiceUnavailable)
+		return
+	}
 	tr := ep.transport
 	if tr == nil {
 		tr = &http.Transport{DialContext: ep.safeDialContext}
@@ -278,14 +295,28 @@ func (ep *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	resp, err := tr.RoundTrip(outReq)
 	if err != nil {
 		w.Header().Set("X-Fencectl-Blocked", "egress-dial-blocked")
-		http.Error(w, fmt.Sprintf("fencectl egress proxy: %v", err), http.StatusBadGateway)
+		message := "upstream request failed"
+		if errors.Is(err, errPrivateAddress) {
+			message = errPrivateAddress.Error()
+		}
+		http.Error(w, "fencectl egress proxy: "+message, http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 
 	if ep.SecretBroker != nil && ep.SecretBroker.Count() > 0 {
 		const maxBrokerRespBytes = 16 * 1024 * 1024
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBrokerRespBytes))
+		for _, encoding := range resp.Header.Values("Content-Encoding") {
+			if encoding != "" && !strings.EqualFold(strings.TrimSpace(encoding), "identity") {
+				http.Error(w, "fencectl egress proxy: unsupported response encoding", http.StatusBadGateway)
+				return
+			}
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBrokerRespBytes+1))
+		if len(body) > maxBrokerRespBytes {
+			http.Error(w, "fencectl egress proxy: response exceeds broker limit", http.StatusBadGateway)
+			return
+		}
 		if readErr != nil {
 			http.Error(w, "fencectl egress proxy: read upstream response failed", http.StatusBadGateway)
 			return
@@ -323,11 +354,14 @@ func (ep *EgressProxy) safeDialContext(ctx context.Context, network, addr string
 	if err != nil {
 		return nil, fmt.Errorf("resolve %q: %w", host, err)
 	}
+	if len(ips) == 0 {
+		return nil, errors.New("no addresses for target host")
+	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	for _, ipAddr := range ips {
 		ip := ipAddr.IP
 		if !ep.AllowPrivate && isDisallowedEgressIP(ip) {
-			return nil, fmt.Errorf("SSRF blocked: %q resolved to private/loopback/metadata IP %s", host, ip.String())
+			return nil, errPrivateAddress
 		}
 		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 		if dialErr == nil {

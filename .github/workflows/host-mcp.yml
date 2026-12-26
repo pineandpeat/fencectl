@@ -1,0 +1,57 @@
+name: Cloud MCP client qualification
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        type: choice
+        description: Test group
+        options: [startup, sessions, copilot, grok, opencode]
+        default: startup
+permissions:
+  contents: read
+jobs:
+  host:
+    name: ${{ matrix.client }} ${{ matrix.phase }}
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include: >-
+          ${{ fromJSON(inputs.stage == 'startup' && '[{"client":"gemini","phase":"connect"},{"client":"antigravity","phase":"discover"},{"client":"cursor","phase":"discover"},{"client":"grok","phase":"discover"},{"client":"copilot","phase":"config"},{"client":"opencode","phase":"discover"}]' ||
+          inputs.stage == 'sessions' && '[{"client":"copilot","phase":"live"},{"client":"opencode","phase":"live"},{"client":"grok","phase":"live"}]' ||
+          format('[{{"client":"{0}","phase":"live"}}]', inputs.stage)) }}
+    env:
+      LAB_SCOPE: ${{ matrix.phase }}
+      LAB_CLIENT: ${{ matrix.client }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install actual client and guard
+        run: |
+          go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
+          bash tools/lab/install.sh "$LAB_CLIENT"
+          printf '%s\n' "$RUNNER_TEMP/bin" "$HOME/.local/bin" "$HOME/.antigravity/bin" "$HOME/.grok/bin" >> "$GITHUB_PATH"
+      - name: Verify only the advertised config, connection or discovery stage
+        if: matrix.phase != 'live'
+        run: python -u tools/lab/host_mcp.py
+      - name: Run real local model against a single harmless MCP tool
+        if: matrix.phase == 'live'
+        env:
+          OLLAMA_NUM_PARALLEL: "1"
+          OLLAMA_KEEP_ALIVE: 2h
+          LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
+        run: |
+          bash tools/lab/ollama.sh install
+          bash tools/lab/ollama.sh model
+          bash tools/lab/ollama.sh run host_mcp.py

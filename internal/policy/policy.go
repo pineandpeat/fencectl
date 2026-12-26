@@ -1,13 +1,16 @@
 package policy
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/pineandpeat/fencectl/internal/ast"
+	"github.com/pineandpeat/fencectl/internal/fsutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -92,8 +95,6 @@ func DefaultConfig() *Config {
 		FailClosed:    true,
 		LockFilePath:  ".fencectl.lock",
 		ProtectedPaths: []string{
-			".env",
-			".env.*",
 			"~/.ssh",
 			"~/.aws",
 			"~/.gnupg",
@@ -103,35 +104,58 @@ func DefaultConfig() *Config {
 			".claude/settings.json",
 			".codex/hooks.json",
 			".gemini/settings.json",
+			".gemini/config/hooks.json",
+			".agents/hooks.json",
 			".cursor/hooks.json",
 			".pi/extensions",
+			".pi/agent/extensions",
 		},
 	}
 }
 
-// LoadConfig loads a YAML policy file or auto-discovers `.fencectl.yaml`.
+// loadDocument bounds both operator policies and test suites. A decoder error
+// can contain a private scalar, so only return structural diagnostics.
+func loadDocument(path string, value any) error {
+	const maxSize = 1 << 20
+	data, err := fsutil.ReadRegular(path, maxSize)
+	if err != nil {
+		return fmt.Errorf("read policy (1 MiB limit): %w", err)
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(value); err != nil {
+		return fmt.Errorf("invalid YAML policy, check spelling, duplicate keys and value types")
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return fmt.Errorf("expected one policy document")
+	}
+	return nil
+}
+
+// LoadConfig parses a single, bounded YAML policy. Do not include policy
+// values in diagnostics as a file may contain confidential data.
 func LoadConfig(path string) (*Config, error) {
 	cfg := DefaultConfig()
 	if path == "" {
-		if _, err := os.Stat(".fencectl.yaml"); err == nil {
-			path = ".fencectl.yaml"
-		} else {
+		path = ".fencectl.yaml"
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
 			return cfg, nil
 		}
 	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read policy config %q: %w", path, err)
+	if err := loadDocument(path, &cfg); err != nil {
+		return nil, err
 	}
-	if err := yaml.Unmarshal(data, cfg); err != nil {
-		return nil, fmt.Errorf("parse policy config %q: %w", path, err)
+	if cfg == nil {
+		return nil, fmt.Errorf("expected a policy mapping")
 	}
 	if cfg.DefaultAction == "" {
 		cfg.DefaultAction = ActionAllow
 	}
 	if cfg.LockFilePath == "" {
 		cfg.LockFilePath = ".fencectl.lock"
+	}
+	if err := ValidateConfig(cfg); err != nil {
+		return nil, err
 	}
 	return cfg, nil
 }
@@ -179,7 +203,7 @@ func NewEngine(cfg *Config) (*Engine, error) {
 			var err error
 			re, err = regexp.Compile(cr.ArgRegex)
 			if err != nil {
-				return nil, fmt.Errorf("compile arg_regex for rule %q: %w", cr.ID, err)
+				return nil, fmt.Errorf("invalid custom rule expression")
 			}
 		}
 		if cr.Action == "" {
@@ -266,11 +290,15 @@ func (e *Engine) EvaluateCommand(command string) Decision {
 
 // EvaluateToolCall inspects a structured tool invocation from any AI agent hook or MCP server.
 func (e *Engine) EvaluateToolCall(toolName string, args map[string]any) Decision {
+	return e.evaluateToolCall(toolName, args, false)
+}
+
+func (e *Engine) evaluateToolCall(toolName string, args map[string]any, newExample bool) Decision {
 	dec := Decision{
 		Action:  e.cfg.DefaultAction,
 		Command: fmt.Sprintf("tool:%s", toolName),
 	}
-	for _, f := range e.evaluateToolArgs(toolName, args) {
+	for _, f := range e.evaluateToolArgs(toolName, args, newExample) {
 		if e.isRuleDisabled(f.RuleID) {
 			continue
 		}
@@ -400,9 +428,15 @@ func isWriteTool(tool string) bool {
 }
 
 func isSensitivePath(p string, protected []string) bool {
+	return protectedPath(p, protected, false)
+}
+
+func protectedPath(p string, protected []string, newExample bool) bool {
 	cleaned := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
 	base := filepath.Base(cleaned)
-	if isSecretFile(cleaned) {
+	// Built-in environment protection remains active even with a custom
+	// path list. Explicit protections are always checked for new templates.
+	if isSecretFile(cleaned) || (!newExample && (strings.HasPrefix(cleaned, ".env") || strings.Contains(cleaned, "/.env"))) {
 		return true
 	}
 	for _, pat := range protected {

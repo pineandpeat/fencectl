@@ -25,10 +25,15 @@ func runSecret(args []string) int {
 		value := fs.String("value", "", "secret value (omit or pass --value-stdin to read securely from stdin)")
 		valueStdin := fs.Bool("value-stdin", false, "read secret value from stdin")
 		vaultDir := fs.String("vault-dir", "", "override encrypted vault directory (default ~/.fencectl)")
-		if err := fs.Parse(args[1:]); err != nil {
+		// Accept both documented name-first and flag-first invocations.
+		options := args[1:]
+		if len(options) > 0 && !strings.HasPrefix(options[0], "-") {
+			options = append(append([]string{}, options[1:]...), options[0])
+		}
+		if err := fs.Parse(options); err != nil {
 			return 2
 		}
-		if fs.NArg() < 1 {
+		if fs.NArg() != 1 || (*valueStdin && *value != "") {
 			fmt.Fprintln(os.Stderr, "usage: fencectl secret set <name> --env GITHUB_TOKEN --host api.github.com [--value-stdin]")
 			return 2
 		}
@@ -39,10 +44,15 @@ func runSecret(args []string) int {
 		}
 		val := *value
 		if *valueStdin || val == "" {
-			raw, err := io.ReadAll(os.Stdin)
+			// Permit a text value followed by CRLF without buffering an unbounded stream.
+			raw, err := io.ReadAll(io.LimitReader(os.Stdin, secretbroker.MaxValueBytes+3))
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "read secret from stdin: %v\n", err)
 				return 2
+			}
+			if len(raw) > secretbroker.MaxValueBytes+2 {
+				fmt.Fprintln(os.Stderr, "secret input exceeds 64 KiB plus newline")
+				return 1
 			}
 			val = strings.TrimRight(string(raw), "\r\n")
 		}
@@ -58,7 +68,7 @@ func runSecret(args []string) int {
 		fs := flag.NewFlagSet("secret list", flag.ContinueOnError)
 		vaultDir := fs.String("vault-dir", "", "override encrypted vault directory (default ~/.fencectl)")
 		asJSON := fs.Bool("json", false, "emit JSON metadata (values are never printed)")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 			return 2
 		}
 		v := secretbroker.Open(*vaultDir)
@@ -89,7 +99,7 @@ func runSecret(args []string) int {
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if fs.NArg() < 1 {
+		if fs.NArg() != 1 {
 			fmt.Fprintln(os.Stderr, "usage: fencectl secret rm <name>")
 			return 2
 		}

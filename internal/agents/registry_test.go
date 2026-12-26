@@ -1,15 +1,13 @@
 package agents
 
 import (
-	"os"
-	"path/filepath"
+	"os/exec"
 	"testing"
 )
 
-func TestInstallAllAndDetectProtectedCoverage(t *testing.T) {
+func TestInstallAllOffersConfigurationWithoutClaimingEnforcement(t *testing.T) {
 	dir := t.TempDir()
-	// Create .git so git-hook also installs
-	if err := os.MkdirAll(filepath.Join(dir, ".git", "hooks"), 0o755); err != nil {
+	if err := exec.Command("git", "init", "-q", dir).Run(); err != nil {
 		t.Fatalf("mkdir .git: %v", err)
 	}
 
@@ -27,15 +25,18 @@ func TestInstallAllAndDetectProtectedCoverage(t *testing.T) {
 	}
 
 	infos := DetectAll(t.TempDir(), dir)
-	protected := make(map[string]bool)
+	configured := make(map[string]bool)
 	for _, info := range infos {
-		if info.Protected {
-			protected[info.ID] = true
+		if info.Protected || info.Verified {
+			t.Fatalf("static check overstated protection: %+v", info)
+		}
+		if info.Configured && info.Mode == "enforce" {
+			configured[info.ID] = true
 		}
 	}
 	for _, id := range []string{"claude", "codex", "gemini", "antigravity", "pi", "cursor"} {
-		if !protected[id] {
-			t.Errorf("expected agent %q to show protected=true after install", id)
+		if !configured[id] {
+			t.Errorf("expected agent %q to show configured=true after install", id)
 		}
 	}
 }

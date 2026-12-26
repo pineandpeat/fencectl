@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/pineandpeat/fencectl/internal/audit"
+	"github.com/pineandpeat/fencectl/internal/fsutil"
 	"github.com/pineandpeat/fencectl/internal/monitor"
 	"github.com/pineandpeat/fencectl/internal/state"
+	"github.com/pineandpeat/fencectl/internal/strictjson"
 )
 
 func runWatch(args []string) int {
@@ -23,7 +25,7 @@ func runWatch(args []string) int {
 	limit := fs.Int("limit", 12, "recent events to display")
 	once := fs.Bool("once", false, "render a single frame and exit")
 	noColor := fs.Bool("no-color", false, "disable ANSI colors")
-	if err := fs.Parse(args); err != nil {
+	if !parseOptions(fs, args) {
 		return 2
 	}
 
@@ -51,24 +53,37 @@ func runWatch(args []string) int {
 
 func runUnlock(args []string) int {
 	fs := flag.NewFlagSet("unlock", flag.ContinueOnError)
-	sessionID := fs.String("session", "", "specific session ID to unlock (empty with --all unlocks all)")
-	all := fs.Bool("all", false, "unlock all locked/tainted sessions")
+	var target string
+	var selected, all bool
+	fs.Func("session", "specific session ID to unlock", func(s string) error {
+		if selected || strings.TrimSpace(s) == "" {
+			return fmt.Errorf("specify one nonempty session ID")
+		}
+		target, selected = s, true
+		return nil
+	})
+	fs.BoolFunc("all", "unlock all locked or tainted sessions", func(s string) error {
+		if selected || s != "true" {
+			return fmt.Errorf("choose one session or --all")
+		}
+		selected, all = true, true
+		return nil
+	})
 	statePath := fs.String("state", "", "override path to stateful defense store")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if strings.TrimSpace(*sessionID) == "" && !*all {
-		if fs.NArg() > 0 {
-			*sessionID = fs.Arg(0)
-		} else {
-			*all = true
-		}
+	if !selected && fs.NArg() == 1 {
+		target = fs.Arg(0)
+	} else if fs.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "choose one session or --all")
+		return 2
+	}
+	if strings.TrimSpace(target) == "" && !all {
+		fmt.Fprintln(os.Stderr, "usage: fencectl unlock --session <id> | --all")
+		return 2
 	}
 	store := state.Open(*statePath)
-	target := strings.TrimSpace(*sessionID)
-	if *all {
-		target = ""
-	}
 	cleared, err := store.Unlock(target)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "unlock error: %v\n", err)
@@ -87,7 +102,7 @@ func runAudit(args []string) int {
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	limit := fs.Int("limit", 20, "number of recent entries to display")
 	asJSON := fs.Bool("json", false, "emit JSON output")
-	if err := fs.Parse(args); err != nil {
+	if !parseOptions(fs, args) {
 		return 2
 	}
 
@@ -96,7 +111,7 @@ func runAudit(args []string) int {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
 	}
-	sum, entries, err := ledger.Summarize()
+	sum, recent, err := ledger.SummarizeRecent(*limit)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "audit error: %v\n", err)
 		return 1
@@ -105,19 +120,21 @@ func runAudit(args []string) int {
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(map[string]any{"summary": sum, "recent": tailEntries(entries, *limit)})
+		_ = enc.Encode(map[string]any{"summary": sum, "recent": recent})
 		return 0
 	}
 
 	badge := "VALID (SHA-256 chain intact)"
-	if !sum.ChainValid {
+	if sum.Total == 0 {
+		badge = "EMPTY (no records to verify)"
+	} else if !sum.ChainValid {
 		badge = "INVALID (TAMPERING DETECTED)"
 	}
 	fmt.Printf("fencectl Audit Summary\n")
 	fmt.Printf("  Integrity : %s\n", badge)
 	fmt.Printf("  Total     : %d  (allow=%d, confirm=%d, deny=%d)\n", sum.Total, sum.Allowed, sum.Confirmed, sum.Denied)
+	fmt.Printf("  Instructions : %s\n", sum.ByDisposition)
 
-	recent := tailEntries(entries, *limit)
 	if len(recent) > 0 {
 		fmt.Printf("\nRecent Decisions (last %d):\n", len(recent))
 		for _, e := range recent {
@@ -125,7 +142,7 @@ func runAudit(args []string) int {
 			if len(ts) >= 19 {
 				ts = ts[:19]
 			}
-			fmt.Printf("  #%d [%s] %-7s (%s) %s\n", e.Seq, ts, strings.ToUpper(string(e.Action)), e.Source, truncate(e.Command, 80))
+			fmt.Printf("  #%d [%s] %-7s (%s) %s\n", e.Seq, ts, strings.ToUpper(string(e.Action)), e.Source, e.Disposition)
 		}
 	}
 	return 0
@@ -135,17 +152,35 @@ func runAttest(args []string) int {
 	fs := flag.NewFlagSet("attest", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	keyDir := fs.String("key-dir", "", "directory storing Ed25519 signing.key/signing.pub (default ~/.fencectl/keys)")
-	outPath := fs.String("out", "", "write signed attestation JSON to file (defaults to stdout)")
+	outPath := fs.String("out", "", "write signed attestation to a new file (defaults to stdout, no overwrite)")
 	verifyPath := fs.String("verify", "", "verify an existing signed attestation JSON file offline")
 	pubKeyPath := fs.String("pubkey", "", "trusted Ed25519 public key file (signing.pub) to pin verification against")
-	if err := fs.Parse(args); err != nil {
+	if !parseOptions(fs, args) {
 		return 2
 	}
 
-	if strings.TrimSpace(*verifyPath) != "" {
-		raw, err := os.ReadFile(*verifyPath)
+	verify := strings.TrimSpace(*verifyPath) != ""
+	invalid := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "verify", "pubkey":
+			invalid = invalid || !verify || strings.TrimSpace(f.Value.String()) == ""
+		default:
+			invalid = invalid || verify
+		}
+	})
+	if invalid {
+		fmt.Fprintln(os.Stderr, "choose attest [--config path] [--key-dir dir] [--out file] or attest --verify file [--pubkey file]")
+		return 2
+	}
+	if verify {
+		raw, err := fsutil.ReadRegular(*verifyPath, 1<<20)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "read attestation %q: %v\n", *verifyPath, err)
+			return 2
+		}
+		if _, err := strictjson.Decode(raw); err != nil {
+			fmt.Fprintln(os.Stderr, "expected one unambiguous attestation JSON object")
 			return 2
 		}
 		var att audit.Attestation
@@ -197,21 +232,24 @@ func runAttest(args []string) int {
 	}
 	encoded = append(encoded, '\n')
 	if strings.TrimSpace(*outPath) != "" {
-		if err := os.WriteFile(*outPath, encoded, 0o644); err != nil {
+		if err := fsutil.WriteNew(*outPath, encoded, 0o600); err != nil {
 			fmt.Fprintf(os.Stderr, "write attestation: %v\n", err)
 			return 1
 		}
 		fmt.Printf("Wrote Ed25519 signed audit attestation (%d entries) to %s\n", att.Payload.EntriesCount, *outPath)
 		return 0
 	}
-	_, _ = os.Stdout.Write(encoded)
+	if _, err := os.Stdout.Write(encoded); err != nil {
+		fmt.Fprintf(os.Stderr, "write attestation: %v\n", err)
+		return 1
+	}
 	return 0
 }
 
 func runVerify(args []string) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
-	if err := fs.Parse(args); err != nil {
+	if !parseOptions(fs, args) {
 		return 2
 	}
 	_, ledger, err := loadRuntime(*cfgPath, "", "")

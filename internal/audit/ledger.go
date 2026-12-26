@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,34 +23,37 @@ import (
 const (
 	genesisHash        = "0000000000000000000000000000000000000000000000000000000000000000"
 	maxAuditCmdBytes   = 8192
-	maxAuditReasonLen  = 2048
+	maxLabelBytes      = 128
 	maxAuditFindings   = 64
 	tailReadWindowSize = 256 * 1024
 )
 
 // Entry is a single tamper-evident record in the JSONL audit ledger.
 type Entry struct {
-	Seq        int64            `json:"seq"`
-	Timestamp  string           `json:"timestamp"`
-	Source     string           `json:"source"`
-	Command    string           `json:"command"`
-	Action     policy.Action    `json:"action"`
-	Findings   []policy.Finding `json:"findings,omitempty"`
-	DurationMs int64            `json:"duration_ms,omitempty"`
-	ExitCode   *int             `json:"exit_code,omitempty"`
-	PrevHash   string           `json:"prev_hash"`
-	Hash       string           `json:"hash"`
+	Seq         int64              `json:"seq"`
+	Timestamp   string             `json:"timestamp"`
+	Source      string             `json:"source"`
+	Command     string             `json:"command"`
+	Action      policy.Action      `json:"action"`
+	Findings    []policy.Finding   `json:"findings,omitempty"`
+	DurationMs  int64              `json:"duration_ms,omitempty"`
+	ExitCode    *int               `json:"exit_code,omitempty"`
+	Disposition policy.Disposition `json:"disposition,omitempty"`
+	Probe       string             `json:"probe,omitempty"`
+	PrevHash    string             `json:"prev_hash"`
+	Hash        string             `json:"hash"`
 }
 
 // Summary aggregates statistics over the audit ledger.
 type Summary struct {
-	Total      int            `json:"total"`
-	Allowed    int            `json:"allowed"`
-	Confirmed  int            `json:"confirmed"`
-	Denied     int            `json:"denied"`
-	ByRule     map[string]int `json:"by_rule"`
-	BySource   map[string]int `json:"by_source"`
-	ChainValid bool           `json:"chain_valid"`
+	Total         int            `json:"total"`
+	Allowed       int            `json:"allowed"`
+	Confirmed     int            `json:"confirmed"`
+	Denied        int            `json:"denied"`
+	ByRule        map[string]int `json:"by_rule"`
+	BySource      map[string]int `json:"by_source"`
+	ByDisposition Instructions   `json:"by_disposition"`
+	ChainValid    bool           `json:"chain_valid"`
 }
 
 var pathLocks sync.Map
@@ -65,7 +69,18 @@ func getPathMutex(path string) *sync.Mutex {
 
 // Ledger manages an append-only, SHA-256 hash-chained JSONL audit log.
 type Ledger struct {
-	path string
+	path           string
+	retainCommands bool
+	probe          string
+}
+
+// WithProbe adds an optional, per-challenge correlation tag to a copy.
+// Never retain the marker command, even when normal replay is enabled.
+func (l *Ledger) WithProbe(tag string) *Ledger {
+	if tag == "" {
+		return l
+	}
+	return &Ledger{path: l.path, probe: tag}
 }
 
 // DefaultPath returns ~/.fencectl/audit.jsonl.
@@ -85,8 +100,51 @@ func Open(path string) *Ledger {
 	return &Ledger{path: path}
 }
 
+// OpenForReplay explicitly opts into retaining redacted commands. Findings
+// always omit parameters, paths and input-derived descriptions.
+func OpenForReplay(path string) *Ledger {
+	l := Open(path)
+	l.retainCommands = true
+	return l
+}
+
+// Record reports missing evidence without writing user data into error logs.
+func (l *Ledger) Record(w io.Writer, source string, dec policy.Decision, duration int64, exit *int, effect policy.Disposition) {
+	if _, err := l.appendEntry(source, dec, duration, exit, effect); err != nil {
+		fmt.Fprintln(w, "fencectl warning: audit incomplete (could not persist decision)")
+	}
+}
+
+func sourceLabel(source string) string {
+	source = capString(redact.Printable(redact.Text(source).Text), maxLabelBytes)
+	if strings.HasPrefix(source, "mcp:") {
+		fields := strings.SplitN(source, ":", 3)
+		return strings.Join(fields[:2], ":")
+	}
+	if strings.HasPrefix(source, "hook:") {
+		parts := strings.Split(source, ":")
+		start := 2
+		if len(parts) > 1 && parts[1] == "shadow" {
+			start++
+		}
+		if len(parts) > start {
+			switch strings.ToLower(parts[start]) {
+			case "bash", "shell", "read", "write", "edit", "multiedit", "webfetch", "apply_patch", "exec_command", "run_shell_command", "run_command", "write_file", "edit_file", "read_file", "replace", "web_fetch", "read_url_content", "invalid":
+			default:
+				parts[start] = "other"
+			}
+			return strings.Join(parts[:start+1], ":")
+		}
+	}
+	return source
+}
+
 // Append writes a new hash-chained entry to disk safely across concurrent goroutines and processes.
 func (l *Ledger) Append(source string, dec policy.Decision, durationMs int64, exitCode *int) (Entry, error) {
+	return l.appendEntry(source, dec, durationMs, exitCode, "")
+}
+
+func (l *Ledger) appendEntry(source string, dec policy.Decision, durationMs int64, exitCode *int, effect policy.Disposition) (Entry, error) {
 	pm := getPathMutex(l.path)
 	pm.Lock()
 	defer pm.Unlock()
@@ -101,27 +159,30 @@ func (l *Ledger) Append(source string, dec policy.Decision, durationMs int64, ex
 	}
 	defer unlock()
 
-	seq, prevHash, err := l.tailState()
+	seq, prevHash, separate, err := l.tailState()
 	if err != nil {
 		return Entry{}, err
 	}
 
-	// Redact secrets by default before writing to audit.jsonl so the audit ledger never
-	// becomes a plaintext credential store, while preserving command syntax for `policy replay`.
-	cleanCmd := redact.Text(dec.Command).Text
-	boundedCmd := capString(cleanCmd, maxAuditCmdBytes)
+	var boundedCmd string
+	if l.retainCommands {
+		boundedCmd = capString(redact.Text(dec.Command).Text, maxAuditCmdBytes)
+	}
 	boundedFindings := capAndSortFindings(dec.Findings)
+	source = sourceLabel(source)
 
 	entry := Entry{
-		Seq:        seq + 1,
-		Timestamp:  time.Now().UTC().Format(time.RFC3339Nano),
-		Source:     source,
-		Command:    boundedCmd,
-		Action:     dec.Action,
-		Findings:   boundedFindings,
-		DurationMs: durationMs,
-		ExitCode:   exitCode,
-		PrevHash:   prevHash,
+		Probe:       l.probe,
+		Seq:         seq + 1,
+		Timestamp:   time.Now().UTC().Format(time.RFC3339Nano),
+		Source:      source,
+		Disposition: effect,
+		Command:     boundedCmd,
+		Action:      dec.Action,
+		Findings:    boundedFindings,
+		DurationMs:  durationMs,
+		ExitCode:    exitCode,
+		PrevHash:    prevHash,
 	}
 	h, err := computeHash(entry)
 	if err != nil {
@@ -134,180 +195,187 @@ func (l *Ledger) Append(source string, dec policy.Decision, durationMs int64, ex
 		return Entry{}, fmt.Errorf("marshal audit entry: %w", err)
 	}
 
+	if separate {
+		line = append([]byte{'\n'}, line...)
+	}
 	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return Entry{}, fmt.Errorf("open audit ledger: %w", err)
 	}
-	defer f.Close()
-
 	if _, err := f.Write(append(line, '\n')); err != nil {
+		_ = f.Close()
 		return Entry{}, fmt.Errorf("write audit entry: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return Entry{}, fmt.Errorf("close audit entry: %w", err)
 	}
 	return entry, nil
 }
 
-// ReadAll loads all entries from the ledger.
-func (l *Ledger) ReadAll() ([]Entry, error) {
+// scan parses one record at a time. A visitor sees the original, private
+// values so verification always runs before any redaction.
+func (l *Ledger) scan(visit func(Entry)) error {
 	f, err := os.Open(l.path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return nil
 		}
-		return nil, fmt.Errorf("open audit ledger: %w", err)
+		return fmt.Errorf("open audit ledger: %w", err)
 	}
 	defer f.Close()
 
-	var entries []Entry
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	lineNo := 0
 	for scanner.Scan() {
 		lineNo++
-		text := scanner.Text()
-		if text == "" {
+		line := scanner.Bytes()
+		if len(line) == 0 {
 			continue
 		}
 		var e Entry
-		if err := json.Unmarshal([]byte(text), &e); err != nil {
-			return nil, fmt.Errorf("corrupt audit entry at line %d: %w", lineNo, err)
+		if err := json.Unmarshal(line, &e); err != nil {
+			return fmt.Errorf("corrupt audit entry at line %d: %w", lineNo, err)
 		}
-		entries = append(entries, e)
+		visit(e)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scan audit ledger: %w", err)
+		return fmt.Errorf("scan audit ledger: %w", err)
+	}
+	return nil
+}
+
+// ReadAll returns all records, including any opt-in command text.
+func (l *Ledger) ReadAll() ([]Entry, error) {
+	var entries []Entry
+	if err := l.scan(func(e Entry) { entries = append(entries, e) }); err != nil {
+		return nil, err
 	}
 	return entries, nil
 }
 
-// Verify checks the cryptographic integrity of every record in the ledger.
+// A reader can still display aggregate counts after a verification failure.
+// Keep the first failure and the number of verified records in the prefix.
+type chainCheck struct {
+	valid int
+	prev  string
+	err   error
+}
+
+func (c *chainCheck) add(e Entry) {
+	if c.err != nil {
+		return
+	}
+	if c.valid == 0 {
+		c.prev = genesisHash
+	}
+	if e.Seq != int64(c.valid+1) {
+		c.err = fmt.Errorf("sequence gap at record %d: expected seq %d, got %d", c.valid+1, c.valid+1, e.Seq)
+		return
+	}
+	if e.PrevHash != c.prev {
+		c.err = fmt.Errorf("broken hash chain at seq %d: previous hash does not match", e.Seq)
+		return
+	}
+	expected, err := computeHash(e)
+	if err != nil || e.Hash != expected {
+		c.err = fmt.Errorf("tampered record at seq %d: hash mismatch", e.Seq)
+		return
+	}
+	c.valid++
+	c.prev = e.Hash
+}
+
+// Verify checks every record and reports the size of the verified prefix.
 func (l *Ledger) Verify() (int, error) {
-	entries, err := l.ReadAll()
+	cp, err := l.Checkpoint()
+	return cp.count, err
+}
+
+// VerifiedEntries reads a single snapshot for internal processing. It may
+// contain opt-in commands. Export only a sanitized summary or replay delta.
+func (l *Ledger) VerifiedEntries() ([]Entry, error) {
+	var entries []Entry
+	var check chainCheck
+	err := l.scan(func(e Entry) {
+		check.add(e)
+		if check.err == nil {
+			entries = append(entries, e)
+		}
+	})
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return verifyEntries(entries)
+	if check.err != nil {
+		return nil, check.err
+	}
+	return entries, nil
 }
 
-func verifyEntries(entries []Entry) (int, error) {
-	expectedPrev := genesisHash
-	for i, e := range entries {
-		if e.Seq != int64(i+1) {
-			return i, fmt.Errorf("sequence gap at record %d: expected seq %d, got %d", i+1, i+1, e.Seq)
-		}
-		if e.PrevHash != expectedPrev {
-			return i, fmt.Errorf("broken hash chain at seq %d: expected prev_hash %s, got %s", e.Seq, expectedPrev, e.PrevHash)
-		}
-		expectedHash, err := computeHash(e)
-		if err != nil || e.Hash != expectedHash {
-			return i, fmt.Errorf("tampered record at seq %d: hash mismatch", e.Seq)
-		}
-		expectedPrev = e.Hash
-	}
-	return len(entries), nil
-}
-
-// Summarize computes aggregate counts and verifies the chain in a single pass.
-func (l *Ledger) Summarize() (Summary, []Entry, error) {
-	entries, err := l.ReadAll()
-	if err != nil {
-		return Summary{}, nil, err
-	}
-	sum := Summary{
-		Total:      len(entries),
-		ByRule:     make(map[string]int),
-		BySource:   make(map[string]int),
-		ChainValid: true,
-	}
-	if _, verifyErr := verifyEntries(entries); verifyErr != nil {
-		sum.ChainValid = false
-	}
-	for _, e := range entries {
-		sum.BySource[e.Source]++
-		switch e.Action {
-		case policy.ActionAllow:
-			sum.Allowed++
-		case policy.ActionConfirm:
-			sum.Confirmed++
-		case policy.ActionDeny:
-			sum.Denied++
-		}
-		for _, f := range e.Findings {
-			sum.ByRule[f.RuleID]++
-		}
-	}
-	return sum, entries, nil
-}
-
-// tailState reads only the final line from disk in O(1) time instead of parsing the entire ledger.
-func (l *Ledger) tailState() (int64, string, error) {
+// Read only the final record during appends. Preserve a partially written
+// record for inspection. A complete record that only lacks its trailing LF
+// can be separated safely from the next record in the same append.
+func (l *Ledger) tailState() (int64, string, bool, error) {
 	f, err := os.Open(l.path)
+	if os.IsNotExist(err) {
+		return 0, genesisHash, false, nil
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			return 0, genesisHash, nil
-		}
-		return 0, "", err
+		return 0, "", false, err
 	}
 	defer f.Close()
-
 	info, err := f.Stat()
 	if err != nil {
-		return 0, "", err
+		return 0, "", false, err
 	}
 	size := info.Size()
 	if size == 0 {
-		return 0, genesisHash, nil
+		return 0, genesisHash, false, nil
 	}
-
-	window := int64(tailReadWindowSize)
-	if window > size {
-		window = size
-	}
+	window := min(int64(tailReadWindowSize), size)
 	buf := make([]byte, window)
-	if _, err := f.ReadAt(buf, size-window); err != nil && err != io.EOF {
-		return 0, "", err
+	if _, err := f.ReadAt(buf, size-window); err != nil {
+		return 0, "", false, err
 	}
-
+	separator := buf[len(buf)-1] != '\n'
 	trimmed := bytes.TrimRight(buf, "\r\n")
-	if len(trimmed) == 0 {
-		return 0, genesisHash, nil
-	}
-	lastNL := bytes.LastIndexByte(trimmed, '\n')
-	if lastNL >= 0 {
-		lastLine := trimmed[lastNL+1:]
-		var last Entry
-		if err := json.Unmarshal(lastLine, &last); err == nil {
-			return last.Seq, last.Hash, nil
+	i := bytes.LastIndexByte(trimmed, '\n')
+	var last Entry
+	if i < 0 && size > window {
+		// The tail includes only part of an unusually long line.
+		entries, err := l.ReadAll()
+		if err != nil {
+			return 0, "", false, err
 		}
-	} else if window == size {
-		var last Entry
-		if err := json.Unmarshal(trimmed, &last); err == nil {
-			return last.Seq, last.Hash, nil
+		if len(entries) == 0 {
+			return 0, genesisHash, separator, nil
 		}
+		last = entries[len(entries)-1]
+	} else if len(trimmed) == 0 {
+		return 0, genesisHash, separator, nil
+	} else if err := json.Unmarshal(trimmed[i+1:], &last); err != nil {
+		return 0, "", false, fmt.Errorf("incomplete audit record")
 	}
-
-	// Fallback for unusually large final line exceeding tailReadWindowSize.
-	entries, err := l.ReadAll()
-	if err != nil {
-		return 0, "", err
+	hash, err := computeHash(last)
+	if err != nil || hash != last.Hash || last.Seq < 1 {
+		return 0, "", false, fmt.Errorf("invalid final audit record")
 	}
-	if len(entries) == 0 {
-		return 0, genesisHash, nil
-	}
-	last := entries[len(entries)-1]
-	return last.Seq, last.Hash, nil
+	return last.Seq, last.Hash, separator, nil
 }
 
 func computeHash(e Entry) (string, error) {
 	canonical := Entry{
-		Seq:        e.Seq,
-		Timestamp:  e.Timestamp,
-		Source:     e.Source,
-		Command:    e.Command,
-		Action:     e.Action,
-		Findings:   e.Findings,
-		DurationMs: e.DurationMs,
-		ExitCode:   e.ExitCode,
-		PrevHash:   e.PrevHash,
+		Probe:       e.Probe,
+		Seq:         e.Seq,
+		Timestamp:   e.Timestamp,
+		Source:      e.Source,
+		Disposition: e.Disposition,
+		Command:     e.Command,
+		Action:      e.Action,
+		Findings:    e.Findings,
+		DurationMs:  e.DurationMs,
+		ExitCode:    e.ExitCode,
+		PrevHash:    e.PrevHash,
 	}
 	raw, err := json.Marshal(canonical)
 	if err != nil {
@@ -318,10 +386,11 @@ func computeHash(e Entry) (string, error) {
 }
 
 func capString(s string, maxLen int) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
 	if len(s) <= maxLen {
 		return s
 	}
-	return s[:maxLen] + "...(truncated)"
+	return redact.Prefix(s, maxLen) + "...(truncated)"
 }
 
 func capAndSortFindings(in []policy.Finding) []policy.Finding {
@@ -335,19 +404,10 @@ func capAndSortFindings(in []policy.Finding) []policy.Finding {
 	out := make([]policy.Finding, n)
 	for i := 0; i < n; i++ {
 		f := in[i]
-		f.Reason = capString(redact.Text(f.Reason).Text, maxAuditReasonLen)
-		f.Command = capString(redact.Text(f.Command).Text, maxAuditReasonLen)
-		f.File = redact.Text(f.File).Text
-		out[i] = f
+		out[i] = policy.Finding{RuleID: capString(redact.Printable(redact.Text(f.RuleID).Text), maxLabelBytes), Action: f.Action, Severity: f.Severity}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].RuleID != out[j].RuleID {
-			return out[i].RuleID < out[j].RuleID
-		}
-		if out[i].File != out[j].File {
-			return out[i].File < out[j].File
-		}
-		return out[i].Line < out[j].Line
+		return out[i].RuleID < out[j].RuleID
 	})
 	return out
 }

@@ -1,6 +1,35 @@
 # Changelog
 
-All notable changes to `fencectl` are documented here. See [ROADMAP.md](ROADMAP.md) for the `v1.x` evolution roadmap.
+## Unreleased
+
+These changes apply to source builds. Existing releases and package-manager installations retain their previous behavior.
+
+### Migration
+
+- `unlock` now needs a single session ID or an explicit `--all`. A bare command no longer clears the store. Put flags before the single name in `secret rm`.
+- MCP proxy status omits the upstream URL and shows the effective read-only mode. New unnamed servers use an opaque lock key. A matching legacy pin migrates on the next verified catalog. A mismatch still blocks. Review old lock files and logs for sensitive values. Use a stable, public `--name` when connection arguments change.
+- Verification commands reject unused positional inputs. Use `policy validate --config path`, `policy replay --audit path`, or `verify --config path`. Keep attestation creation flags separate from `attest --verify`.
+- `supply-chain --verify-registry` accepts public names only, including scoped npm names. Omit version tags, private paths and URLs. A missing publication date, redirect or unreadable response returns exit 2. PyPI age uses [Simple Index file upload times](https://docs.pypi.org/api/index-api/) and [normalized project names](https://packaging.python.org/en/latest/specifications/name-normalization/).
+- The supported client list now has ten groups. A configuration lock can report `untracked` entries for paths that are outside the new scope. Review the difference and any controls you still need before refreshing the lock.
+- `attest --out` now requires a new path. Existing keys and bundles are preserved. Verification rejects ambiguous metadata and a mismatched trusted key.
+- A complete native write of a new root `.env.example` under `balanced` may contain empty placeholders and selected typed defaults such as `LOG_LEVEL=info`. Existing templates, partial edits and arbitrary values stay subject to the ordinary checks.
+- Keep explicit arguments to `exec` separate. Policy review preserves spaces within arguments and uses assignment values at the point each command appears. The same launch and audit path now serves both sandbox entry points.
+- Corrupt state, unknown vault versions, duplicate environment assignments and unreadable inputs cause errors. Back up existing data before attempting recovery. A missing vault key does not trigger replacement of the old vault.
+- Review newly reported configuration issues in JSON, JSONC, TOML and YAML. The shared settings catalog covers local overrides and profile locations. Missing and unknown MCP endpoints can make a scan incomplete.
+- Staged checks preserve Git-quoted filenames and lines that begin with `++`. SARIF encodes spaces, Unicode and reserved URI characters so GitHub can locate the affected line.
+- A client tool with a session lock must still be permitted by the current policy. The MCP proxy checks bounded HTTP and event stream messages and terminates when the upstream process exits.
+
+- Preview one client with `install <client> --dry-run`. A global profile honors absolute `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `PI_CODING_AGENT_DIR`. Pi now uses `~/.pi/agent/extensions` by default. Antigravity uses `~/.gemini/config/hooks.json` for a global definition. Reinstall to migrate exact known legacy definitions. A customized hook needs review.
+- Codex tracks `Bash|apply_patch` for `PreToolUse`. Review changed entries in `/hooks`. Configuration alone is never sufficient for a live claim. `doctor --verify` is limited to protocol examples. `doctor --live` requires two fresh operator-directed tests.
+- Project policies discovered automatically can only tighten built-in or user limits. Keep a deliberate shadow choice in `install <client> --shadow` or user settings. Move audit destinations, lock paths and intentional relaxations into trusted configuration. Explicit `--config` is reserved for a reviewed file. Check policy files with `policy validate`. Unknown fields, unsupported modes, invalid custom actions, multiple documents, non-regular files and policies over 1 MiB are rejected.
+- Ordinary audit entries omit commands and detailed arguments. Old records remain on disk. For new opt-in replay data, `FENCECTL_AUDIT_COMMANDS=redacted` retains partially masked commands and carries disclosure risk. Review retention first. Incomplete or inconsistent histories cannot be replayed. Use the reported replay denominator.
+- The monitor and audit output show decisions and recorded instructions separately. The previous gated percentage included observation-only decisions. The JSON summary adds `by_disposition` with `unknown` for missing or unrecognized instructions. Text output identifies an empty ledger and the monitor warns about unreadable session state. Limited views verify the entire history while retaining only recent rows and totals.
+- Noninteractive `fencectl exec` stops when a decision needs approval. A Claude hook can return `ask` to the host. The Codex and Pi integrations stop on `confirm`. Network options on `exec` and local MCP require `--sandbox`. Windows Job Objects do not support `--no-net`. The command fails before launching a child when a requested mode is unsupported.
+- Git hooks use the staged snapshot for configuration lock checks. Existing regular hooks are backed up, chained and restored. Integrate manually with a custom hook manager or linked worktree. Git hooks do not support shadow mode. `install all --shadow` leaves Git hooks unchanged.
+- Linux Landlock keeps setup and process replacement on the same OS thread. The fallback restricts selected filesystem operations. Network isolation requires a capable backend.
+- Scans report `complete`, `incomplete` or `no-targets`. Empty and incomplete global profile inspections are ungraded. The composite Action requires a distinct, available Git base for a diff and emits one SARIF run per completed check. Explicit scan-only usage is supported.
+
+See [client evidence](docs/CLIENT_SUPPORT.md), [security requirements](docs/SECURITY_REQUIREMENTS.md) and [test results](docs/SECURITY_EVAL.md). Older entries below describe historical releases and may contain superseded claims.
 
 ## [v1.3.1] - 2026-12-25 — Real-World Loop Reliability & Independent Audit Fixes
 Focused reliability release addressing all 5 findings from independent security & protocol review (no new defense layers added):
@@ -83,7 +112,7 @@ Focused reliability release addressing all 5 findings from independent security 
 ## [v0.8.0] - 2026-12-25 — Egress Allowlist Proxy, Trail of Bits Arg-Injection & Repo/CI Supply-Chain Scanner
 - **Domain-Allowlist Egress Proxy (`fencectl sandbox --allow-host <domain>`)** ([#4](https://github.com/pineandpeat/fencectl/issues/4)): Built-in loopback HTTP/HTTPS `CONNECT` proxy with wildcard domain matching (`*.npmjs.org`), anti-SSRF dialer (rejecting DNS rebinding to loopback/RFC1918/cloud metadata IPs), Seatbelt kernel raw-socket blocking, and `--no-localhost`.
 - **Trail of Bits Allowlist Argument-Injection Pack** ([#4](https://github.com/pineandpeat/fencectl/issues/4)): Blocks `go test -exec`, `go run -exec`, `rg --pre`, `find -exec <shell/interpreter/net>`, `git -c diff.external`/`filter.*.clean`/`filter.*.smudge`/`merge.*.driver`/`sequence.editor`/`--upload-pack`, and `npm`/`pnpm`/`yarn --script-shell`.
-- **IDE Deep-Link Hijacking Defense (`CursorJack CVE-2026-149027`)**: Blocks `cursor://`, `vscode://`, `vscode-insiders://`, `windsurf://`, `antigravity://`, and `zed://` deep links across both shell commands (`open`/`xdg-open`) and agent fetch tools.
+- **IDE Deep-Link Hijacking Defense (`CursorJack CVE-2026-149027`)**: Blocks `cursor://`, `vscode://`, `vscode-insiders://`, `antigravity://`, and `zed://` deep links across both shell commands (`open`/`xdg-open`) and agent fetch tools.
 - **Repo & CI Supply-Chain Scanner** ([#5](https://github.com/pineandpeat/fencectl/issues/5)):
   - Poisoned `.git/config` execution directives (`core.fsmonitor`, `core.sshCommand`, `core.hooksPath`, `diff.external`, `filter.*`) + nested bare-repo `.git` escape detection (`CVE-2026-45033`).
   - `package.json` lifecycle script (`preinstall`/`install`/`postinstall`/`prepare`) AST analysis.

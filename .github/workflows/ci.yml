@@ -5,27 +5,37 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          go-version: "1.24"
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
       - name: Vet & Race Tests
         run: |
+          go mod verify
+          go mod tidy -diff
           go vet ./...
-          go test -v -race ./...
-      - name: Build, Smoke Test & 100-Case Red-Team Eval
+          go test -race -count=1 ./...
+      - name: Build and run the public regression corpus
         run: |
           go build -o bin/fencectl ./cmd/fencectl
           ./bin/fencectl version
           ./bin/fencectl scan .
           ./bin/fencectl eval
-      - name: Cross-Compile Verification (macOS, Linux, Windows)
-        run: |
-          GOOS=darwin  GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/fencectl
-          GOOS=darwin  GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/fencectl
-          GOOS=linux   GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/fencectl
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/fencectl
+          ./bin/fencectl policy validate --config examples/fencectl.yaml
+          ./bin/fencectl policy test --config examples/fencectl.yaml examples/fencectl.tests.yaml
+      - name: Verify the documented operator workflow in an empty profile
+        run: python3 -I tools/lab/check_sources.py bin/fencectl
+      - name: Dry run the same build and archive checks used for tags
+        run: bash tools/build-archives.sh "0.0.0-lab.${GITHUB_SHA:0:12}" "$RUNNER_TEMP/packages"
+      - name: Validate workflow syntax and embedded shell scripts
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12

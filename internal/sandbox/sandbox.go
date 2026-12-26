@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/pineandpeat/fencectl/internal/clientfiles"
 	"github.com/pineandpeat/fencectl/internal/secretbroker"
 )
 
@@ -68,9 +69,9 @@ var DefaultDenyReadSubpaths = []string{
 	"Library/Application Support/Firefox",
 }
 
-// DefaultProtectedWorkspaceSubpaths lists security control files inside the workspace that
-// sandboxed child processes may read (if needed) but NEVER overwrite.
-var DefaultProtectedWorkspaceSubpaths = []string{
+// DefaultProtectedWorkspaceSubpaths are passed to backends that support
+// read-only paths. Mount-based backends require existing filesystem entries.
+var DefaultProtectedWorkspaceSubpaths = append([]string{
 	".git/hooks",
 	".git/config",
 	".gitmodules",
@@ -78,23 +79,9 @@ var DefaultProtectedWorkspaceSubpaths = []string{
 	".fencectl.yaml",
 	".fencectl.lock",
 	".fencectl.config.lock",
-	".mcp.json",
-	"mcp.json",
-	".claude/settings.json",
-	".claude/settings.local.json",
-	".claude/hooks.json",
-	".codex/hooks.json",
-	".codex/config.toml",
-	".gemini/settings.json",
-	".agents/hooks.json",
-	".cursor/hooks.json",
-	".cursor/mcp.json",
-	".vscode/settings.json",
-	".vscode/tasks.json",
-	".vscode/mcp.json",
-	".roo/mcp.json",
 	".pi/extensions",
-}
+	".pi/agent/extensions",
+}, clientfiles.Paths()...)
 
 // Normalize resolves absolute real paths (evaluating macOS symlinks like /var -> /private/var)
 // and populates hardened default deny-read and protected-write sets.

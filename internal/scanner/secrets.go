@@ -9,11 +9,6 @@ import (
 	"github.com/pineandpeat/fencectl/internal/redact"
 )
 
-var secretPlaceholderHints = []string{
-	"example", "placeholder", "your_", "your-", "<your", "changeme",
-	"replace_me", "replace-me", "dummy", "fake_", "sample", "xxxx", "0000000000", "1111111111", "aaaaaaaaaa",
-}
-
 // ScanAgentFileSecrets detects hardcoded API keys, tokens, private keys, and DB credential URIs
 // inside AI coding agent instruction files (CLAUDE.md, AGENTS.md, SKILL.md) and MCP/hook configs.
 // Reuses internal/redact as the single source of truth for secret patterns.
@@ -26,10 +21,10 @@ func ScanAgentFileSecrets(filePath, content string) []policy.Finding {
 	var out []policy.Finding
 	lines := strings.Split(content, "\n")
 	for i, line := range lines {
-		if strings.TrimSpace(line) == "" || looksLikeSecretPlaceholder(line) {
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		matches := redact.FindMatches(line)
+		matches := redact.FindConfigMatches(line)
 		if len(matches) == 0 {
 			continue
 		}
@@ -49,14 +44,4 @@ func ScanAgentFileSecrets(filePath, content string) []policy.Finding {
 		})
 	}
 	return out
-}
-
-func looksLikeSecretPlaceholder(line string) bool {
-	lower := strings.ToLower(line)
-	for _, hint := range secretPlaceholderHints {
-		if strings.Contains(lower, hint) {
-			return true
-		}
-	}
-	return false
 }

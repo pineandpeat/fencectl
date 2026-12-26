@@ -9,9 +9,9 @@ import (
 	"github.com/pineandpeat/fencectl/internal/policy"
 )
 
-func TestLedgerRedactsSecretsByDefaultAndPreservesReplay(t *testing.T) {
+func TestOptInReplayStillRedactsKnownSecrets(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
-	ledger := Open(path)
+	ledger := OpenForReplay(path)
 
 	fakeOpenAI := "sk-" + "proj-FakeAuditSecretKey9876543210abcdefgh"
 	fakeGitHub := "ghp_" + "FakeAuditGitHubToken1234567890abcdef"

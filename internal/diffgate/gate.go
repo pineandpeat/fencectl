@@ -102,7 +102,7 @@ var addedLineRules = []diffRule{
 	},
 }
 
-var hunkHeaderRe = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+var hunkHeaderRe = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 
 // Report summarizes diff-gate inspection results.
 type Report struct {
@@ -121,30 +121,46 @@ func InspectUnifiedDiff(diffText string) *Report {
 
 	filesSeen := make(map[string]bool)
 	currentFile := ""
-	currentLine := 0
+	currentLine, remaining := 0, 0
 
-	lines := strings.Split(diffText, "\n")
-	for _, raw := range lines {
-		if strings.HasPrefix(raw, "+++ b/") {
-			currentFile = strings.TrimPrefix(raw, "+++ b/")
-			filesSeen[currentFile] = true
+	for _, raw := range strings.Split(diffText, "\n") {
+		if strings.HasPrefix(raw, "diff --git ") {
+			currentFile, currentLine, remaining = "", 0, 0
 			continue
 		}
-		if strings.HasPrefix(raw, "+++ ") && !strings.HasPrefix(raw, "+++ /dev/null") {
-			currentFile = strings.TrimSpace(strings.TrimPrefix(raw, "+++ "))
-			filesSeen[currentFile] = true
+		// "+++ " also occurs in added source lines. Only interpret it as a
+		// path outside the new side of a hunk. Git quotes unusual bytes and
+		// can append a tab after paths containing spaces.
+		if remaining == 0 && strings.HasPrefix(raw, "+++ ") {
+			path, _, _ := strings.Cut(strings.TrimPrefix(raw, "+++ "), "\t")
+			if strings.HasPrefix(path, "\"") {
+				if decoded, err := strconv.Unquote(path); err == nil {
+					path = decoded
+				}
+			}
+			currentFile, currentLine = "", 0
+			if path != "/dev/null" && path != "" {
+				currentFile = strings.TrimPrefix(path, "b/")
+				filesSeen[currentFile] = true
+			}
 			continue
 		}
 		if m := hunkHeaderRe.FindStringSubmatch(raw); m != nil {
 			n, _ := strconv.Atoi(m[1])
-			currentLine = n - 1
+			currentLine, remaining = n-1, 1
+			if m[2] != "" {
+				remaining, _ = strconv.Atoi(m[2])
+			}
 			continue
 		}
-		if strings.HasPrefix(raw, "-") && !strings.HasPrefix(raw, "---") {
+		if !strings.HasPrefix(raw, "+") && !strings.HasPrefix(raw, " ") {
 			continue
 		}
-		if strings.HasPrefix(raw, "+") && !strings.HasPrefix(raw, "+++") {
-			currentLine++
+		currentLine++
+		if remaining > 0 {
+			remaining--
+		}
+		if strings.HasPrefix(raw, "+") {
 			rep.LinesAdded++
 			added := raw[1:]
 
@@ -160,26 +176,18 @@ func InspectUnifiedDiff(diffText string) *Report {
 					continue
 				}
 				if rule.regex.MatchString(added) {
-					preview := strings.TrimSpace(added)
-					if len(preview) > 100 {
-						preview = preview[:97] + "..."
-					}
 					rep.Findings = append(rep.Findings, policy.Finding{
 						RuleID:      rule.id,
 						Action:      rule.action,
 						Severity:    rule.severity,
 						Title:       rule.title,
-						Reason:      fmt.Sprintf("added line matches %s: %q", rule.id, preview),
+						Reason:      "Added line matches " + rule.id + " (source text omitted)",
 						File:        currentFile,
 						Line:        currentLine,
 						Remediation: rule.remediation,
 					})
 				}
 			}
-			continue
-		}
-		if strings.HasPrefix(raw, " ") {
-			currentLine++
 		}
 	}
 
@@ -190,7 +198,7 @@ func InspectUnifiedDiff(diffText string) *Report {
 // RunGitDiff executes `git diff` (staged or against a base ref) with color/ext-diff disabled
 // and inspects the resulting patch.
 func RunGitDiff(dir string, staged bool, baseRef string) (*Report, error) {
-	args := []string{"diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--text"}
+	args := []string{"diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--src-prefix=a/", "--dst-prefix=b/"}
 	if staged {
 		args = append(args, "--cached")
 	} else if baseRef != "" {

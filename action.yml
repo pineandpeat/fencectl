@@ -17,7 +17,7 @@ inputs:
   fail-on-missing-base:
     description: "Fail in 'both' mode if no valid base-ref can be resolved for diff-gate (always fails in 'diff-gate' mode)"
     required: false
-    default: "false"
+    default: "true"
   sarif-file:
     description: "Optional path to write SARIF 2.1.0 report"
     required: false
@@ -35,9 +35,10 @@ runs:
   using: "composite"
   steps:
     - name: Setup Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
       with:
-        go-version: "1.24"
+        go-version: "1.26.0"
+        cache: false
 
     - name: Build fencectl
       shell: bash
@@ -65,7 +66,7 @@ runs:
         case "$MODE" in
           scan|diff-gate|both) ;;
           *)
-            echo "::error::Invalid fencectl action mode '$INPUT_MODE' (expected: scan, diff-gate, or both)"
+            echo "::error::Invalid mode (expected scan, diff-gate or both)"
             exit 1
             ;;
         esac
@@ -73,39 +74,80 @@ runs:
         echo "scan_status=skipped" >> "$GITHUB_OUTPUT"
         echo "diff_gate_status=skipped" >> "$GITHUB_OUTPUT"
 
-        if [ "$MODE" = "scan" ] || [ "$MODE" = "both" ]; then
-          echo "scan_status=ran" >> "$GITHUB_OUTPUT"
-          "$BIN" scan . --sarif > "$SARIF" || { "$BIN" scan .; exit 1; }
-        fi
-
-        if [ "$MODE" = "diff-gate" ] || [ "$MODE" = "both" ]; then
-          RESOLVED_BASE=""
-          if [ -n "$INPUT_BASE_REF" ]; then
-            RESOLVED_BASE="$INPUT_BASE_REF"
-          elif [ -n "$GH_BASE_REF" ] && git rev-parse --verify --quiet "origin/${GH_BASE_REF}^{commit}" >/dev/null 2>&1; then
-            RESOLVED_BASE="origin/${GH_BASE_REF}"
-          elif [ -n "$GH_PR_BASE_SHA" ] && git rev-parse --verify --quiet "${GH_PR_BASE_SHA}^{commit}" >/dev/null 2>&1; then
-            RESOLVED_BASE="$GH_PR_BASE_SHA"
-          elif [ -n "$GH_PUSH_BEFORE" ] && [ "$GH_PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] && git rev-parse --verify --quiet "${GH_PUSH_BEFORE}^{commit}" >/dev/null 2>&1; then
-            RESOLVED_BASE="$GH_PUSH_BEFORE"
+        FAILED=0
+        TEMP_REPORTS="$(mktemp -d)"
+        trap 'rm -rf "$TEMP_REPORTS"' EXIT
+        case "$INPUT_FAIL_ON_MISSING_BASE" in
+          true|false) ;;
+          *) echo "::error::fail-on-missing-base must be true or false"; exit 1 ;;
+        esac
+        run_gate() {
+          local name="$1" status=0
+          shift
+          "$BIN" "$@" > "$TEMP_REPORTS/$name.json" || status=$?
+          echo "$name exited $status"
+          if [ "$status" -ne 0 ]; then FAILED=1; fi
+          if [ "$status" != 0 ] && [ "$status" != 10 ] && [ "$status" != 11 ]; then
+            echo "::error::$name did not complete"
+            return
           fi
-
-          if [ -z "$RESOLVED_BASE" ]; then
-            MSG="fencectl diff-gate could not resolve a valid base git ref (set 'base-ref' or checkout with 'fetch-depth: 0')."
-            if [ "$MODE" = "diff-gate" ] || [ "$INPUT_FAIL_ON_MISSING_BASE" = "true" ]; then
-              echo "::error::${MSG} Refusing to succeed with zero diff checks."
-              exit 1
+          echo "${name}_status=ran" >> "$GITHUB_OUTPUT"
+        }
+        if [ "$MODE" != diff-gate ]; then
+          run_gate scan scan --sarif .
+        fi
+        if [ "$MODE" != scan ]; then
+          BASE="$INPUT_BASE_REF"
+          if [ -z "$BASE" ]; then
+            if [ -n "$GH_PR_BASE_SHA" ]; then
+              BASE="$GH_PR_BASE_SHA"
+            elif [ -n "$GH_BASE_REF" ]; then
+              BASE="origin/$GH_BASE_REF"
+            elif [ "$GH_PUSH_BEFORE" != 0000000000000000000000000000000000000000 ]; then
+              BASE="$GH_PUSH_BEFORE"
             fi
-            echo "::warning::${MSG} diff-gate was explicitly skipped in 'both' mode."
-            exit 0
           fi
-
-          if ! git rev-parse --verify --quiet "${RESOLVED_BASE}^{commit}" >/dev/null 2>&1; then
-            echo "::error::fencectl diff-gate base-ref '${RESOLVED_BASE}' does not exist in git history (use checkout fetch-depth: 0)."
-            exit 1
+          if [ -z "$BASE" ]; then
+            if [ "$MODE" = both ] && [ "$INPUT_FAIL_ON_MISSING_BASE" = false ]; then
+              echo "::warning::Missing comparison base. Only scan was run."
+            else
+              echo "::error::Missing comparison base. Specify base-ref or fetch full history."
+              FAILED=1
+            fi
+          elif ! BASE_SHA="$(git rev-parse --verify --quiet --end-of-options "${BASE}^{commit}")"; then
+            echo "::error::Invalid or unfetched comparison base. Check fetch-depth."
+            FAILED=1
+          elif [ "$BASE_SHA" = "$(git rev-parse HEAD)" ]; then
+            echo "::error::Base resolves to HEAD. Choose the pre-push or PR base commit."
+            FAILED=1
+          else
+            echo "Diff base=$BASE_SHA head=$(git rev-parse HEAD)"
+            git diff --no-ext-diff --no-textconv --shortstat "${BASE_SHA}...HEAD"
+            run_gate diff_gate diff-gate --sarif --base "$BASE_SHA"
           fi
-
-          echo "diff_gate_status=ran" >> "$GITHUB_OUTPUT"
-          echo "Running fencectl diff-gate against base ref: ${RESOLVED_BASE}"
-          "$BIN" diff-gate --base "$RESOLVED_BASE"
         fi
+
+        # One SARIF run per check, with a stable category for code scanning.
+        python3 - "$TEMP_REPORTS" "$SARIF" <<'PY'
+        import json, pathlib, sys
+        folder, target = map(pathlib.Path, sys.argv[1:])
+        merged = {"version": "2.1.0", "runs": []}
+        for path in sorted(folder.glob("*.json")):
+            report = json.loads(path.read_text())
+            if report.get("version") != "2.1.0" or len(report["runs"]) != 1:
+                raise SystemExit("Unexpected SARIF report")
+            run = report["runs"][0]
+            if not isinstance(run["results"], list):
+                raise SystemExit("Missing SARIF results")
+            run["automationDetails"] = {"id": "fencectl/" + path.stem + "/"}
+            merged["runs"].append(run)
+            print(path.stem, len(run["results"]), "findings")
+            for result in run["results"][:50]:
+                print("  ", result["ruleId"], result["level"])
+        if merged["runs"]:
+            tmp = target.with_name(target.name + ".tmp")
+            with tmp.open("x", encoding="utf-8") as output:
+                json.dump(merged, output)
+            tmp.replace(target)
+        PY
+        exit "$FAILED"

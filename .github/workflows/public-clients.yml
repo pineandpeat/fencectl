@@ -1,0 +1,70 @@
+name: Public client and control qualification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    env:
+      LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: a61de9032f288643b5616f08941aca66bf066f9a
+          path: .baseline
+          persist-credentials: false
+      - name: Build both revisions and verify the official release binaries
+        run: |
+          go build -o "$RUNNER_TEMP/fencectl" ./cmd/fencectl
+          (cd .baseline && go build -o "$RUNNER_TEMP/v131" ./cmd/fencectl)
+          python3 -u tools/lab/vendor_release.py dcg
+          python3 -u tools/lab/vendor_release.py openmoat
+      - name: Compare operator tasks in fresh repositories and inspect commit trees
+        run: python3 -u tools/lab/workload.py
+      - name: Same host and identical stdin, without executing fixture commands
+        run: python3 -u tools/lab/baseline.py
+      - name: Compare real Claude Code Write calls in independent profiles
+        run: |
+          npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.358
+          bash tools/lab/ollama.sh install
+          bash tools/lab/ollama.sh model
+          bash tools/lab/ollama.sh run real_comparison.py
+  aider:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Build and install a real client
+        run: |
+          go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
+          bash tools/lab/install.sh aider
+          echo "$RUNNER_TEMP/aider-env/bin" >> "$GITHUB_PATH"
+      - name: Exercise the git gate with a model-authored change in a disposable repository
+        run: |
+          bash tools/lab/ollama.sh install
+          bash tools/lab/ollama.sh model
+          bash tools/lab/ollama.sh run aider_live.py

@@ -14,7 +14,7 @@ type ReplayRecord struct {
 type ReplayDelta struct {
 	Seq            int64  `json:"seq"`
 	Source         string `json:"source"`
-	Command        string `json:"command"`
+	Command        string `json:"command,omitempty"`
 	PreviousAction Action `json:"previous_action"`
 	NewAction      Action `json:"new_action"`
 	RuleIDs        string `json:"rule_ids,omitempty"`
@@ -22,20 +22,32 @@ type ReplayDelta struct {
 
 // ReplayReport summarizes the impact of applying a candidate policy to historical agent activity.
 type ReplayReport struct {
-	TotalReplayed int           `json:"total_replayed"`
-	Unchanged     int           `json:"unchanged"`
-	NewlyBlocked  int           `json:"newly_blocked"`
-	NewlyAllowed  int           `json:"newly_allowed"`
-	Deltas        []ReplayDelta `json:"deltas,omitempty"`
+	TotalRecords      int           `json:"total_records"`
+	SkippedEmpty      int           `json:"skipped_no_command"`
+	SkippedStructured int           `json:"skipped_structured"`
+	Redacted          int           `json:"redacted_estimates"`
+	TotalReplayed     int           `json:"total_replayed"`
+	Unchanged         int           `json:"unchanged"`
+	NewlyBlocked      int           `json:"newly_blocked"`
+	NewlyAllowed      int           `json:"newly_allowed"`
+	Deltas            []ReplayDelta `json:"deltas,omitempty"`
 }
 
 // Replay evaluates historical audit records against engine to preview policy changes safely.
 func Replay(engine *Engine, records []ReplayRecord) ReplayReport {
-	rep := ReplayReport{}
+	rep := ReplayReport{TotalRecords: len(records)}
 	for _, r := range records {
 		cmd := strings.TrimSpace(r.Command)
-		if cmd == "" || strings.HasPrefix(cmd, "tool:") || strings.HasPrefix(cmd, "mcp:") {
+		if cmd == "" {
+			rep.SkippedEmpty++
 			continue
+		}
+		if strings.HasPrefix(cmd, "tool:") || strings.HasPrefix(cmd, "mcp:") || strings.HasPrefix(r.Source, "mcp:") {
+			rep.SkippedStructured++
+			continue
+		}
+		if strings.Contains(cmd, "[REDACTED:") || strings.HasSuffix(cmd, "...(truncated)") {
+			rep.Redacted++
 		}
 		rep.TotalReplayed++
 		dec := engine.EvaluateCommand(cmd)

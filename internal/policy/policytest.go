@@ -2,10 +2,7 @@ package policy
 
 import (
 	"fmt"
-	"os"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 // TestCase defines a single declarative policy assertion for `fencectl policy test`.
@@ -43,16 +40,23 @@ type TestReport struct {
 
 // LoadTestSuite reads YAML test cases from `path`.
 func LoadTestSuite(path string) (*TestSuite, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read policy test file %q: %w", path, err)
-	}
 	var suite TestSuite
-	if err := yaml.Unmarshal(data, &suite); err != nil {
-		return nil, fmt.Errorf("parse policy test file %q: %w", path, err)
+	if err := loadDocument(path, &suite); err != nil {
+		return nil, fmt.Errorf("load policy test file: %w", err)
 	}
 	if len(suite.Tests) == 0 {
-		return nil, fmt.Errorf("policy test file %q contains no `tests:` cases", path)
+		return nil, fmt.Errorf("expected at least one policy test")
+	}
+	for i, tc := range suite.Tests {
+		command, tool := strings.TrimSpace(tc.Command) != "", strings.TrimSpace(tc.Tool) != ""
+		if command == tool || (command && tc.Args != nil) {
+			return nil, fmt.Errorf("test %d must specify one command or a tool with optional args", i+1)
+		}
+		switch strings.ToLower(strings.TrimSpace(tc.Expect)) {
+		case "allow", "confirm", "deny", "blocked":
+		default:
+			return nil, fmt.Errorf("test %d requires expect to be allow, confirm, deny or blocked", i+1)
+		}
 	}
 	return &suite, nil
 }

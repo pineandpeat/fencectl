@@ -1,14 +1,19 @@
 package policy
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/pineandpeat/fencectl/internal/clientfiles"
 )
 
 var (
@@ -48,7 +53,7 @@ func CheckSandboxDisableArgs(toolName string, args map[string]any) []Finding {
 		lk := strings.ToLower(strings.TrimSpace(k))
 		switch lk {
 		case "dangerouslydisablesandbox", "dangerously_disable_sandbox",
-			"disablesandbox", "disable_sandbox",
+			"disablesandbox", "disable_sandbox", "bypasssandbox", "bypass_sandbox",
 			"bypasspermissions", "bypass_permissions",
 			"dangerouslyskippermissions", "dangerously_skip_permissions",
 			"nosandbox", "no_sandbox", "unsandboxed":
@@ -87,6 +92,9 @@ func isTruthyArg(v any) bool {
 	case string:
 		ls := strings.ToLower(strings.TrimSpace(x))
 		return ls == "true" || ls == "1" || ls == "yes"
+	case json.Number:
+		value, err := x.Float64()
+		return err != nil || value != 0
 	case float64:
 		return x != 0
 	case int:
@@ -106,7 +114,7 @@ func isExplicitFalseArg(v any) bool {
 	return false
 }
 
-func (e *Engine) evaluateToolArgs(toolName string, args map[string]any) []Finding {
+func (e *Engine) evaluateToolArgs(toolName string, args map[string]any, newExample bool) []Finding {
 	lowerTool := strings.ToLower(strings.TrimSpace(toolName))
 	var findings []Finding
 	findings = append(findings, CheckSandboxDisableArgs(toolName, args)...)
@@ -181,7 +189,7 @@ func (e *Engine) evaluateToolArgs(toolName string, args map[string]any) []Findin
 				if resolvedCWD != "" && !filepath.IsAbs(trimmed) && !strings.HasPrefix(trimmed, "/") && !strings.HasPrefix(trimmed, "~") && !strings.HasPrefix(trimmed, "$") {
 					targetPath = filepath.Join(resolvedCWD, trimmed)
 				}
-				findings = append(findings, e.inspectToolPath(toolName, lowerTool, k, targetPath)...)
+				findings = append(findings, e.inspectToolPath(toolName, lowerTool, k, targetPath, newExample)...)
 			}
 
 			if isURLParam(lk, lowerTool) || looksLikeURL(trimmed) {
@@ -195,7 +203,7 @@ func (e *Engine) evaluateToolArgs(toolName string, args map[string]any) []Findin
 	return findings
 }
 
-func (e *Engine) inspectToolPath(toolName, lowerTool, paramKey, rawPath string) []Finding {
+func (e *Engine) inspectToolPath(toolName, lowerTool, paramKey, rawPath string, newExample bool) []Finding {
 	var out []Finding
 	effectivePath := resolveToolSymlinkPath(rawPath)
 	cleaned := filepath.Clean(effectivePath)
@@ -262,7 +270,7 @@ func (e *Engine) inspectToolPath(toolName, lowerTool, paramKey, rawPath string) 
 	}
 
 	// 4. Protected paths (write deny / secret file read confirm).
-	if isSensitivePath(effectivePath, e.cfg.ProtectedPaths) || isSensitivePath(rawPath, e.cfg.ProtectedPaths) {
+	if protectedPath(effectivePath, e.cfg.ProtectedPaths, newExample) || protectedPath(rawPath, e.cfg.ProtectedPaths, newExample) {
 		if isWriteTool(lowerTool) {
 			out = append(out, Finding{
 				RuleID:      "tool/protected-path-write",
@@ -345,7 +353,7 @@ func inspectToolURL(toolName, paramKey, rawURL string) []Finding {
 	scheme := strings.ToLower(u.Scheme)
 	// 1. Disallow dangerous non-HTTP schemes in fetch/web tools (local file disclosure / SSRF / IDE deep-link hijack).
 	switch scheme {
-	case "cursor", "vscode", "vscode-insiders", "windsurf", "antigravity", "zed":
+	case "cursor", "vscode", "vscode-insiders", "antigravity", "zed":
 		out = append(out, Finding{
 			RuleID:      "net/ide-deeplink-hijack",
 			Action:      ActionDeny,
@@ -353,7 +361,7 @@ func inspectToolURL(toolName, paramKey, rawURL string) []Finding {
 			Title:       "IDE deep-link protocol hijack in agent tool (CursorJack CVE-2026-149027)",
 			Reason:      fmt.Sprintf("tool %q requested IDE deep link %q using scheme %q", toolName, rawURL, scheme),
 			Command:     fmt.Sprintf("%s(%s=%s)", toolName, paramKey, rawURL),
-			Remediation: "Block agent access to cursor://, vscode://, windsurf://, and antigravity:// deep links.",
+			Remediation: "Block agent access to cursor://, vscode://, and antigravity:// deep links.",
 		})
 		return out
 	case "file", "gopher", "dict", "ldap", "ldaps", "ftp", "tftp":
@@ -450,22 +458,10 @@ var (
 		"/.fencectl/", ".fencectl/", "/.git/hooks/", ".git/hooks/",
 		"/.git/config", ".git/config", "/.gitmodules", ".gitmodules",
 		"/.gitattributes", ".gitattributes",
-		"/.claude/settings.json", ".claude/settings.json",
-		"/.claude/settings.local.json", ".claude/settings.local.json",
-		"/.claude/hooks.json", ".claude/hooks.json",
-		"/.codex/hooks.json", ".codex/hooks.json",
-		"/.codex/config.toml", ".codex/config.toml",
-		"/.gemini/settings.json", ".gemini/settings.json",
-		"/.agents/hooks.json", ".agents/hooks.json",
-		"/.cursor/hooks.json", ".cursor/hooks.json",
-		"/.cursor/mcp.json", ".cursor/mcp.json",
-		"/.vscode/settings.json", ".vscode/settings.json",
-		"/.vscode/tasks.json", ".vscode/tasks.json",
-		"/.vscode/mcp.json", ".vscode/mcp.json",
-		"/.roo/mcp.json", ".roo/mcp.json",
 		"/.idea/workspace.xml", ".idea/workspace.xml",
 		"/.idea/tasks.xml", ".idea/tasks.xml",
 		"/.pi/extensions/", ".pi/extensions/",
+		"/.pi/agent/extensions/", ".pi/agent/extensions/",
 		"/.github/workflows/", ".github/workflows/",
 	}
 	cbseWorkspaceMarkers = []string{
@@ -500,7 +496,7 @@ var (
 func isAgentControlFile(norm string) bool {
 	base := filepath.Base(norm)
 	if base == ".fencectl.yaml" || base == ".fencectl.yml" || base == ".fencectl.lock" || base == ".fencectl.config.lock" ||
-		base == ".mcp.json" || base == "mcp.json" || base == "mcp_config.json" ||
+		clientfiles.IsControl(norm) ||
 		strings.HasSuffix(base, ".code-workspace") {
 		return true
 	}
@@ -516,7 +512,7 @@ func isCBSEWorkspaceConfig(norm string) bool {
 	base := filepath.Base(norm)
 	switch base {
 	case ".envrc", ".npmrc", ".pypirc", "makefile", "gnumakefile", "justfile", "pyproject.toml", "setup.py",
-		"claude.md", "agents.md", "gemini.md", "skill.md", ".cursorrules", ".clinerules", ".windsurfrules", "copilot-instructions.md":
+		"claude.md", "agents.md", "gemini.md", "skill.md", ".cursorrules", "copilot-instructions.md":
 		return true
 	}
 	for _, m := range cbseWorkspaceMarkers {
@@ -608,7 +604,7 @@ func looksLikeURL(s string) bool {
 		strings.HasPrefix(ls, "file://") || strings.HasPrefix(ls, "gopher://") ||
 		strings.HasPrefix(ls, "ftp://") || strings.HasPrefix(ls, "dict://") ||
 		strings.HasPrefix(ls, "cursor://") || strings.HasPrefix(ls, "vscode://") ||
-		strings.HasPrefix(ls, "vscode-insiders://") || strings.HasPrefix(ls, "windsurf://") ||
+		strings.HasPrefix(ls, "vscode-insiders://") ||
 		strings.HasPrefix(ls, "antigravity://") || strings.HasPrefix(ls, "zed://")
 }
 
@@ -626,8 +622,8 @@ func extractStrings(v any) []string {
 		return x
 	case map[string]any:
 		var out []string
-		for _, item := range x {
-			out = append(out, extractStrings(item)...)
+		for _, key := range slices.Sorted(maps.Keys(x)) {
+			out = append(out, extractStrings(x[key])...)
 		}
 		return out
 	default:

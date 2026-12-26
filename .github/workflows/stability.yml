@@ -1,0 +1,52 @@
+name: CLI and monitor stability checks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  continuity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Exercise real CLI and Git effects with an uninterrupted watch process
+        run: |
+          go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
+          python -u tools/lab/stability.py "$RUNNER_TEMP/bin/fencectl"
+  history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check out the pre-optimization benchmark revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: 7969851c7eae4749dc4c10b54379f497ae101223
+          path: .history-baseline
+      - name: Check out the prior live verifier
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: 033b94502c41b68705d06558600bf4829ef9814a
+          path: .verifier-baseline
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compare the same long ledger on two revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd .history-baseline && go build -o "$RUNNER_TEMP/before" ./cmd/fencectl)
+          (cd .verifier-baseline && go build -o "$RUNNER_TEMP/verifier-before" ./cmd/fencectl)
+          go build -o "$RUNNER_TEMP/current" ./cmd/fencectl
+          python3 -u tools/lab/history.py "$RUNNER_TEMP/before" "$RUNNER_TEMP/current" "$RUNNER_TEMP/verifier-before"

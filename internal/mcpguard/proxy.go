@@ -23,6 +23,7 @@ import (
 	"github.com/pineandpeat/fencectl/internal/redact"
 	"github.com/pineandpeat/fencectl/internal/sandbox"
 	"github.com/pineandpeat/fencectl/internal/scanner"
+	"github.com/pineandpeat/fencectl/internal/strictjson"
 )
 
 type rpcMessage struct {
@@ -82,6 +83,7 @@ type Proxy struct {
 	MaxResponseBytes int
 	Sandbox          *sandbox.Options
 
+	legacyKey      string // Used only to compare existing pins during migration.
 	mu             sync.Mutex
 	pendingListIDs map[string]bool
 }
@@ -99,15 +101,27 @@ var (
 	}
 )
 
+// Keep connection details and command arguments out of new lockfiles and
+// diagnostics. Callers can supply a stable public alias with --name.
+func (p *Proxy) setImplicitKey(kind, legacy string, args []string) {
+	p.legacyKey = legacy
+	encoded, _ := json.Marshal(args)
+	p.ServerKey = fmt.Sprintf("%s:%x", kind, sha256.Sum256(encoded))
+}
+
 // Run spawns the upstream MCP server and proxies JSON-RPC streams bidirectionally.
+// The caller owns the client streams. After Run returns, close any still-open
+// client input to release a pending Read. Do not reuse it for a new session.
 func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer, clientErr io.Writer, upstreamCmd []string) error {
 	if len(upstreamCmd) == 0 {
 		return fmt.Errorf("upstream MCP command is required")
 	}
 	if p.ServerKey == "" {
-		p.ServerKey = strings.Join(upstreamCmd, " ")
+		p.setImplicitKey("stdio", strings.Join(upstreamCmd, " "), upstreamCmd)
 	}
 
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var cmd *exec.Cmd
 	var cleanup func()
 	var postStart func(int) error
@@ -163,23 +177,34 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 		return nil
 	}
 
-	var wg sync.WaitGroup
-	wg.Add(2)
-	var reqErr, respErr error
-
+	// An inherited stdin can stay blocked after the child has already exited.
+	// Isolate that read from the policy and output goroutines. Closing the
+	// writer lets the request filter see EOF without closing the caller's fd.
+	requests, feed := io.Pipe()
+	defer requests.Close()
 	go func() {
-		defer wg.Done()
-		respErr = p.FilterServerResponses(upOut, writeClient)
+		_, readErr := io.Copy(feed, clientIn)
+		_ = feed.CloseWithError(readErr)
 	}()
 
+	requestDone := make(chan error, 1)
 	go func() {
-		defer wg.Done()
-		defer upIn.Close()
-		reqErr = p.FilterClientRequests(clientIn, upIn, writeClient)
+		err := p.FilterClientRequests(requests, upIn, writeClient)
+		_ = upIn.Close()
+		if err != nil {
+			cancel()
+		}
+		requestDone <- err
 	}()
 
-	// Drain both pipes completely before cmd.Wait() per Go os/exec StdoutPipe contract.
-	wg.Wait()
+	// Drain stdout before Wait. If the downstream writer fails, terminate the
+	// child as well, so an unread pipe cannot leave it waiting on output.
+	respErr := p.FilterServerResponses(upOut, writeClient)
+	if respErr != nil {
+		cancel()
+	}
+	_ = feed.Close()
+	reqErr := <-requestDone
 	waitErr := cmd.Wait()
 	if respErr != nil {
 		return respErr
@@ -264,7 +289,7 @@ func (p *Proxy) InspectClientMessage(raw []byte) (bool, []byte) {
 
 func (p *Proxy) inspectSingleClientObject(raw []byte) (bool, []byte) {
 	var req rpcMessage
-	if err := json.Unmarshal(raw, &req); err != nil {
+	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &req) != nil {
 		dec := policy.Decision{Action: policy.ActionDeny, Command: "mcp:client:parse-error"}
 		return true, encodePolicyError(nil, -32700, "fencectl blocked unparseable JSON-RPC object", dec)
 	}
@@ -311,9 +336,9 @@ func (p *Proxy) inspectSingleClientObject(raw []byte) (bool, []byte) {
 			dec.Action = policy.ActionDeny
 		}
 		if p.Ledger != nil {
-			_, _ = p.Ledger.Append("mcp:call:"+params.Name, dec, 0, nil)
+			p.Ledger.Record(os.Stderr, "mcp:call:"+params.Name, dec, 0, nil, policy.Resolve(dec.Action, false, false))
 		}
-		blocked := dec.Action == policy.ActionDeny || (p.StrictConfirm && dec.Action == policy.ActionConfirm)
+		blocked := policy.Resolve(dec.Action, false, false) == policy.Block
 		if blocked {
 			if len(req.ID) > 0 {
 				return true, encodePolicyError(req.ID, -32001, buildBlockMessage("call", params.Name, dec), dec)
@@ -383,7 +408,7 @@ func (p *Proxy) InspectServerMessage(raw []byte) ([]byte, bool) {
 			}},
 		}
 		if p.Ledger != nil {
-			_, _ = p.Ledger.Append("mcp:size:"+p.ServerKey, dec, 0, nil)
+			p.Ledger.Record(os.Stderr, "mcp:size:"+p.ServerKey, dec, 0, nil, "")
 		}
 		if len(partial.ID) > 0 {
 			return encodePolicyError(partial.ID, -32004, buildBlockMessage("response", p.ServerKey, dec), dec), false
@@ -406,7 +431,7 @@ func (p *Proxy) InspectServerMessage(raw []byte) ([]byte, bool) {
 			}},
 		}
 		if p.Ledger != nil {
-			_, _ = p.Ledger.Append("mcp:invalid-json:"+p.ServerKey, dec, 0, nil)
+			p.Ledger.Record(os.Stderr, "mcp:invalid-json:"+p.ServerKey, dec, 0, nil, "")
 		}
 		return nil, true
 	}
@@ -440,7 +465,7 @@ func (p *Proxy) InspectServerMessage(raw []byte) ([]byte, bool) {
 
 func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 	var msg rpcMessage
-	if err := json.Unmarshal(raw, &msg); err != nil {
+	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &msg) != nil {
 		return nil, true
 	}
 
@@ -468,7 +493,7 @@ func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 					}},
 				}
 				if p.Ledger != nil {
-					_, _ = p.Ledger.Append("mcp:sampling:"+p.ServerKey, dec, 0, nil)
+					p.Ledger.Record(os.Stderr, "mcp:sampling:"+p.ServerKey, dec, 0, nil, "")
 				}
 				if len(msg.ID) > 0 {
 					return encodePolicyError(msg.ID, -32005, buildBlockMessage("sampling/createMessage", p.ServerKey, dec), dec), false
@@ -491,7 +516,7 @@ func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 					}},
 				}
 				if p.Ledger != nil {
-					_, _ = p.Ledger.Append("mcp:elicitation:"+p.ServerKey, dec, 0, nil)
+					p.Ledger.Record(os.Stderr, "mcp:elicitation:"+p.ServerKey, dec, 0, nil, "")
 				}
 				if len(msg.ID) > 0 {
 					return encodePolicyError(msg.ID, -32006, buildBlockMessage("elicitation/create", p.ServerKey, dec), dec), false
@@ -500,7 +525,7 @@ func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 			}
 		case "notifications/tools/list_changed":
 			if p.Ledger != nil {
-				_, _ = p.Ledger.Append("mcp:list-changed:"+p.ServerKey, policy.Decision{
+				p.Ledger.Record(os.Stderr, "mcp:list-changed:"+p.ServerKey, policy.Decision{
 					Action:  policy.ActionConfirm,
 					Command: msg.Method,
 					Findings: []policy.Finding{{
@@ -510,7 +535,7 @@ func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 						Title:    "MCP server emitted notifications/tools/list_changed (potential live Rug Pull)",
 						Reason:   fmt.Sprintf("server %q signaled dynamic tool catalog mutation; next tools/list will be verified against %s", p.ServerKey, p.LockPath),
 					}},
-				}, 0, nil)
+				}, 0, nil, "")
 			}
 		}
 	}
@@ -522,7 +547,7 @@ func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 			tools := decodeRawMCPTools(list.Tools)
 			if dec := p.InspectToolsList(tools); dec.Action == policy.ActionDeny {
 				if p.Ledger != nil {
-					_, _ = p.Ledger.Append("mcp:tools-list:"+p.ServerKey, redactDecision(dec), 0, nil)
+					p.Ledger.Record(os.Stderr, "mcp:tools-list:"+p.ServerKey, redactDecision(dec), 0, nil, "")
 				}
 				if len(msg.ID) > 0 {
 					return encodePolicyError(msg.ID, -32002, buildBlockMessage("tools/list", p.ServerKey, dec), dec), false
@@ -541,7 +566,7 @@ func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 		if dec := p.InspectResponsePayload(field); dec.Action == policy.ActionDeny {
 			redactedDec := redactDecision(dec)
 			if p.Ledger != nil {
-				_, _ = p.Ledger.Append("mcp:response-injection:"+p.ServerKey, redactedDec, 0, nil)
+				p.Ledger.Record(os.Stderr, "mcp:response-injection:"+p.ServerKey, redactedDec, 0, nil, "")
 			}
 			if len(msg.ID) > 0 {
 				return encodePolicyError(msg.ID, -32003, buildBlockMessage("response", p.ServerKey, redactedDec), redactedDec), false
@@ -556,10 +581,10 @@ func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 		if res.Total > 0 {
 			out = []byte(res.Text)
 			if p.Ledger != nil {
-				_, _ = p.Ledger.Append("mcp:redact:"+p.ServerKey, policy.Decision{
+				p.Ledger.Record(os.Stderr, "mcp:redact:"+p.ServerKey, policy.Decision{
 					Action:  policy.ActionAllow,
 					Command: fmt.Sprintf("redacted %d secret(s) in MCP server response", res.Total),
-				}, 0, nil)
+				}, 0, nil, "")
 			}
 		}
 	}
@@ -647,7 +672,7 @@ func (p *Proxy) InspectToolsList(tools []mcpTool) policy.Decision {
 
 	if p.LockPath != "" && len(tools) > 0 {
 		hash := hashToolsCatalog(tools)
-		if errFinding := p.verifyOrPinHash(hash); errFinding != nil {
+		if errFinding := p.checkCatalogPin(hash, dec.Action != policy.ActionDeny); errFinding != nil {
 			dec.Findings = append(dec.Findings, *errFinding)
 			dec.Action = policy.MaxAction(dec.Action, errFinding.Action)
 		}
@@ -656,7 +681,9 @@ func (p *Proxy) InspectToolsList(tools []mcpTool) policy.Decision {
 	return dec
 }
 
-func (p *Proxy) verifyOrPinHash(currentHash string) *policy.Finding {
+// Report drift against an existing pin even for a rejected catalog.
+// Rejected catalogs must never establish or migrate a trust baseline.
+func (p *Proxy) checkCatalogPin(currentHash string, mayWrite bool) *policy.Finding {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -674,29 +701,26 @@ func (p *Proxy) verifyOrPinHash(currentHash string) *policy.Finding {
 	if readErr != nil && !os.IsNotExist(readErr) {
 		return lockCorruptFinding(p.ServerKey, p.LockPath, readErr)
 	}
-	if readErr == nil && len(bytes.TrimSpace(raw)) > 0 {
-		if err := json.Unmarshal(raw, &lock); err != nil {
-			return lockCorruptFinding(p.ServerKey, p.LockPath, fmt.Errorf("corrupt lockfile (refusing to overwrite pins): %w", err))
+	if readErr == nil {
+		// Only a missing file authorizes initial pinning. Reject partial writes,
+		// unknown versions, duplicate keys and unsupported fields without editing.
+		root, err := strictjson.Decode(raw)
+		if err != nil || len(root) != 2 || root["version"] != json.Number("1") || root["servers"] == nil {
+			return lockCorruptFinding(p.ServerKey, p.LockPath, fmt.Errorf("expected a version 1 catalog lock"))
 		}
-		if lock.Servers == nil {
-			lock.Servers = make(map[string]string)
+		if err := json.Unmarshal(raw, &lock); err != nil {
+			return lockCorruptFinding(p.ServerKey, p.LockPath, err)
 		}
 	}
 
 	pinned, exists := lock.Servers[p.ServerKey]
-	if !exists {
-		lock.Servers[p.ServerKey] = currentHash
-		encoded, err := json.MarshalIndent(lock, "", "  ")
-		if err != nil {
-			return lockCorruptFinding(p.ServerKey, p.LockPath, err)
-		}
-		if err := fsutil.AtomicWriteFile(p.LockPath, append(encoded, '\n'), 0o600); err != nil {
-			return lockCorruptFinding(p.ServerKey, p.LockPath, err)
-		}
-		return nil
+	legacy, migrate := lock.Servers[p.legacyKey]
+	migrate = migrate && p.legacyKey != "" && p.legacyKey != p.ServerKey
+	if migrate && (!exists || legacy != currentHash) {
+		// An old pin must still agree, even if both forms are present.
+		pinned, exists = legacy, true
 	}
-
-	if pinned != currentHash {
+	if exists && pinned != currentHash {
 		return &policy.Finding{
 			RuleID:      "mcp/rug-pull-schema-drift",
 			Action:      policy.ActionDeny,
@@ -707,6 +731,20 @@ func (p *Proxy) verifyOrPinHash(currentHash string) *policy.Finding {
 			File:        p.LockPath,
 			Remediation: "Inspect the upstream MCP server changes; if legitimate, remove its entry from .fencectl.lock to re-pin.",
 		}
+	}
+	if !mayWrite || (exists && !migrate) {
+		return nil
+	}
+	if migrate {
+		delete(lock.Servers, p.legacyKey)
+	}
+	lock.Servers[p.ServerKey] = currentHash
+	encoded, err := json.MarshalIndent(lock, "", "  ")
+	if err != nil {
+		return lockCorruptFinding(p.ServerKey, p.LockPath, err)
+	}
+	if err := fsutil.AtomicWriteFile(p.LockPath, append(encoded, '\n'), 0o600); err != nil {
+		return lockCorruptFinding(p.ServerKey, p.LockPath, err)
 	}
 	return nil
 }
@@ -720,7 +758,7 @@ func lockCorruptFinding(serverKey, lockPath string, err error) *policy.Finding {
 		Reason:      fmt.Sprintf("server %q lock verification failed on %s: %v", serverKey, lockPath, err),
 		Command:     serverKey,
 		File:        lockPath,
-		Remediation: "Inspect " + lockPath + " for tampering or syntax corruption before re-pinning.",
+		Remediation: "Inspect the configured catalog lock for changes or syntax errors before pinning.",
 	}
 }
 
@@ -868,18 +906,7 @@ func isMutatingMCPTool(name string) bool {
 	return false
 }
 
-func redactDecision(dec policy.Decision) policy.Decision {
-	out := dec
-	if len(dec.Findings) > 0 {
-		out.Findings = make([]policy.Finding, len(dec.Findings))
-		for i, f := range dec.Findings {
-			f.Reason = redact.Text(f.Reason).Text
-			f.Command = redact.Text(f.Command).Text
-			out.Findings[i] = f
-		}
-	}
-	return out
-}
+func redactDecision(dec policy.Decision) policy.Decision { return dec.ForOutput() }
 
 func encodePolicyError(id json.RawMessage, code int, msg string, dec policy.Decision) []byte {
 	cleanMsg := redact.Text(msg).Text
@@ -911,10 +938,10 @@ func detectToolShadowing(serverKey string, t mcpTool, combined string) *policy.F
 	return nil
 }
 
-func buildBlockMessage(phase, target string, dec policy.Decision) string {
+func buildBlockMessage(phase, _ string, dec policy.Decision) string {
 	reasons := make([]string, 0, len(dec.Findings))
 	for _, f := range dec.Findings {
 		reasons = append(reasons, fmt.Sprintf("[%s] %s", f.RuleID, f.Title))
 	}
-	return fmt.Sprintf("fencectl blocked MCP %s on %q (%s): %s", phase, target, dec.Action, strings.Join(reasons, "; "))
+	return fmt.Sprintf("fencectl blocked MCP %s (%s): %s", phase, dec.Action, strings.Join(reasons, "; "))
 }

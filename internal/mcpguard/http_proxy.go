@@ -6,8 +6,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -58,7 +60,7 @@ func (hp *HTTPProxy) httpClient() *http.Client {
 func ValidateUpstreamURL(rawURL string) error {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return fmt.Errorf("invalid upstream MCP URL: %w", err)
+		return fmt.Errorf("invalid upstream MCP URL")
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
@@ -176,8 +178,55 @@ func InspectOAuthHeaderWithBase(headerName, headerVal, baseURL string) []policy.
 	return out
 }
 
+// A browser Origin, when supplied, must be exactly the local proxy's
+// origin. A command-line MCP client normally sends no Origin header.
+func sameLocalOrigin(r *http.Request) bool {
+	values := r.Header.Values("Origin")
+	if len(values) == 0 {
+		return true
+	}
+	if len(values) != 1 {
+		return false
+	}
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil || !loopbackHost(host) {
+		return false
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return strings.EqualFold(values[0], scheme+"://"+r.Host)
+}
+func loopbackHost(host string) bool {
+	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
+}
+
+// Strip hop-by-hop fields in both directions, including any additional
+// names explicitly listed by Connection (RFC 9110 section 7.6.1).
+func copyEndToEnd(dst, src http.Header, response bool) {
+	hop := make(map[string]bool)
+	for _, value := range src.Values("Connection") {
+		for _, k := range strings.Split(value, ",") {
+			hop[strings.ToLower(strings.TrimSpace(k))] = true
+		}
+	}
+	for k, values := range src {
+		if hop[strings.ToLower(k)] || isStrippedForwardHeader(k) || (response && strings.EqualFold(k, "Content-Encoding")) {
+			continue
+		}
+		for _, v := range values {
+			dst.Add(k, v)
+		}
+	}
+}
+
 // ServeHTTP handles incoming Streamable HTTP / SSE MCP traffic and applies full policy inspection.
 func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !sameLocalOrigin(r) {
+		http.Error(w, "fencectl: invalid MCP origin", http.StatusForbidden)
+		return
+	}
 	if hp.Proxy == nil {
 		http.Error(w, "fencectl: proxy not configured", http.StatusInternalServerError)
 		return
@@ -190,7 +239,12 @@ func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var reqBody []byte
 	if r.Body != nil {
 		var err error
-		reqBody, err = io.ReadAll(io.LimitReader(r.Body, 16*1024*1024))
+		const maxRequestBytes = 16 << 20
+		reqBody, err = io.ReadAll(io.LimitReader(r.Body, maxRequestBytes+1))
+		if len(reqBody) > maxRequestBytes {
+			http.Error(w, "fencectl: request exceeds MCP limit", http.StatusRequestEntityTooLarge)
+			return
+		}
 		if err != nil {
 			http.Error(w, "fencectl: failed reading request body", http.StatusBadRequest)
 			return
@@ -219,31 +273,26 @@ func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "fencectl: upstream request build error", http.StatusBadGateway)
 		return
 	}
-	for k, vals := range r.Header {
-		if isStrippedForwardHeader(k) {
-			continue
-		}
-		for _, v := range vals {
-			upReq.Header.Add(k, v)
-		}
-	}
+	copyEndToEnd(upReq.Header, r.Header, false)
 
 	resp, err := hp.httpClient().Do(upReq)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("fencectl: upstream MCP error: %v", err), http.StatusBadGateway)
+		http.Error(w, "fencectl: upstream MCP request failed", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 
 	// Fail closed if upstream still returned an opaque non-identity Content-Encoding (e.g. br/zstd)
 	// that Go's Transport did not decompress, preventing compressed bypass of response inspection.
-	if ce := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))); ce != "" && ce != "identity" {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","error":{"code":-32008,"message":"fencectl blocked compressed MCP response with unsupported Content-Encoding"}}`))
-		return
-	}
+	for _, encoding := range resp.Header.Values("Content-Encoding") {
+		if ce := strings.ToLower(strings.TrimSpace(encoding)); ce != "" && ce != "identity" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","error":{"code":-32008,"message":"fencectl blocked compressed MCP response with unsupported Content-Encoding"}}`))
+			return
+		}
 
+	}
 	// 3. Inspect OAuth WWW-Authenticate & Location headers for CVE-2025-6514 / CVE-2026-51994
 	for _, hdr := range []string{"WWW-Authenticate", "Location"} {
 		for _, val := range resp.Header.Values(hdr) {
@@ -254,7 +303,7 @@ func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					Findings: findings,
 				}
 				if hp.Proxy.Ledger != nil {
-					_, _ = hp.Proxy.Ledger.Append("mcp:oauth:"+hp.Proxy.ServerKey, dec, 0, nil)
+					hp.Proxy.Ledger.Record(os.Stderr, "mcp:oauth:"+hp.Proxy.ServerKey, dec, 0, nil, "")
 				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusForbidden)
@@ -281,6 +330,12 @@ func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A successful notification can have no RPC body (MCP Streamable HTTP).
+	if len(body) == 0 && (resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNoContent || r.Method == http.MethodHead) {
+		copyResponseHeaders(w.Header(), resp.Header)
+		w.WriteHeader(resp.StatusCode)
+		return
+	}
 	filtered, drop := hp.Proxy.InspectServerMessage(body)
 	copyResponseHeaders(w.Header(), resp.Header)
 	if drop {
@@ -304,6 +359,13 @@ func (hp *HTTPProxy) streamSSE(w http.ResponseWriter, resp *http.Response) {
 
 	flusher, _ := w.(http.Flusher)
 	sc := bufio.NewScanner(resp.Body)
+	// Bound the assembled event, including metadata and line separators.
+	// An overlong event terminates the stream after the last complete event.
+	maxBytes := hp.Proxy.MaxResponseBytes
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxResponseBytes
+	}
+	eventBytes := 0
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	sc.Split(scanSSELines)
 
@@ -350,12 +412,17 @@ func (hp *HTTPProxy) streamSSE(w http.ResponseWriter, resp *http.Response) {
 		line := sc.Text()
 		if line == "" {
 			flushEvent()
+			eventBytes = 0
 			continue
 		}
 		if strings.HasPrefix(line, ":") {
 			// SSE comment / keepalive
 			continue
 		}
+		if len(line) >= maxBytes-eventBytes {
+			return
+		}
+		eventBytes += len(line) + 1
 		if strings.HasPrefix(line, "data:") {
 			val := strings.TrimPrefix(line, "data:")
 			if strings.HasPrefix(val, " ") {
@@ -366,7 +433,7 @@ func (hp *HTTPProxy) streamSSE(w http.ResponseWriter, resp *http.Response) {
 		}
 		eventMeta = append(eventMeta, line)
 	}
-	flushEvent()
+	// WHATWG SSE discards pending data on EOF, including read errors.
 }
 
 // scanSSELines splits on CRLF, LF, or bare CR per the WHATWG Server-Sent Events specification.
@@ -407,25 +474,32 @@ func (hp *HTTPProxy) ListenAndServe(ctx context.Context) error {
 		addr = "127.0.0.1:8787"
 	}
 	if hp.Proxy != nil && hp.Proxy.ServerKey == "" {
-		hp.Proxy.ServerKey = hp.UpstreamURL
+		hp.Proxy.setImplicitKey("http", hp.UpstreamURL, []string{hp.UpstreamURL})
 	}
 
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || !loopbackHost(host) {
+		return fmt.Errorf("HTTP MCP listener requires a loopback host and port")
+	}
+	if strings.EqualFold(host, "localhost") {
+		addr = net.JoinHostPort("127.0.0.1", port)
+	}
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           hp,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	go func() {
-		<-ctx.Done()
+	stop := context.AfterFunc(ctx, func() {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(shutCtx)
-		if tr, ok := hp.httpClient().Transport.(*http.Transport); ok {
-			tr.CloseIdleConnections()
+		if srv.Shutdown(shutCtx) != nil {
+			_ = srv.Close()
 		}
-	}()
-
-	err := srv.ListenAndServe()
+	})
+	defer stop()
+	defer hp.httpClient().CloseIdleConnections()
+	err = srv.ListenAndServe()
 	if err == http.ErrServerClosed {
 		return nil
 	}
@@ -441,16 +515,7 @@ func isStrippedForwardHeader(k string) bool {
 	return false
 }
 
-func copyResponseHeaders(dst, src http.Header) {
-	for k, vals := range src {
-		if strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, "Content-Encoding") {
-			continue
-		}
-		for _, v := range vals {
-			dst.Add(k, v)
-		}
-	}
-}
+func copyResponseHeaders(dst, src http.Header) { copyEndToEnd(dst, src, true) }
 
 func resolveUpstreamTarget(base string, reqURL *url.URL) string {
 	u, err := url.Parse(base)

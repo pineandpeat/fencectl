@@ -1,0 +1,43 @@
+name: Isolated T3 Code provider exercise
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        type: choice
+        options: [pi, codex]
+        default: pi
+permissions:
+  contents: read
+jobs:
+  t3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 72
+    env:
+      LAB_PROVIDER: ${{ inputs.provider }}
+      LAB_MODEL: qwen3:1.7b
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install only on this VM
+        run: |
+          go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
+          npm install -g --no-audit --no-fund t3@0.1.17 @openai/codex@0.180.0 @earendil-works/pi-coding-agent@1.12.0
+          python3 -m pip install --quiet pexpect==4.9.0 pyte==0.8.2
+          t3 --version
+          t3 thread start --help | head -75
+          codex --version
+          pi --version
+      - name: Run isolated provider with a local model and empty home
+        run: |
+          bash tools/lab/ollama.sh install
+          bash tools/lab/ollama.sh model
+          bash tools/lab/ollama.sh run t3_live.py

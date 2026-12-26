@@ -11,6 +11,7 @@ import (
 
 	"github.com/pineandpeat/fencectl/internal/fsutil"
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/strictjson"
 )
 
 const (
@@ -32,6 +33,8 @@ type SessionState struct {
 	TaintedBy    string      `json:"tainted_by,omitempty"`
 	RecentWrites []time.Time `json:"recent_writes,omitempty"`
 }
+
+const maxStateBytes = 32 << 20
 
 // StoreData is the JSON schema persisted in ~/.fencectl/state.json.
 type StoreData struct {
@@ -147,7 +150,7 @@ func (s *Store) PreCheck(sessionID string, isMutating, isEgress bool, now time.T
 			return nil
 		}
 		sess, ok := data.Sessions[sessionID]
-		if !ok || sess == nil {
+		if !ok {
 			return nil
 		}
 		out = s.checkSession(sess, sessionID, isMutating, isEgress, now)
@@ -169,7 +172,7 @@ func (s *Store) checkSession(sess *SessionState, sessionID string, isMutating, i
 			Severity:    policy.SeverityCritical,
 			Title:       "Session locked down by escalation circuit-breaker",
 			Reason:      fmt.Sprintf("session %q is in lockdown (%s); mutating and network actions are denied until unlocked", sessionID, sess.LockReason),
-			Remediation: fmt.Sprintf("Inspect recent denials with `fencectl audit`, then run `fencectl unlock --session %s` to resume.", sessionID),
+			Remediation: "Inspect recent denials with `fencectl audit`, then unlock only the intended session.",
 		})
 	}
 
@@ -180,7 +183,7 @@ func (s *Store) checkSession(sess *SessionState, sessionID string, isMutating, i
 			Severity:    policy.SeverityCritical,
 			Title:       "Cross-step secret taint blocks outbound network or MCP egress",
 			Reason:      fmt.Sprintf("session %q recently accessed sensitive data (%s); outbound egress is blocked until %s", sessionID, sess.TaintedBy, sess.TaintedUntil.UTC().Format(time.RFC3339)),
-			Remediation: "Complete secret handling offline or clear session taint explicitly via `fencectl unlock` after verifying no secrets are transmitted.",
+			Remediation: "Complete secret handling offline or clear session taint explicitly via `fencectl unlock --session <id>` after verifying no secrets are transmitted.",
 		})
 	}
 
@@ -225,7 +228,7 @@ func (s *Store) RecordOutcome(sessionID string, dec policy.Decision, isMutating,
 
 func (s *Store) applyOutcome(data *StoreData, sessionID string, dec policy.Decision, isMutating, touchedSecret bool, secretSource string, now time.Time) *SessionState {
 	sess, ok := data.Sessions[sessionID]
-	if !ok || sess == nil {
+	if !ok {
 		sess = &SessionState{SessionID: sessionID}
 		data.Sessions[sessionID] = sess
 	}
@@ -243,10 +246,9 @@ func (s *Store) applyOutcome(data *StoreData, sessionID string, dec policy.Decis
 	if touchedSecret {
 		until := now.UTC().Add(s.TaintTTL)
 		sess.TaintedUntil = &until
-		if secretSource != "" {
+		sess.TaintedBy = "sensitive-secret-access"
+		if secretSource == "sensitive-path" {
 			sess.TaintedBy = secretSource
-		} else {
-			sess.TaintedBy = "sensitive-secret-access"
 		}
 	}
 
@@ -265,10 +267,6 @@ func (s *Store) Unlock(sessionID string) (int, error) {
 			return err
 		}
 		for id, sess := range data.Sessions {
-			if sess == nil {
-				delete(data.Sessions, id)
-				continue
-			}
 			if sessionID != "" && id != sessionID {
 				continue
 			}
@@ -297,9 +295,6 @@ func (s *Store) ActiveAlerts(now time.Time) ([]SessionState, error) {
 			return err
 		}
 		for _, sess := range data.Sessions {
-			if sess == nil {
-				continue
-			}
 			tainted := sess.TaintedUntil != nil && now.Before(*sess.TaintedUntil)
 			if sess.Locked || tainted {
 				out = append(out, *sess)
@@ -311,19 +306,39 @@ func (s *Store) ActiveAlerts(now time.Time) ([]SessionState, error) {
 }
 
 func (s *Store) loadUnlocked() (*StoreData, error) {
-	raw, err := os.ReadFile(s.path)
+	raw, err := fsutil.ReadRegular(s.path, maxStateBytes)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return &StoreData{Version: 1, Sessions: make(map[string]*SessionState)}, nil
 		}
 		return nil, fmt.Errorf("read state store %q: %w", s.path, err)
 	}
+	// A missing file is a fresh profile. An existing file must describe a
+	// complete supported state, including unambiguous keys and session IDs.
+	obj, err := strictjson.Decode(raw)
 	var data StoreData
-	if err := json.Unmarshal(raw, &data); err != nil {
-		return nil, fmt.Errorf("corrupt state store %q (fail-closed; refusing to overwrite): %w", s.path, err)
+	sessions, ok := obj["sessions"].(map[string]any)
+	if err != nil || len(obj) != 2 || obj["version"] == nil || !ok ||
+		json.Unmarshal(raw, &data) != nil || data.Version != 1 || data.Sessions == nil {
+		return nil, fmt.Errorf("invalid or unsupported session state at %q; refusing to overwrite", s.path)
 	}
-	if data.Sessions == nil {
-		data.Sessions = make(map[string]*SessionState)
+	for id, session := range data.Sessions {
+		fields, ok := sessions[id].(map[string]any)
+		if session == nil || !ok || fields["locked"] == nil || strings.TrimSpace(id) == "" || id != session.SessionID {
+			return nil, fmt.Errorf("inconsistent session identity at %q; refusing to overwrite", s.path)
+		}
+		// encoding/json also accepts upper-case aliases for lower-case tags.
+		for key := range fields {
+			switch key {
+			case "session_id", "locked", "locked_at", "lock_reason", "recent_denies", "tainted_until", "tainted_by", "recent_writes":
+			default:
+				return nil, fmt.Errorf("noncanonical session field at %q; refusing to overwrite", s.path)
+			}
+		}
+		// Old records may contain full tool arguments. Only expose categories.
+		if session.TaintedBy != "" && session.TaintedBy != "sensitive-path" {
+			session.TaintedBy = "sensitive-secret-access"
+		}
 	}
 	return &data, nil
 }
@@ -332,6 +347,9 @@ func (s *Store) saveUnlocked(data *StoreData) error {
 	b, err := json.Marshal(data)
 	if err != nil {
 		return err
+	}
+	if len(b)+1 > maxStateBytes {
+		return fmt.Errorf("session state exceeds 32 MiB, refusing to overwrite")
 	}
 	return fsutil.AtomicWriteFile(s.path, append(b, '\n'), 0o600)
 }

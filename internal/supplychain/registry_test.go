@@ -21,12 +21,12 @@ func TestRegistryVerifierCatchesHallucinatedAndBrandNewPackages(t *testing.T) {
 			fmt.Fprintf(w, `{"time":{"created":%q}}`, recent)
 		case "/npm/established-pkg":
 			fmt.Fprintf(w, `{"time":{"created":%q}}`, old)
-		case "/pypi/nonexistent-py/json":
+		case "/pypi/nonexistent-py/":
 			w.WriteHeader(http.StatusNotFound)
-		case "/pypi/fresh-py/json":
-			fmt.Fprintf(w, `{"releases":{"0.0.1":[{"upload_time_iso_8601":%q}]}}`, recent)
-		case "/pypi/mature-py/json":
-			fmt.Fprintf(w, `{"releases":{"1.0.0":[{"upload_time_iso_8601":%q}]}}`, old)
+		case "/pypi/fresh-py/":
+			fmt.Fprintf(w, `{"files":[{"upload-time":%q}]}`, recent)
+		case "/pypi/mature-py/":
+			fmt.Fprintf(w, `{"files":[{"upload-time":%q}]}`, old)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

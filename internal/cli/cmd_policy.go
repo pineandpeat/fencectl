@@ -26,6 +26,10 @@ func runPolicyCmd(args []string) int {
 	}
 	switch args[0] {
 	case "list":
+		if len(args) != 1 {
+			fmt.Fprintln(os.Stderr, "usage: fencectl policy list")
+			return 2
+		}
 		fmt.Println("Built-in fencectl Policy Profiles:")
 		for _, p := range policy.BuiltinProfiles() {
 			fmt.Printf("  %-10s (strict_confirm=%-5v)  %s\n", p.Name, p.Strict, p.Description)
@@ -38,7 +42,7 @@ func runPolicyCmd(args []string) int {
 	case "validate":
 		fs := flag.NewFlagSet("policy validate", flag.ContinueOnError)
 		cfgPath := fs.String("config", "", "path to .fencectl.yaml")
-		if err := fs.Parse(args[1:]); err != nil {
+		if !parseOptions(fs, args[1:]) {
 			return 2
 		}
 		cfg, attempts, err := policy.LoadEffectiveConfig("", *cfgPath)
@@ -64,8 +68,18 @@ func runPolicyCmd(args []string) int {
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
+		named := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "file" {
+				named = true
+			}
+		})
+		if fs.NArg() > 1 || (named && fs.NArg() > 0) {
+			fmt.Fprintln(os.Stderr, "choose one test file")
+			return 2
+		}
 		tf := *testFile
-		if fs.NArg() > 0 {
+		if fs.NArg() == 1 {
 			tf = fs.Arg(0)
 		}
 		engine, _, err := loadRuntime(*cfgPath, "", *profile)
@@ -107,7 +121,7 @@ func runPolicyCmd(args []string) int {
 		profile := fs.String("profile", "", "candidate policy profile (balanced|strict|ci)")
 		auditPath := fs.String("audit", "", "override audit.jsonl path")
 		asJSON := fs.Bool("json", false, "emit JSON output")
-		if err := fs.Parse(args[1:]); err != nil {
+		if !parseOptions(fs, args[1:]) {
 			return 2
 		}
 		engine, ledger, err := loadRuntime(*cfgPath, "", *profile)
@@ -118,9 +132,9 @@ func runPolicyCmd(args []string) int {
 		if strings.TrimSpace(*auditPath) != "" {
 			ledger = audit.Open(*auditPath)
 		}
-		entries, err := ledger.ReadAll()
+		entries, err := ledger.VerifiedEntries()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "read audit ledger: %v\n", err)
+			fmt.Fprintln(os.Stderr, "cannot replay an unreadable or invalid ledger, run fencectl verify")
 			return 1
 		}
 		records := make([]policy.ReplayRecord, 0, len(entries))
@@ -133,16 +147,21 @@ func runPolicyCmd(args []string) int {
 			})
 		}
 		rep := policy.Replay(engine, records)
+		// Re-evaluate opt-in historical data in memory without exporting it.
+		for i := range rep.Deltas {
+			rep.Deltas[i].Command = ""
+		}
 		if *asJSON {
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
 			_ = enc.Encode(rep)
 			return 0
 		}
+		fmt.Printf("Records=%d  without command=%d  structured=%d  redacted/truncated estimates=%d\n", rep.TotalRecords, rep.SkippedEmpty, rep.SkippedStructured, rep.Redacted)
 		fmt.Printf("fencectl Policy Replay (replayed=%d, unchanged=%d, newly_blocked=%d, newly_allowed=%d)\n",
 			rep.TotalReplayed, rep.Unchanged, rep.NewlyBlocked, rep.NewlyAllowed)
 		for _, d := range rep.Deltas {
-			fmt.Printf("  #%-4d %-7s -> %-7s  (%s)  %s\n", d.Seq, strings.ToUpper(string(d.PreviousAction)), strings.ToUpper(string(d.NewAction)), d.RuleIDs, truncate(d.Command, 64))
+			fmt.Printf("  #%-4d %-7s -> %-7s  (%s)\n", d.Seq, strings.ToUpper(string(d.PreviousAction)), strings.ToUpper(string(d.NewAction)), d.RuleIDs)
 		}
 		return 0
 	default:
@@ -153,6 +172,7 @@ func runPolicyCmd(args []string) int {
 
 func runLockCmd(args []string) int {
 	fs := flag.NewFlagSet("lock", flag.ContinueOnError)
+	staged := fs.Bool("staged", false, "verify AI files and lock from the Git index at the repository root")
 	verify := fs.Bool("verify", false, "verify repository AI configs & skills against lockfile")
 	lockPath := fs.String("lock", configlock.DefaultLockFile, "path to AI config/skill lockfile")
 	asJSON := fs.Bool("json", false, "emit JSON output")
@@ -165,8 +185,16 @@ func runLockCmd(args []string) int {
 		targetDir = fs.Arg(0)
 	}
 
+	if fs.NArg() > 1 || (*staged && !*verify) || (*asSARIF && (!*verify || *asJSON)) {
+		fmt.Fprintln(os.Stderr, "usage: fencectl lock [--verify [--staged]] [dir]")
+		return 2
+	}
 	if *verify {
-		rep, err := configlock.Verify(targetDir, *lockPath)
+		verifyFiles := configlock.Verify
+		if *staged {
+			verifyFiles = configlock.VerifyStaged
+		}
+		rep, err := verifyFiles(targetDir, *lockPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "lock verify error: %v\n", err)
 			return 2
@@ -219,8 +247,12 @@ func runLockCmd(args []string) int {
 }
 
 func runSupplyChain(args []string) int {
+	return checkPackages(args, supplychain.DefaultVerifier())
+}
+
+func checkPackages(args []string, verifier *supplychain.RegistryVerifier) int {
 	fs := flag.NewFlagSet("supply-chain", flag.ContinueOnError)
-	verifyRegistry := fs.Bool("verify-registry", false, "query live npm/PyPI registries for 404 hallucinated or <7-day brand-new packages")
+	verifyRegistry := fs.Bool("verify-registry", false, "query npm/PyPI about unversioned public package names only")
 	minAgeDays := fs.Int("min-age-days", 7, "minimum package age in days when --verify-registry is enabled")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -232,15 +264,24 @@ func runSupplyChain(args []string) int {
 	}
 	eco := strings.ToLower(pos[0])
 	pkgs := pos[1:]
+	if (eco != "npm" && eco != "pypi" && eco != "cargo") || *minAgeDays < 1 {
+		fmt.Fprintln(os.Stderr, "use npm, pypi or cargo and a positive --min-age-days")
+		return 2
+	}
+	if *verifyRegistry && eco == "cargo" {
+		fmt.Fprintln(os.Stderr, "registry verification unavailable for cargo")
+		return 2
+	}
+	incomplete := false
 
 	findings := supplychain.InspectInstallCommand(eco, append([]string{"install"}, pkgs...))
 	if *verifyRegistry && (eco == "npm" || eco == "pypi") {
-		verifier := supplychain.DefaultVerifier()
 		verifier.MinAgeDays = *minAgeDays
 		for _, pkg := range pkgs {
 			f, err := verifier.VerifyPackage(context.Background(), eco, pkg)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "registry lookup warning (%s): %v\n", pkg, err)
+				fmt.Fprintln(os.Stderr, "registry check incomplete: package metadata unavailable")
+				incomplete = true
 				continue
 			}
 			if f != nil {
@@ -249,6 +290,9 @@ func runSupplyChain(args []string) int {
 		}
 	}
 
+	if len(findings) == 0 && incomplete {
+		return 2
+	}
 	if len(findings) == 0 {
 		fmt.Printf("OK: %d %s package(s) passed supply-chain checks.\n", len(pkgs), eco)
 		return 0
@@ -262,6 +306,9 @@ func runSupplyChain(args []string) int {
 			exitCode = 10
 		}
 		fmt.Printf("[%s] (%s) %s\n  reason: %s\n  fix   : %s\n", level, f.RuleID, f.Title, f.Reason, f.Remediation)
+	}
+	if incomplete {
+		return 2
 	}
 	return exitCode
 }
@@ -277,6 +324,10 @@ func runDiffGate(args []string) int {
 		return 2
 	}
 
+	if fs.NArg() != 0 || (*asJSON && *asSARIF) || (*useStdin && (*staged || *baseRef != "")) || (*staged && *baseRef != "") {
+		fmt.Fprintln(os.Stderr, "usage: fencectl diff-gate [--staged|--base ref|--stdin] [--json|--sarif]")
+		return 2
+	}
 	var (
 		rep *diffgate.Report
 		err error
@@ -296,6 +347,7 @@ func runDiffGate(args []string) int {
 		}
 	}
 
+	rep.Findings = policy.PublicFindings(rep.Findings)
 	switch {
 	case *asSARIF:
 		b, sErr := sarif.MarshalJSONIndent(Version, rep.Findings)
@@ -324,7 +376,7 @@ func runDiffGate(args []string) int {
 func runRedact(args []string) int {
 	fs := flag.NewFlagSet("redact", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "emit JSON redaction report")
-	if err := fs.Parse(args); err != nil {
+	if !parseOptions(fs, args) {
 		return 2
 	}
 	raw, err := io.ReadAll(os.Stdin)
@@ -346,7 +398,7 @@ func runRedact(args []string) int {
 func runEval(args []string) int {
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "emit JSON benchmark report")
-	if err := fs.Parse(args); err != nil {
+	if !parseOptions(fs, args) {
 		return 2
 	}
 

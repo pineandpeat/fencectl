@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pineandpeat/fencectl/internal/clientfiles"
+	"github.com/pineandpeat/fencectl/internal/fsutil"
 	"github.com/pineandpeat/fencectl/internal/policy"
 )
 
@@ -34,7 +36,7 @@ type Lockfile struct {
 
 // Drift describes a single integrity violation between the current repository and its lockfile.
 type Drift struct {
-	Status   string `json:"status"` // modified | added | deleted
+	Status   string `json:"status"` // modified | added | deleted | untracked
 	Path     string `json:"path"`
 	Expected string `json:"expected_sha256,omitempty"`
 	Actual   string `json:"actual_sha256,omitempty"`
@@ -49,7 +51,7 @@ type VerifyReport struct {
 	Findings []policy.Finding `json:"findings,omitempty"`
 }
 
-// Snapshot walks rootDir, discovers all AI agent configs/hooks/rules/skills across all 12 ecosystems,
+// Snapshot walks rootDir, discovers supported configuration and instruction files,
 // and computes deterministic SHA-256 digests.
 func Snapshot(rootDir string) (*Lockfile, error) {
 	absRoot, err := filepath.Abs(rootDir)
@@ -58,9 +60,16 @@ func Snapshot(rootDir string) (*Lockfile, error) {
 	}
 
 	var entries []Entry
+	root, err := os.Lstat(absRoot)
+	if err != nil {
+		return nil, err
+	}
+	if !root.IsDir() {
+		return nil, fmt.Errorf("expected directory: %s", absRoot)
+	}
 	err = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return nil
+			return walkErr
 		}
 		rel, err := filepath.Rel(absRoot, path)
 		if err != nil || rel == "." {
@@ -70,7 +79,7 @@ func Snapshot(rootDir string) (*Lockfile, error) {
 
 		if d.IsDir() {
 			base := d.Name()
-			if base == ".git" || base == "node_modules" || base == "vendor" || base == "dist" || base == "build" || base == ".next" || base == "target" {
+			if ignoredDir(base) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -80,6 +89,9 @@ func Snapshot(rootDir string) (*Lockfile, error) {
 			return nil
 		}
 
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("non-regular tracked config: %s", relSlash)
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
@@ -113,7 +125,7 @@ func Write(lockPath string, lf *Lockfile) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(lockPath, append(b, '\n'), 0o644)
+	return fsutil.AtomicWriteFile(lockPath, append(b, '\n'), 0o644)
 }
 
 // Read loads an existing lockfile from disk.
@@ -122,9 +134,23 @@ func Read(lockPath string) (*Lockfile, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseLockfile(raw, lockPath)
+}
+
+func parseLockfile(raw []byte, lockPath string) (*Lockfile, error) {
 	var lf Lockfile
 	if err := json.Unmarshal(raw, &lf); err != nil {
 		return nil, fmt.Errorf("parse lockfile %q: %w", lockPath, err)
+	}
+	if lf.Version != 1 {
+		return nil, fmt.Errorf("unsupported lock file version")
+	}
+	seen := map[string]bool{}
+	for _, e := range lf.Entries {
+		if e.Path == "" || seen[e.Path] {
+			return nil, fmt.Errorf("missing or duplicate lock entry")
+		}
+		seen[e.Path] = true
 	}
 	return &lf, nil
 }
@@ -140,6 +166,9 @@ func Verify(rootDir, lockPath string) (*VerifyReport, error) {
 		return nil, err
 	}
 
+	return compare(rootDir, lockPath, expected, current), nil
+}
+func compare(rootDir, lockPath string, expected, current *Lockfile) *VerifyReport {
 	expMap := make(map[string]Entry, len(expected.Entries))
 	for _, e := range expected.Entries {
 		expMap[e.Path] = e
@@ -158,6 +187,16 @@ func Verify(rootDir, lockPath string) (*VerifyReport, error) {
 	for _, e := range expected.Entries {
 		cur, ok := curMap[e.Path]
 		if !ok {
+			if !isTrackedAIFile(e.Path) || ignoredIndexPath(e.Path) {
+				rep.Drifts = append(rep.Drifts, Drift{Status: "untracked", Path: e.Path, Expected: e.SHA256})
+				rep.Findings = append(rep.Findings, policy.Finding{
+					RuleID: "lock/outside-current-scope", Action: policy.ActionConfirm, Severity: policy.SeverityHigh,
+					Title:  "Previously pinned path is outside the current scan",
+					Reason: "This check no longer inspects the path. Its presence and contents are unknown.",
+					File:   e.Path, Remediation: "Review the file and any replacement controls before refreshing the lock.",
+				})
+				continue
+			}
 			rep.Drifts = append(rep.Drifts, Drift{
 				Status:   "deleted",
 				Path:     e.Path,
@@ -215,7 +254,7 @@ func Verify(rootDir, lockPath string) (*VerifyReport, error) {
 		}
 	}
 
-	return rep, nil
+	return rep
 }
 
 func isTrackedAIFile(relSlash string) bool {
@@ -227,16 +266,19 @@ func isTrackedAIFile(relSlash string) bool {
 		return false
 	}
 
+	if clientfiles.Client(lower) != "" {
+		return true
+	}
 	// Exact root or nested instruction/skill/config filenames.
 	switch base {
 	case "agents.md", "claude.md", "gemini.md", "skill.md",
-		".cursorrules", ".windsurfrules", ".clinerules", ".roorules", ".roomodes",
-		".mcp.json", "opencode.json", ".aider.conf.yml", ".fencectl.yaml",
+		".cursorrules",
+		".mcp.json", "opencode.json", "opencode.jsonc", ".aider.conf.yml", ".aider.conf.yaml", ".fencectl.yaml",
 		"copilot-instructions.md":
 		return true
 	}
 
-	// Tracked agent directories across all 12 ecosystems.
+	// Tracked agent directories.
 	trackedPrefixes := []string{
 		".claude/",
 		".codex/",
@@ -244,11 +286,9 @@ func isTrackedAIFile(relSlash string) bool {
 		".agents/",
 		".agent/",
 		".cursor/",
-		".windsurf/",
 		".pi/",
 		".t3/",
 		".opencode/",
-		".roo/",
 		".grok/",
 		".vscode/mcp.json",
 		".github/copilot-instructions.md",

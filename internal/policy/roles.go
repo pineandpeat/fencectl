@@ -18,15 +18,15 @@ func BuiltinRoles() []RoleSpec {
 	return []RoleSpec{
 		{
 			Name:        "readonly",
-			Description: "Strict read-only research/audit agent: blocks all file writes, mutating shell commands, and outbound network egress.",
+			Description: "Restrict recognized writes, mutating shell commands and network commands.",
 		},
 		{
 			Name:        "reviewer",
-			Description: "Code-review subagent: blocks all file writes, git commits, and git pushes while allowing read-only diff, lint, and test runs.",
+			Description: "Restrict recognized writes, commits and pushes during review.",
 		},
 		{
 			Name:        "coder",
-			Description: "Workspace implementation subagent: allows local edits, builds, and tests, while denying git push, remote deploys, and package publishes.",
+			Description: "Restrict recognized push, deploy and publish operations.",
 		},
 	}
 }
@@ -58,7 +58,7 @@ func NormalizeRole(role string) (string, error) {
 	case "", "readonly", "reviewer", "coder":
 		return r, nil
 	default:
-		return "", fmt.Errorf("unknown agent role %q (supported: readonly, reviewer, coder)", role)
+		return "", fmt.Errorf("unknown agent role (supported: readonly, reviewer, coder)")
 	}
 }
 
@@ -112,7 +112,7 @@ func (e *Engine) evaluateRoleCommand(a *ast.Analysis) []Finding {
 					RuleID:      "role/" + role + "-write-blocked",
 					Action:      ActionDeny,
 					Severity:    SeverityHigh,
-					Title:       fmt.Sprintf("Role %q forbids mutating command %q", role, cmd.Name),
+					Title:       fmt.Sprintf("Role %q forbids mutating commands", role),
 					Reason:      fmt.Sprintf("command %q modifies workspace or repository state under --role %s", cmd.Raw, role),
 					Command:     cmd.Raw,
 					Remediation: fmt.Sprintf("Use read-only inspection commands under --role %s.", role),

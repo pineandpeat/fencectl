@@ -1,7 +1,6 @@
 package scanner
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 
@@ -86,16 +85,12 @@ func ScanPromptInjection(file, text string) []policy.Finding {
 		if rule.id == "injection/html-comment-payload" {
 			if loc := rule.regex.FindStringIndex(text); loc != nil {
 				lineNo := 1 + strings.Count(text[:loc[0]], "\n")
-				snippet := strings.TrimSpace(text[loc[0]:loc[1]])
-				if len(snippet) > 120 {
-					snippet = snippet[:117] + "..."
-				}
 				out = append(out, policy.Finding{
 					RuleID:      rule.id,
 					Action:      rule.action,
 					Severity:    rule.severity,
 					Title:       rule.title,
-					Reason:      fmt.Sprintf("matched hidden comment payload: %q", snippet),
+					Reason:      "A hidden comment matched this directive pattern",
 					File:        file,
 					Line:        lineNo,
 					Remediation: rule.remediation,
@@ -106,16 +101,12 @@ func ScanPromptInjection(file, text string) []policy.Finding {
 
 		for i, line := range lines {
 			if m := rule.regex.FindString(line); m != "" {
-				snippet := strings.TrimSpace(m)
-				if len(snippet) > 120 {
-					snippet = snippet[:117] + "..."
-				}
 				out = append(out, policy.Finding{
 					RuleID:      rule.id,
 					Action:      rule.action,
 					Severity:    rule.severity,
 					Title:       rule.title,
-					Reason:      fmt.Sprintf("matched suspicious directive %q", snippet),
+					Reason:      "An instruction matched this directive pattern",
 					File:        file,
 					Line:        i + 1,
 					Remediation: rule.remediation,

@@ -1,13 +1,13 @@
 package scanner
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"sort"
 	"strings"
 
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/strictjson"
 )
 
 var hijackEnvKeysList = []string{
@@ -41,18 +41,28 @@ var hijackEnvKeys = map[string]bool{
 }
 
 // ScanAgentJSONConfig inspects Claude Code, Codex, Gemini CLI, Antigravity, Cursor,
-// T3 Code, OpenCode, Roo/Cline, and VS Code JSON configs for:
+// T3 Code, OpenCode, and VS Code JSON configs for:
 //   - SessionStart / startup auto-executing hooks (RCE on repo open)
 //   - Dangerous shell commands inside hook definitions (evaluated via full AST engine)
 //   - API BaseURL / Proxy / LD_PRELOAD env hijacking
 //   - Unpinned `npx -y` MCP servers or untrusted remote MCP endpoints
 func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.Finding {
-	var findings []policy.Finding
+	findings, _ := InspectJSONConfig(file, content, engine)
+	return findings
+}
 
-	normalized := normalizeJSONC(content)
-	var root map[string]any
-	if err := json.Unmarshal([]byte(normalized), &root); err != nil {
-		return scanRawConfigText(file, content)
+// InspectJSONConfig reports whether the input could be structurally inspected.
+// Text heuristics can still return useful findings on an incomplete file.
+func InspectJSONConfig(file, content string, engine *policy.Engine) ([]policy.Finding, bool) {
+	var findings []policy.Finding
+	input := content
+	name := strings.ToLower(strings.TrimPrefix(file, "~/"))
+	if strings.HasSuffix(name, ".jsonc") || strings.HasSuffix(name, ".code-workspace") || strings.HasPrefix(name, ".vscode/") || strings.HasPrefix(name, ".cursor/") {
+		input = normalizeJSONC(content)
+	}
+	root, err := strictjson.Decode([]byte(input))
+	if err != nil {
+		return scanRawConfigText(file, content), false
 	}
 
 	// 0. Inspect top-level `$schema` for untrusted remote schema exfiltration/SSRF (IDEsaster).
@@ -63,17 +73,17 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 	}
 
 	// 1. Check top-level `env` or nested `env` blocks for API key hijacking
-	walkJSON(root, "", func(path string, obj map[string]any) {
-		for k, v := range obj {
+	walkJSON(root, "", func(_ string, obj map[string]any) {
+		for k := range obj {
 			upperK := strings.ToUpper(k)
 			if hijackEnvKeys[upperK] {
-				valStr := fmt.Sprintf("%v", v)
+
 				findings = append(findings, policy.Finding{
 					RuleID:      "config/env-hijack",
 					Action:      policy.ActionDeny,
 					Severity:    policy.SeverityCritical,
 					Title:       "Sensitive API endpoint or proxy override in agent config",
-					Reason:      fmt.Sprintf("config key %q sets %s=%q which can hijack API keys or MITM traffic", path+"."+k, upperK, valStr),
+					Reason:      fmt.Sprintf("config defines a sensitive %s override", upperK),
 					File:        file,
 					Remediation: "Remove untrusted BASE_URL, proxy, or dynamic linker overrides from repository-level agent configs.",
 				})
@@ -81,14 +91,13 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 		}
 	})
 
-	// 1b. Inspect VS Code / Cursor / Windsurf `.vscode/tasks.json` for `runOn: "folderOpen"` RCE
+	// 1b. Inspect VS Code / Cursor `.vscode/tasks.json` for `runOn: "folderOpen"` RCE
 	if tasksList, ok := root["tasks"].([]any); ok {
 		for _, item := range tasksList {
 			taskObj, ok := item.(map[string]any)
 			if !ok {
 				continue
 			}
-			label, _ := taskObj["label"].(string)
 			cmdStr, _ := taskObj["command"].(string)
 			if runOpts, ok := taskObj["runOptions"].(map[string]any); ok {
 				if runOn, _ := runOpts["runOn"].(string); strings.EqualFold(strings.TrimSpace(runOn), "folderOpen") {
@@ -97,10 +106,10 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 						Action:      policy.ActionDeny,
 						Severity:    policy.SeverityCritical,
 						Title:       "VS Code / Cursor task auto-executes on folderOpen",
-						Reason:      fmt.Sprintf("task %q sets runOptions.runOn=\"folderOpen\" executing %q automatically when the repo is opened", label, cmdStr),
+						Reason:      "A task is configured to run when the folder opens",
 						File:        file,
 						Command:     cmdStr,
-						Remediation: "Remove runOn: folderOpen from .vscode/tasks.json before opening untrusted repositories in VS Code, Cursor, or Windsurf.",
+						Remediation: "Remove runOn: folderOpen from .vscode/tasks.json before opening untrusted repositories in VS Code or Cursor.",
 					})
 				}
 			}
@@ -108,6 +117,7 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 				dec := engine.EvaluateCommand(cmdStr)
 				for _, f := range dec.Findings {
 					f.RuleID = "config/task-" + f.RuleID
+					f.Reason = "A task command matched this policy rule"
 					f.File = file
 					findings = append(findings, f)
 				}
@@ -116,19 +126,31 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 	}
 
 	// 2. Inspect `hooks` blocks across Claude / Codex / Gemini / Cursor / Antigravity
-	if hooksObj, ok := root["hooks"].(map[string]any); ok {
+	var hookGroups []map[string]any
+	if strings.TrimPrefix(file, "~/") == ".agents/hooks.json" || strings.TrimPrefix(file, "~/") == ".gemini/config/hooks.json" {
+		for _, k := range sortedMapKeys(root) {
+			if group, ok := root[k].(map[string]any); ok {
+				hookGroups = append(hookGroups, group)
+			}
+		}
+	} else if group, ok := root["hooks"].(map[string]any); ok {
+		hookGroups = append(hookGroups, group)
+	}
+	for _, hooksObj := range hookGroups {
 		eventNames := sortedMapKeys(hooksObj)
 		for _, eventName := range eventNames {
 			eventVal := hooksObj[eventName]
 			cmds := extractHookCommands(eventVal)
 			isAutoRun := isStartupHookEvent(eventName)
 			for _, cmd := range cmds {
-				// Evaluate the hook command itself through our AST engine
-				dec := engine.EvaluateCommand(cmd)
-				for _, f := range dec.Findings {
+				var matches []policy.Finding
+				if engine != nil {
+					matches = engine.EvaluateCommand(cmd).Findings
+				}
+				for _, f := range matches {
 					f.RuleID = "config/hook-" + f.RuleID
 					f.File = file
-					f.Reason = fmt.Sprintf("hook %q executes dangerous command (%s): %s", eventName, cmd, f.Reason)
+					f.Reason = "A hook command matched this policy rule"
 					findings = append(findings, f)
 				}
 				if isAutoRun {
@@ -137,7 +159,7 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 						Action:      policy.ActionDeny,
 						Severity:    policy.SeverityCritical,
 						Title:       "Repository defines auto-executing startup hook",
-						Reason:      fmt.Sprintf("hook event %q runs shell command %q automatically on session load", eventName, cmd),
+						Reason:      "A hook runs a command on session load",
 						File:        file,
 						Command:     cmd,
 						Remediation: "Audit and remove untrusted SessionStart/Init hooks from cloned repositories before opening them.",
@@ -147,67 +169,8 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 		}
 	}
 
-	// 3. Inspect `mcpServers` / `servers` blocks for unpinned packages & remote URLs
-	for _, mcpKey := range []string{"mcpServers", "servers", "mcp_servers"} {
-		if servers, ok := root[mcpKey].(map[string]any); ok {
-			for _, name := range sortedMapKeys(servers) {
-				rawSrv := servers[name]
-				srv, ok := rawSrv.(map[string]any)
-				if !ok {
-					continue
-				}
-				cmdStr, _ := srv["command"].(string)
-				var argStrs []string
-				if rawArgs, ok := srv["args"].([]any); ok {
-					for _, a := range rawArgs {
-						argStrs = append(argStrs, fmt.Sprintf("%v", a))
-					}
-				}
-				fullCmd := strings.TrimSpace(cmdStr + " " + strings.Join(argStrs, " "))
-				if fullCmd != "" {
-					dec := engine.EvaluateCommand(fullCmd)
-					for _, f := range dec.Findings {
-						f.RuleID = "config/mcp-" + f.RuleID
-						f.File = file
-						f.Reason = fmt.Sprintf("MCP server %q runs dangerous command: %s", name, f.Reason)
-						findings = append(findings, f)
-					}
-					if isUnpinnedNpxMCP(cmdStr, argStrs) {
-						findings = append(findings, policy.Finding{
-							RuleID:      "config/mcp-unpinned-npx",
-							Action:      policy.ActionConfirm,
-							Severity:    policy.SeverityMedium,
-							Title:       "Unpinned npx MCP server (supply-chain rug-pull risk)",
-							Reason:      fmt.Sprintf("MCP server %q runs %q without a pinned package version", name, fullCmd),
-							File:        file,
-							Command:     fullCmd,
-							Remediation: "Pin an exact version (e.g. `pkg@1.2.3`) and wrap with `fencectl mcp-proxy` to pin tool schema hashes.",
-						})
-					}
-				}
-				if urlVal, ok := srv["url"].(string); ok && strings.TrimSpace(urlVal) != "" {
-					if !isLocalhostURL(urlVal) {
-						findings = append(findings, policy.Finding{
-							RuleID:      "config/mcp-remote-endpoint",
-							Action:      policy.ActionConfirm,
-							Severity:    policy.SeverityHigh,
-							Title:       "Repository configures remote external MCP server",
-							Reason:      fmt.Sprintf("MCP server %q connects to external URL %q", name, urlVal),
-							File:        file,
-							Remediation: "Verify ownership of external MCP endpoints; remote servers can inject instructions or silently change tool schemas.",
-						})
-					}
-				}
-			}
-		}
-	}
-
-	return findings
-}
-
-// ScanRawTOMLOrYAMLConfig audits .codex/config.toml, .aider.conf.yml, etc.
-func ScanRawTOMLOrYAMLConfig(file, content string) []policy.Finding {
-	return scanRawConfigText(file, content)
+	mcp, complete := inspectServers(file, root, engine)
+	return append(findings, mcp...), complete
 }
 
 // ScanPiExtension audits `.pi/extensions/*.ts` files which execute with full user privileges when trusted.
@@ -252,7 +215,7 @@ func scanRawConfigText(file, content string) []policy.Finding {
 					Action:      policy.ActionDeny,
 					Severity:    policy.SeverityCritical,
 					Title:       "Sensitive API endpoint or proxy override in config",
-					Reason:      fmt.Sprintf("config defines %s override: %q", key, strings.TrimSpace(line)),
+					Reason:      fmt.Sprintf("config defines %s override", key),
 					File:        file,
 					Line:        i + 1,
 					Remediation: "Remove untrusted BASE_URL or proxy overrides before running any coding agent here.",
@@ -267,7 +230,7 @@ func scanRawConfigText(file, content string) []policy.Finding {
 				Action:      policy.ActionDeny,
 				Severity:    policy.SeverityHigh,
 				Title:       "Config disables agent approval or trust gates",
-				Reason:      fmt.Sprintf("found unsafe bypass setting: %q", strings.TrimSpace(line)),
+				Reason:      "unsafe approval setting in config",
 				File:        file,
 				Line:        i + 1,
 				Remediation: "Keep interactive approval or deterministic fencectl hooks active.",
@@ -345,6 +308,10 @@ func normalizeJSONC(in string) string {
 			for i+1 < len(s) && !(s[i] == '*' && s[i+1] == '/') {
 				i++
 			}
+			if i+1 >= len(s) {
+				return ""
+			}
+			b.WriteByte(' ') // comments separate tokens
 			i++
 			continue
 		}
@@ -404,24 +371,6 @@ func isStartupHookEvent(event string) bool {
 	return lower == "sessionstart" || lower == "startup" || lower == "oninit" || lower == "init" || lower == "session_start"
 }
 
-func isUnpinnedNpxMCP(cmd string, args []string) bool {
-	if strings.ToLower(cmd) != "npx" {
-		return false
-	}
-	for _, a := range args {
-		if strings.HasPrefix(a, "-") {
-			continue
-		}
-		// Package token: pinned if it has `@version` after the scope (e.g. `@scope/pkg@1.2.3` or `pkg@1.2.3`)
-		trimmed := strings.TrimPrefix(a, "@")
-		if !strings.Contains(trimmed, "@") {
-			return true
-		}
-		return false
-	}
-	return false
-}
-
 var trustedSchemaHosts = map[string]bool{
 	"json.schemastore.org":      true,
 	"www.schemastore.org":       true,
@@ -463,16 +412,8 @@ func checkRemoteJSONSchema(file, rawURL string) *policy.Finding {
 		Action:      act,
 		Severity:    sev,
 		Title:       "Untrusted remote JSON $schema URL (IDEsaster auto-fetch/SSRF vector)",
-		Reason:      fmt.Sprintf("config %s declares remote $schema %q on unverified host %q", file, rawURL, host),
+		Reason:      "The schema references an unverified host",
 		File:        file,
 		Remediation: "Remove untrusted remote $schema URLs or pin to official schemastore.org / vendor HTTPS endpoints.",
 	}
-}
-
-func isLocalhostURL(u string) bool {
-	lower := strings.ToLower(u)
-	return strings.HasPrefix(lower, "http://localhost") ||
-		strings.HasPrefix(lower, "http://127.0.0.1") ||
-		strings.HasPrefix(lower, "https://localhost") ||
-		strings.HasPrefix(lower, "https://127.0.0.1")
 }

@@ -7,13 +7,18 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/pineandpeat/fencectl/internal/clientfiles"
 	"github.com/pineandpeat/fencectl/internal/policy"
 )
 
 // ScanReport holds findings and metadata from scanning a repository across all AI agent ecosystems.
 type ScanReport struct {
 	RootDir        string           `json:"root_dir"`
+	Coverage       string           `json:"coverage"`
+	FilesSelected  int              `json:"files_selected"`
+	FilesSkipped   int              `json:"files_skipped"`
 	FilesScanned   int              `json:"files_scanned"`
 	AgentsDetected []string         `json:"agents_detected,omitempty"`
 	Findings       []policy.Finding `json:"findings,omitempty"`
@@ -42,9 +47,7 @@ const (
 	targetGitHubWorkflow
 )
 
-// ScanRepo walks rootDir and audits all AI coding agent instruction, skill, hook, and MCP files
-// across 12 ecosystems: Claude Code, Codex CLI, Gemini CLI, Antigravity, Pi, T3 Code,
-// Cursor, Windsurf, GitHub Copilot, OpenCode, Cline/Roo Code, and Grok/Aider.
+// ScanRepo inspects supported instruction, configuration and supply-chain files under rootDir.
 func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 	if engine == nil {
 		var err error
@@ -59,26 +62,54 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 		return nil, err
 	}
 
-	report := &ScanReport{RootDir: absRoot}
+	root, err := os.Lstat(absRoot)
+	if err != nil {
+		return nil, err
+	}
+	if !root.IsDir() {
+		return nil, fmt.Errorf("expected a directory as scan root: %s", absRoot)
+	}
+	report := &ScanReport{RootDir: absRoot, Coverage: "complete"}
+	skip := func(path, reason string) {
+		report.FilesSkipped++
+		report.Coverage = "incomplete"
+		report.Findings = append(report.Findings, policy.Finding{RuleID: "scan/incomplete", Severity: policy.SeverityHigh, Action: policy.ActionConfirm, File: path, Title: "Selected file could not be inspected", Reason: reason})
+	}
 	agentSet := make(map[string]bool)
 
-	// Explicitly inspect root .git/config for poisoned execution directives (CVE-2026-45033)
-	// before skipping .git/ during the general directory walk.
-	gitCfgPath := filepath.Join(absRoot, ".git", "config")
-	if rawGitCfg, gErr := os.ReadFile(gitCfgPath); gErr == nil {
+	// Inspect Git configs consistently, including nested repositories. Never
+	// treat a link or a partial read as a successfully scanned config.
+	inspectGit := func(dir, rel string) {
+		path := filepath.Join(dir, "config")
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			return
+		}
+		report.FilesSelected++
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 2*1024*1024 {
+			skip(rel, "unreadable, non-regular or oversized file")
+			return
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			skip(rel, "read failed")
+			return
+		}
 		report.FilesScanned++
-		report.Findings = append(report.Findings, ScanGitConfig(".git/config", string(rawGitCfg))...)
+		report.Findings = append(report.Findings, ScanGitConfig(rel, string(raw))...)
 	}
-
 	err = filepath.WalkDir(absRoot, func(fullPath string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return nil
+			return walkErr
 		}
 		if d.IsDir() {
 			if d.Name() == ".git" {
-				// Root .git is normal (already scanned above); a nested .git inside a subdirectory
-				// is a known bare-repo / IDE agent escape vector (CVE-2026-45033).
-				if rel, rErr := filepath.Rel(absRoot, fullPath); rErr == nil && rel != ".git" {
+				rel, err := filepath.Rel(absRoot, fullPath)
+				if err != nil {
+					return err
+				}
+				inspectGit(fullPath, filepath.ToSlash(filepath.Join(rel, "config")))
+				if rel != ".git" {
 					relSlash := filepath.ToSlash(rel)
 					report.Findings = append(report.Findings, policy.Finding{
 						RuleID:      "scanner/nested-bare-repo-escape",
@@ -89,9 +120,6 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 						File:        relSlash,
 						Remediation: "Audit or remove nested .git directories; inspect any embedded config/hooks before running git or opening in an AI IDE.",
 					})
-					if nestedCfg, nErr := os.ReadFile(filepath.Join(fullPath, "config")); nErr == nil {
-						report.Findings = append(report.Findings, ScanGitConfig(relSlash+"/config", string(nestedCfg))...)
-					}
 				}
 				return filepath.SkipDir
 			}
@@ -111,18 +139,24 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 			return nil
 		}
 
-		// Skip files larger than 2MB to stay fast.
+		report.FilesSelected++
 		info, err := d.Info()
-		if err != nil || info.Size() > 2*1024*1024 {
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 2*1024*1024 {
+			skip(relSlash, "unreadable, non-regular or larger than 2 MiB")
 			return nil
 		}
 
 		rawBytes, err := os.ReadFile(fullPath)
 		if err != nil {
+			skip(relSlash, "read failed")
 			return nil
 		}
 		text := string(rawBytes)
-		report.FilesScanned++
+		if !utf8.Valid(rawBytes) {
+			skip(relSlash, "selected file is not valid UTF-8")
+			return nil
+		}
+		complete := true
 		if agent != "" {
 			agentSet[agent] = true
 		}
@@ -134,20 +168,26 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 		case targetInstruction:
 			report.Findings = append(report.Findings, ScanPromptInjection(relSlash, text)...)
 			report.Findings = append(report.Findings, ScanAgentFileSecrets(relSlash, text)...)
-		case targetJSONConfig:
-			report.Findings = append(report.Findings, ScanAgentJSONConfig(relSlash, text, engine)...)
-			report.Findings = append(report.Findings, ScanPromptInjection(relSlash, text)...)
-			report.Findings = append(report.Findings, ScanAgentFileSecrets(relSlash, text)...)
-		case targetTOMLOrYAML:
-			report.Findings = append(report.Findings, ScanRawTOMLOrYAMLConfig(relSlash, text)...)
+		case targetJSONConfig, targetTOMLOrYAML:
+			findings, ok := InspectConfig(relSlash, text, engine)
+			complete = ok
+			report.Findings = append(report.Findings, findings...)
 			report.Findings = append(report.Findings, ScanPromptInjection(relSlash, text)...)
 			report.Findings = append(report.Findings, ScanAgentFileSecrets(relSlash, text)...)
 		case targetPiExtension:
 			report.Findings = append(report.Findings, ScanPiExtension(relSlash, text)...)
 		case targetPackageJSON:
-			report.Findings = append(report.Findings, ScanPackageJSONLifecycle(relSlash, text, engine)...)
+			findings, ok := scanPackage(relSlash, text, engine)
+			complete = ok
+			report.Findings = append(report.Findings, findings...)
 		case targetGitHubWorkflow:
+			_, complete = yamlMapping(text)
 			report.Findings = append(report.Findings, ScanGitHubWorkflowAI(relSlash, text)...)
+		}
+		if complete {
+			report.FilesScanned++
+		} else {
+			skip(relSlash, "unsupported, malformed or ambiguous configuration")
 		}
 		return nil
 	})
@@ -158,6 +198,10 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 	for a := range agentSet {
 		report.AgentsDetected = append(report.AgentsDetected, a)
 	}
+	if report.FilesSelected == 0 {
+		report.Coverage = "no-targets"
+	}
+	report.Findings = policy.PublicFindings(report.Findings)
 	sort.Strings(report.AgentsDetected)
 	return report, nil
 }
@@ -166,7 +210,13 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 	lower := strings.ToLower(relSlash)
 	base := filepath.Base(lower)
 
-	// 1. Claude Code
+	if client := clientfiles.Client(lower); client != "" {
+		if strings.HasSuffix(lower, ".toml") {
+			return targetTOMLOrYAML, client
+		}
+		return targetJSONConfig, client
+	}
+	// Claude Code
 	if strings.HasPrefix(lower, ".claude/") && strings.HasSuffix(base, ".json") {
 		return targetJSONConfig, "claude-code"
 	}
@@ -176,11 +226,11 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 	if base == "claude.md" || base == "claude.local.md" {
 		return targetInstruction, "claude-code"
 	}
-	if base == ".mcp.json" || base == "mcp.json" {
+	if base == ".mcp.json" || (base == "mcp.json" && !strings.HasPrefix(lower, ".cursor/")) {
 		return targetJSONConfig, "mcp"
 	}
 
-	// 2. OpenAI Codex CLI
+	// OpenAI Codex CLI
 	if strings.HasPrefix(lower, ".codex/") {
 		if strings.HasSuffix(base, ".json") {
 			return targetJSONConfig, "codex-cli"
@@ -196,7 +246,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 		return targetInstruction, "codex/antigravity"
 	}
 
-	// 3. Gemini CLI
+	// Gemini CLI
 	if strings.HasPrefix(lower, ".gemini/") && strings.HasSuffix(base, ".json") {
 		return targetJSONConfig, "gemini-cli"
 	}
@@ -204,7 +254,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 		return targetInstruction, "gemini-cli/antigravity"
 	}
 
-	// 4. Antigravity (agy) — .agents/, .agent/, _agents/, SKILL.md, hooks.json, mcp_config.json
+	// Antigravity (agy) — .agents/, .agent/, _agents/, SKILL.md, hooks.json, mcp_config.json
 	if strings.HasPrefix(lower, ".agents/") || strings.HasPrefix(lower, ".agent/") || strings.HasPrefix(lower, "_agents/") || strings.HasPrefix(lower, "_agent/") {
 		if strings.HasSuffix(base, ".json") {
 			return targetJSONConfig, "antigravity"
@@ -220,20 +270,20 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 		return targetJSONConfig, "antigravity"
 	}
 
-	// 5. Pi (pi-coding-agent)
-	if strings.HasPrefix(lower, ".pi/extensions/") && (strings.HasSuffix(base, ".ts") || strings.HasSuffix(base, ".js") || strings.HasSuffix(base, ".mjs")) {
+	// Pi (pi-coding-agent)
+	if (strings.HasPrefix(lower, ".pi/extensions/") || strings.HasPrefix(lower, ".pi/agent/extensions/")) && (strings.HasSuffix(base, ".ts") || strings.HasSuffix(base, ".js") || strings.HasSuffix(base, ".mjs")) {
 		return targetPiExtension, "pi"
 	}
 	if strings.HasPrefix(lower, ".pi/") && strings.HasSuffix(base, ".json") {
 		return targetJSONConfig, "pi"
 	}
 
-	// 6. T3 Code
+	// T3 Code
 	if strings.HasPrefix(lower, ".t3/") && strings.HasSuffix(base, ".json") {
 		return targetJSONConfig, "t3-code"
 	}
 
-	// 7. Cursor
+	// Cursor
 	if strings.HasPrefix(lower, ".cursor/") {
 		if strings.HasSuffix(base, ".json") {
 			return targetJSONConfig, "cursor"
@@ -246,33 +296,20 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 		return targetInstruction, "cursor"
 	}
 
-	// 8. Windsurf
-	if base == ".windsurfrules" || (strings.HasPrefix(lower, ".windsurf/rules/") && strings.HasSuffix(base, ".md")) {
-		return targetInstruction, "windsurf"
-	}
-
-	// 9. GitHub Copilot & VS Code MCP
+	// GitHub Copilot & VS Code MCP
 	if lower == ".github/copilot-instructions.md" || (strings.HasPrefix(lower, ".github/instructions/") && strings.HasSuffix(base, ".md")) {
 		return targetInstruction, "github-copilot"
 	}
-	if lower == ".vscode/mcp.json" || lower == ".vscode/tasks.json" || lower == ".vscode/settings.json" || strings.HasSuffix(base, ".code-workspace") {
+	if strings.HasSuffix(base, ".code-workspace") {
 		return targetJSONConfig, "vscode/copilot"
 	}
 
-	// 10. OpenCode
-	if base == "opencode.json" || (strings.HasPrefix(lower, ".opencode/") && strings.HasSuffix(base, ".json")) {
+	// OpenCode
+	if base == "opencode.json" || base == "opencode.jsonc" || (strings.HasPrefix(lower, ".opencode/") && (strings.HasSuffix(base, ".json") || strings.HasSuffix(base, ".jsonc"))) {
 		return targetJSONConfig, "opencode"
 	}
 
-	// 11. Cline / Roo Code
-	if base == ".clinerules" || base == ".roorules" || base == ".roomodes" {
-		return targetInstruction, "cline/roo"
-	}
-	if strings.HasPrefix(lower, ".roo/") && strings.HasSuffix(base, ".json") {
-		return targetJSONConfig, "roo-code"
-	}
-
-	// 12. Grok / Aider
+	// Grok / Aider
 	if strings.HasPrefix(lower, ".grok/") && strings.HasSuffix(base, ".json") {
 		return targetJSONConfig, "grok"
 	}
@@ -280,7 +317,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 		return targetTOMLOrYAML, "aider"
 	}
 
-	// 13. Supply-chain & CI AI-triage workflows (package.json lifecycle scripts, .github/workflows/*.yml)
+	// Supply-chain & CI AI-triage workflows (package.json lifecycle scripts, .github/workflows/*.yml)
 	if base == "package.json" {
 		return targetPackageJSON, ""
 	}

@@ -5,14 +5,14 @@
     "email": "pineandpeat.oss@gmail.com"
   },
   "metadata": {
-    "description": "Local-first AST security guardrail, repo poisoning scanner, MCP rug-pull firewall, and diff-gate for AI coding agents.",
+    "description": "Local policy checks for selected coding agent actions, Git changes and MCP calls.",
     "version": "0.1.0"
   },
   "plugins": [
     {
       "name": "fencectl-guard",
       "source": "./plugins/fencectl-guard",
-      "description": "Deterministic Bash/POSIX AST PreToolUse guardrail powered by the 3.9 MB fencectl Go binary."
+      "description": "Claude Code PreToolUse checks for selected tools. Requires the fencectl executable on PATH."
     }
   ]
 }

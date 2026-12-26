@@ -1,15 +1,28 @@
-package mcpguard
+package mcpguard_test
 
 import (
 	"bytes"
 	"context"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/pineandpeat/fencectl/internal/cli"
+	"github.com/pineandpeat/fencectl/internal/mcpguard"
 	"github.com/pineandpeat/fencectl/internal/policy"
 	"github.com/pineandpeat/fencectl/internal/sandbox"
 )
+
+// Landlock starts the current executable with the private child command.
+// In a Go test the current executable is the test binary. Route only that
+// invocation to the real CLI so it cannot start the test suite again.
+func TestMain(m *testing.M) {
+	if runtime.GOOS == "linux" && len(os.Args) > 1 && os.Args[1] == "__landlock-exec" {
+		os.Exit(cli.Run(os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
 
 func TestProxyRunWithSandbox(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
@@ -24,7 +37,7 @@ func TestProxyRunWithSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	ws := t.TempDir()
-	p := &Proxy{
+	p := &mcpguard.Proxy{
 		ServerKey: "sandboxed-echo",
 		Engine:    eng,
 		Sandbox: &sandbox.Options{

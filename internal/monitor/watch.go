@@ -10,6 +10,7 @@ import (
 
 	"github.com/pineandpeat/fencectl/internal/audit"
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/redact"
 	"github.com/pineandpeat/fencectl/internal/state"
 )
 
@@ -40,12 +41,12 @@ func RenderFrame(ledger *audit.Ledger, limit int, color bool) (string, error) {
 
 // RenderFrameWithState renders a live snapshot including active session lockdown and secret taint alerts.
 func RenderFrameWithState(ledger *audit.Ledger, store *state.Store, limit int, color bool) (string, error) {
-	sum, entries, err := ledger.Summarize()
-	if err != nil {
-		return "", err
-	}
 	if limit <= 0 {
 		limit = 12
+	}
+	sum, entries, err := ledger.SummarizeRecent(limit)
+	if err != nil {
+		return "", err
 	}
 
 	c := func(code, s string) string {
@@ -62,35 +63,36 @@ func RenderFrameWithState(ledger *audit.Ledger, store *state.Store, limit int, c
 	b.WriteString(strings.Repeat("─", 74) + "\n")
 
 	chainText := c(ansiGreen, "VALID (SHA-256 chain intact)")
-	if !sum.ChainValid {
+	if sum.Total == 0 {
+		chainText = c(ansiDim, "EMPTY (no records to verify)")
+	} else if !sum.ChainValid {
 		chainText = c(ansiRed, "TAMPERED (INTEGRITY ALERT!)")
 	}
 
-	blockRate := 0.0
-	if sum.Total > 0 {
-		blockRate = float64(sum.Denied+sum.Confirmed) / float64(sum.Total) * 100
-	}
-
 	b.WriteString(fmt.Sprintf("  Chain     : %s\n", chainText))
-	b.WriteString(fmt.Sprintf("  Decisions : total=%d  %s=%d  %s=%d  %s=%d  (gated %.1f%%)\n",
+	b.WriteString(fmt.Sprintf("  Decisions : total=%d  %s=%d  %s=%d  %s=%d\n",
 		sum.Total,
 		c(ansiGreen, "allow"), sum.Allowed,
 		c(ansiYellow, "confirm"), sum.Confirmed,
 		c(ansiRed, "deny"), sum.Denied,
-		blockRate,
 	))
+	fmt.Fprintf(&b, "  Instructions : %s\n", sum.ByDisposition)
 
 	if store != nil {
-		if alerts, aErr := store.ActiveAlerts(time.Now()); aErr == nil && len(alerts) > 0 {
+		alerts, aErr := store.ActiveAlerts(time.Now())
+		if aErr != nil {
+			b.WriteString(c(ansiYellow, "  Warning: session state unavailable. Active alerts unknown.\n"))
+		} else if len(alerts) > 0 {
 			b.WriteString("\n" + c(ansiBold+ansiRed, "  ACTIVE STATEFUL DEFENSE ALERTS:") + "\n")
 			for _, a := range alerts {
+				session := redact.Text(a.SessionID).Text
 				if a.Locked {
-					b.WriteString(fmt.Sprintf("    %s session=%s (%s) — run `fencectl unlock --session %s`\n",
-						c(ansiBold+ansiRed, "[LOCKDOWN]"), a.SessionID, a.LockReason, a.SessionID))
+					fmt.Fprintf(&b, "    %s session=%q (%q) — review the session before unlocking\n",
+						c(ansiBold+ansiRed, "[LOCKDOWN]"), session, redact.Text(a.LockReason).Text)
 				}
 				if a.TaintedUntil != nil && time.Now().Before(*a.TaintedUntil) {
-					b.WriteString(fmt.Sprintf("    %s session=%s source=%s until=%s\n",
-						c(ansiBold+ansiYellow, "[TAINTED ]"), a.SessionID, a.TaintedBy, a.TaintedUntil.UTC().Format("15:04:05Z")))
+					b.WriteString(fmt.Sprintf("    %s session=%q source=%s until=%s\n",
+						c(ansiBold+ansiYellow, "[TAINTED ]"), session, a.TaintedBy, a.TaintedUntil.UTC().Format("15:04:05Z")))
 				}
 			}
 		}
@@ -120,15 +122,11 @@ func RenderFrameWithState(ledger *audit.Ledger, store *state.Store, limit int, c
 	}
 
 	// Live event stream
-	b.WriteString("\n" + c(ansiBold, fmt.Sprintf("  Recent Decisions (last %d):", minInt(len(entries), limit))) + "\n")
+	b.WriteString("\n" + c(ansiBold, fmt.Sprintf("  Recent Decisions (last %d):", len(entries))) + "\n")
 	if len(entries) == 0 {
 		b.WriteString(c(ansiDim, "    (no events recorded yet — run `fencectl check --audit ...` or hook an agent)\n"))
 	} else {
-		start := 0
-		if len(entries) > limit {
-			start = len(entries) - limit
-		}
-		for i := len(entries) - 1; i >= start; i-- {
+		for i := len(entries) - 1; i >= 0; i-- {
 			e := entries[i]
 			ts := e.Timestamp
 			if len(ts) >= 19 {
@@ -140,7 +138,7 @@ func RenderFrameWithState(ledger *audit.Ledger, store *state.Store, limit int, c
 				c(ansiDim, ts),
 				badge,
 				truncate(e.Source, 18),
-				truncate(e.Command, 48),
+				string(e.Disposition),
 			))
 		}
 	}
@@ -163,7 +161,9 @@ func Watch(ctx context.Context, ledger *audit.Ledger, w io.Writer, opts Options)
 			return err
 		}
 		if clearScreen {
-			_, _ = io.WriteString(w, ansiClear)
+			if _, err = io.WriteString(w, ansiClear); err != nil {
+				return err
+			}
 		}
 		_, err = io.WriteString(w, frame)
 		return err
@@ -238,9 +238,9 @@ func truncate(s string, max int) string {
 		return s
 	}
 	if max <= 3 {
-		return s[:max]
+		return redact.Prefix(s, max)
 	}
-	return s[:max-3] + "..."
+	return redact.Prefix(s, max-3) + "..."
 }
 
 func minInt(a, b int) int {

@@ -1,12 +1,12 @@
 package secretbroker
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 )
@@ -24,12 +24,30 @@ type binding struct {
 // only for outbound requests targeting each secret's bound AllowedHosts.
 type Session struct {
 	bindings []binding
+	scrubber *strings.Replacer
 }
 
 // NewSession allocates fresh cryptographic placeholders for the given vault entries.
 func NewSession(entries []Entry) (*Session, error) {
 	s := &Session{bindings: make([]binding, 0, len(entries))}
+	seen := make(map[string]bool, len(entries))
+	type replacement struct{ value, marker string }
+	var replacements []replacement
 	for _, e := range entries {
+		key := strings.ToUpper(strings.TrimSpace(e.EnvVar))
+		if err := validateBinding(e.EnvVar, e.Value); err != nil {
+			return nil, err
+		}
+		if seen[key] {
+			return nil, fmt.Errorf("multiple selected secrets use the same environment variable %q", e.EnvVar)
+		}
+		seen[key] = true
+		marker := "[REDACTED:broker:" + e.Name + "]"
+		replacements = append(replacements, replacement{e.Value, marker})
+		if encoded := url.QueryEscape(e.Value); encoded != e.Value {
+			replacements = append(replacements, replacement{encoded, marker})
+		}
+		e.AllowedHosts = append([]string(nil), e.AllowedHosts...)
 		buf := make([]byte, 16)
 		if _, err := rand.Read(buf); err != nil {
 			return nil, fmt.Errorf("generate secret placeholder: %w", err)
@@ -38,6 +56,15 @@ func NewSession(entries []Entry) (*Session, error) {
 			entry:       e,
 			placeholder: PlaceholderPrefix + hex.EncodeToString(buf),
 		})
+	}
+	// Match longer values first so a shared prefix cannot leave a suffix in output.
+	sort.SliceStable(replacements, func(i, j int) bool { return len(replacements[i].value) > len(replacements[j].value) })
+	var pairs []string
+	for _, r := range replacements {
+		pairs = append(pairs, r.value, r.marker)
+	}
+	if len(pairs) > 0 {
+		s.scrubber = strings.NewReplacer(pairs...)
 	}
 	return s, nil
 }
@@ -92,9 +119,11 @@ func (s *Session) InjectRequest(req *http.Request, targetHost string) (int, erro
 	normHost := normalizeRuntimeHost(targetHost)
 	injected := 0
 
-	for k, vals := range req.Header {
+	// Validate all bindings on copies before publishing any plaintext changes.
+	headers := req.Header.Clone()
+	for _, vals := range headers {
 		for i, v := range vals {
-			replaced, count, err := s.replaceForHost(v, normHost)
+			replaced, count, err := s.replaceForHost(v, normHost, false)
 			if err != nil {
 				return 0, err
 			}
@@ -103,11 +132,10 @@ func (s *Session) InjectRequest(req *http.Request, targetHost string) (int, erro
 				injected += count
 			}
 		}
-		req.Header[k] = vals
 	}
 
 	if req.URL != nil && req.URL.RawQuery != "" {
-		replaced, count, err := s.replaceForHost(req.URL.RawQuery, normHost)
+		replaced, count, err := s.replaceForHost(req.URL.RawQuery, normHost, true)
 		if err != nil {
 			return 0, err
 		}
@@ -117,10 +145,11 @@ func (s *Session) InjectRequest(req *http.Request, targetHost string) (int, erro
 		}
 	}
 
+	req.Header = headers
 	return injected, nil
 }
 
-func (s *Session) replaceForHost(input, normHost string) (string, int, error) {
+func (s *Session) replaceForHost(input, normHost string, query bool) (string, int, error) {
 	if !strings.Contains(input, PlaceholderPrefix) {
 		return input, 0, nil
 	}
@@ -134,43 +163,30 @@ func (s *Session) replaceForHost(input, normHost string) (string, int, error) {
 			return "", 0, fmt.Errorf("secret broker blocked exfiltration of %q (%s) to unbound host %q (allowed: %s)",
 				b.entry.Name, b.entry.EnvVar, normHost, strings.Join(b.entry.AllowedHosts, ", "))
 		}
-		out = strings.ReplaceAll(out, b.placeholder, b.entry.Value)
+		value := b.entry.Value
+		if query {
+			value = url.QueryEscape(value)
+		}
+		out = strings.ReplaceAll(out, b.placeholder, value)
 		count++
 	}
 	return out, count, nil
 }
 
-// ScrubBytes replaces any echoed real secret values in an upstream response with a safe marker
-// so raw credentials never re-enter sandboxed child memory or LLM context.
+// ScrubBytes removes literal values and the query encoding used during injection.
+// Arbitrary transformations by an upstream server cannot be recognized.
 func (s *Session) ScrubBytes(body []byte) []byte {
-	if s == nil || len(s.bindings) == 0 || len(body) == 0 {
+	if s == nil || s.scrubber == nil || len(body) == 0 {
 		return body
 	}
-	out := body
-	for _, b := range s.bindings {
-		if b.entry.Value == "" {
-			continue
-		}
-		needle := []byte(b.entry.Value)
-		if bytes.Contains(out, needle) {
-			out = bytes.ReplaceAll(out, needle, []byte("[REDACTED:broker:"+b.entry.Name+"]"))
-		}
-	}
-	return out
+	return []byte(s.scrubber.Replace(string(body)))
 }
 
-// ScrubString replaces any echoed real secret values in response headers or strings.
 func (s *Session) ScrubString(val string) string {
-	if s == nil || len(s.bindings) == 0 || val == "" {
+	if s == nil || s.scrubber == nil || val == "" {
 		return val
 	}
-	out := val
-	for _, b := range s.bindings {
-		if b.entry.Value != "" && strings.Contains(out, b.entry.Value) {
-			out = strings.ReplaceAll(out, b.entry.Value, "[REDACTED:broker:"+b.entry.Name+"]")
-		}
-	}
-	return out
+	return s.scrubber.Replace(val)
 }
 
 func normalizeRuntimeHost(host string) string {

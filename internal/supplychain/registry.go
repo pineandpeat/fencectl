@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
 
-// RegistryVerifier checks live npm/PyPI metadata for hallucinated (404) or brand-new (< MinAgeDays) packages.
+// RegistryVerifier checks the age of a public package name. It never sends
+// arbitrary package specifications, local paths or archive URLs to a registry.
 type RegistryVerifier struct {
 	Client      *http.Client
 	NPMBaseURL  string
@@ -18,159 +21,110 @@ type RegistryVerifier struct {
 	MinAgeDays  int
 }
 
-// DefaultVerifier returns a live verifier pointing at official npm and PyPI registries.
+const (
+	npmRegistry      = "https://registry.npmjs.org"
+	pythonIndex      = "https://pypi.org/simple"
+	maxMetadataBytes = 32 << 20
+)
+
+var (
+	npmName          = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$`)
+	pythonName       = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$`)
+	pythonSeparators = regexp.MustCompile(`[-_.]+`)
+)
+
 func DefaultVerifier() *RegistryVerifier {
-	return &RegistryVerifier{
-		Client:      &http.Client{Timeout: 5 * time.Second},
-		NPMBaseURL:  "https://registry.npmjs.org",
-		PyPIBaseURL: "https://pypi.org/pypi",
-		MinAgeDays:  7,
-	}
+	return &RegistryVerifier{Client: &http.Client{Timeout: 5 * time.Second}, NPMBaseURL: npmRegistry, PyPIBaseURL: pythonIndex, MinAgeDays: 7}
 }
 
-// VerifyPackage queries the upstream registry to detect non-existent (slopsquatted/hallucinated)
-// or suspiciously newly published packages.
 func (v *RegistryVerifier) VerifyPackage(ctx context.Context, ecosystem, pkg string) (*Finding, error) {
-	if v.Client == nil {
-		v.Client = &http.Client{Timeout: 5 * time.Second}
+	name := strings.TrimSpace(pkg)
+	eco := strings.ToLower(strings.TrimSpace(ecosystem))
+	var endpoint, accept string
+	switch eco {
+	case "npm":
+		if !npmName.MatchString(name) || len(name) > 214 {
+			return nil, fmt.Errorf("expected a public npm name without a version")
+		}
+		base := v.NPMBaseURL
+		if base == "" {
+			base = npmRegistry
+		}
+		endpoint = strings.TrimRight(base, "/") + "/" + url.PathEscape(name)
+		accept = "application/json"
+	case "pypi", "pip", "python":
+		if !pythonName.MatchString(name) || strings.HasSuffix(strings.ToLower(name), ".whl") {
+			return nil, fmt.Errorf("expected a public Python project name")
+		}
+		base := v.PyPIBaseURL
+		if base == "" {
+			base = pythonIndex
+		}
+		name = pythonSeparators.ReplaceAllString(strings.ToLower(name), "-")
+		endpoint = strings.TrimRight(base, "/") + "/" + name + "/"
+		accept = "application/vnd.pypi.simple.v1+json"
+	default:
+		return nil, fmt.Errorf("registry verification requires npm or pypi")
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("invalid registry endpoint")
+	}
+	req.Header.Set("Accept", accept)
+	client := http.Client{Timeout: 5 * time.Second}
+	if v.Client != nil {
+		client = *v.Client
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("registry request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return &Finding{RuleID: "supply-chain/hallucinated-package", Title: "Package name missing from the public registry", Reason: fmt.Sprintf("%s returned 404 for %q", eco, name), Remediation: "Verify the registry and exact package name before installing.", Critical: true}, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("registry returned HTTP %d", resp.StatusCode)
+	}
+
+	// The PyPI Simple JSON API reports upload times per file. Only inspect
+	// fields needed for the age check and reject incomplete or trailing data.
+	var doc struct {
+		Time struct {
+			Created string `json:"created"`
+		} `json:"time"`
+		Files []struct {
+			UploadTime string `json:"upload-time"`
+		} `json:"files"`
+	}
+	limited := &io.LimitedReader{R: resp.Body, N: maxMetadataBytes + 1}
+	dec := json.NewDecoder(limited)
+	if dec.Decode(&doc) != nil || dec.Decode(new(any)) != io.EOF || limited.N == 0 {
+		return nil, fmt.Errorf("invalid or oversized registry metadata")
+	}
+	var first time.Time
+	if eco == "npm" {
+		first, _ = time.Parse(time.RFC3339, doc.Time.Created)
+	} else {
+		for _, file := range doc.Files {
+			uploaded, err := time.Parse(time.RFC3339, file.UploadTime)
+			if err == nil && (first.IsZero() || uploaded.Before(first)) {
+				first = uploaded
+			}
+		}
+	}
+	if first.IsZero() || first.After(time.Now()) {
+		return nil, fmt.Errorf("registry provides no usable publication date")
 	}
 	minAge := v.MinAgeDays
 	if minAge <= 0 {
 		minAge = 7
 	}
-
-	eco := strings.ToLower(strings.TrimSpace(ecosystem))
-	name := strings.TrimSpace(pkg)
-	if name == "" {
-		return nil, fmt.Errorf("package name is required")
-	}
-
-	switch eco {
-	case "npm":
-		base := v.NPMBaseURL
-		if base == "" {
-			base = "https://registry.npmjs.org"
-		}
-		endpoint := strings.TrimRight(base, "/") + "/" + url.PathEscape(name)
-		return v.checkNPM(ctx, endpoint, name, minAge)
-
-	case "pypi", "pip", "python":
-		base := v.PyPIBaseURL
-		if base == "" {
-			base = "https://pypi.org/pypi"
-		}
-		endpoint := strings.TrimRight(base, "/") + "/" + url.PathEscape(name) + "/json"
-		return v.checkPyPI(ctx, endpoint, name, minAge)
-
-	default:
-		return nil, fmt.Errorf("unsupported registry ecosystem %q (supported: npm, pypi)", ecosystem)
-	}
-}
-
-func (v *RegistryVerifier) checkNPM(ctx context.Context, endpoint, name string, minAgeDays int) (*Finding, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := v.Client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return &Finding{
-			RuleID:      "supply-chain/hallucinated-package",
-			Title:       "Non-existent npm package (potential AI hallucination / slopsquatting target)",
-			Reason:      fmt.Sprintf("npm registry returned 404 for %q", name),
-			Remediation: "Verify the package name before installing; hallucinated names are frequently claimed by attackers.",
-			Critical:    true,
-		}, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("npm registry returned HTTP %d", resp.StatusCode)
-	}
-
-	var doc struct {
-		Time map[string]string `json:"time"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
-		return nil, err
-	}
-	if createdStr, ok := doc.Time["created"]; ok {
-		if created, err := time.Parse(time.RFC3339, createdStr); err == nil {
-			ageDays := int(time.Since(created).Hours() / 24)
-			if ageDays < minAgeDays {
-				return &Finding{
-					RuleID:      "supply-chain/newly-published-package",
-					Title:       "Suspiciously new npm package",
-					Reason:      fmt.Sprintf("npm package %q was created only %d day(s) ago (< %d-day threshold)", name, ageDays, minAgeDays),
-					Remediation: "Audit package source, maintainer reputation, and repository link before installing brand-new packages.",
-					Critical:    false,
-				}, nil
-			}
-		}
-	}
-	return nil, nil
-}
-
-func (v *RegistryVerifier) checkPyPI(ctx context.Context, endpoint, name string, minAgeDays int) (*Finding, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := v.Client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return &Finding{
-			RuleID:      "supply-chain/hallucinated-package",
-			Title:       "Non-existent PyPI package (potential AI hallucination / slopsquatting target)",
-			Reason:      fmt.Sprintf("PyPI returned 404 for %q", name),
-			Remediation: "Verify the exact package name on pypi.org before installing.",
-			Critical:    true,
-		}, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("PyPI returned HTTP %d", resp.StatusCode)
-	}
-
-	var doc struct {
-		Releases map[string][]struct {
-			UploadTime string `json:"upload_time_iso_8601"`
-		} `json:"releases"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
-		return nil, err
-	}
-
-	var earliest time.Time
-	for _, files := range doc.Releases {
-		for _, f := range files {
-			if f.UploadTime == "" {
-				continue
-			}
-			if t, err := time.Parse(time.RFC3339, f.UploadTime); err == nil {
-				if earliest.IsZero() || t.Before(earliest) {
-					earliest = t
-				}
-			}
-		}
-	}
-	if !earliest.IsZero() {
-		ageDays := int(time.Since(earliest).Hours() / 24)
-		if ageDays < minAgeDays {
-			return &Finding{
-				RuleID:      "supply-chain/newly-published-package",
-				Title:       "Suspiciously new PyPI package",
-				Reason:      fmt.Sprintf("PyPI package %q was first uploaded only %d day(s) ago (< %d-day threshold)", name, ageDays, minAgeDays),
-				Remediation: "Audit package source and author identity before installing brand-new PyPI packages.",
-				Critical:    false,
-			}, nil
-		}
+	days := int(time.Since(first) / (24 * time.Hour))
+	if days < minAge {
+		return &Finding{RuleID: "supply-chain/newly-published-package", Title: "Recent package publication", Reason: fmt.Sprintf("Earliest known publication of %s package %q is %d days old (threshold %d days)", eco, name, days, minAge), Remediation: "Review source and ownership before installing."}, nil
 	}
 	return nil, nil
 }

@@ -1,0 +1,133 @@
+"""Fast source, link and documented quick-start checks. No client installation."""
+import ast
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+from urllib.parse import unquote, urlsplit
+
+
+def check_sources(files):
+    counts={'Python':0,'shell':0,'JavaScript':0,'JSON':0,'pinned actions':0,'local links':0}
+    for file in files:
+        if file.suffix=='.py':
+            ast.parse(file.read_text(),filename=str(file))
+            counts['Python']+=1
+        if file.suffix=='.sh':
+            subprocess.run(['bash','-n',str(file)],check=True)
+            counts['shell']+=1
+        if file.suffix in ('.js','.mjs') and file.is_relative_to('tools/lab'):
+            # Parse the hosted test drivers without installing or activating clients.
+            subprocess.run(['node','--check',str(file)],check=True)
+            counts['JavaScript']+=1
+        if file.suffix=='.json':
+            json.loads(file.read_text())
+            counts['JSON']+=1
+        if file.suffix in ('.yml','.yaml') and (file.parent==Path('.github/workflows') or str(file)=='action.yml'):
+            for ref in re.findall(r'(?m)^\s*(?:-\s*)?uses:\s*([^\s]+)',file.read_text()):
+                if ref.startswith('./'):
+                    continue
+                assert re.fullmatch(r'[\w./-]+@[a-f0-9]{40}',ref),(file,ref)
+                counts['pinned actions']+=1
+        if file.suffix!='.md':
+            continue
+        # Check ordinary inline links in the public operator documentation.
+        if str(file) not in ('README.md','SECURITY.md','CONTRIBUTING.md','ROADMAP.md',
+                              'skills/fencectl-security/SKILL.md') and file.parent!=Path('docs'):
+            continue
+        source=file.read_text()
+        assert source.count('```')%2==0,(file,'unclosed block')
+        for link in re.findall(r'\]\(([^ )\n]+)\)',source):
+            url=urlsplit(link)
+            if url.scheme or url.netloc:
+                continue
+            target=(file.parent/unquote(url.path)).resolve() if url.path else file.resolve()
+            assert target.is_relative_to(Path.cwd()) and target.exists(),(file,link)
+            if url.fragment and target.suffix=='.md':
+                anchors={re.sub(r'[^\w -]','',s.lower()).replace(' ','-') for s in
+                         re.findall(r'^#{1,6} +(.+)$',target.read_text(),flags=re.M)}
+                assert url.fragment in anchors,(file,link)
+            counts['local links']+=1
+    print('RESULT source checks',counts)
+
+
+# Order matters in the three support tables. A provider or MCP path may work
+# in a client even though no corresponding install target exists.
+CLIENTS = [
+    ('claude', 'Claude Code', 'install claude'),
+    ('codex', 'OpenAI Codex CLI', 'install codex'),
+    ('gemini', 'Gemini CLI', 'install gemini'),
+    ('antigravity', 'Antigravity (agy)', 'install antigravity'),
+    ('pi', 'Pi (pi-coding-agent)', 'install pi'),
+    ('t3-code', 'T3 Code', 'install codex` / `install pi'),
+    ('cursor', 'Cursor', 'install cursor'),
+    ('copilot', 'GitHub Copilot / VS Code', 'mcp-proxy` / `diff-gate'),
+    ('opencode', 'OpenCode', 'mcp-proxy'),
+    ('grok-aider', 'Grok Build / Aider', 'mcp-proxy` / `install git-hook'),
+]
+
+
+def check_client_tables(run):
+    actual = json.loads(run('doctor', '--json'))
+    by_id = {row['id']: row for row in actual}
+    assert len(actual) == len(CLIENTS) and set(by_id) == {row[0] for row in CLIENTS}
+    adapters = {key for key, row in by_id.items() if row['install_method'].startswith('fencectl install ')}
+    assert adapters == {'claude', 'codex', 'gemini', 'antigravity', 'cursor', 'pi'}
+    for target in sorted(adapters):
+        run('install', target, '--dry-run')
+    expected = [(str(i), name, command) for i, (_, name, command) in enumerate(CLIENTS, 1)]
+    for path in ('README.md', 'docs/README.zh-CN.md', 'docs/README.ja.md'):
+        rows = re.findall(r'^\| (\d+) \| \*\*([^|]+)\*\* \| `([^|]+)` \| ', Path(path).read_text(), re.M)
+        assert rows == expected, (path, rows)
+    print('RESULT three client tables, ten doctor entries and six hook previews agree')
+
+
+def quick_start(binary):
+    with tempfile.TemporaryDirectory() as tmp:
+        home=Path(tmp)
+        project=home/'test project'
+        project.mkdir()
+        env=dict(PATH=os.environ['PATH'],LANG='C.UTF-8',HOME=tmp,USERPROFILE=tmp)
+        def run(*args):
+            return subprocess.run([binary,*args],cwd=project,env=env,stdin=subprocess.DEVNULL,
+                                  capture_output=True,text=True,check=True,timeout=30).stdout
+        assert 'fencectl' in run('version')
+        assert json.loads(run('scan','--json','.'))['coverage']=='no-targets'
+        assert json.loads(run('check','--json','git status'))['action']=='allow'
+        check_client_tables(run)
+        config=project/'.claude/settings.json'
+        config.parent.mkdir()
+        original={'env':{'UNCHANGED_SETTING':'test'}}
+        config.write_text(json.dumps(original))
+        for mode,flags in [('shadow',['--shadow']),('enforce',[])]:
+            before=config.read_bytes()
+            run('install','claude',*flags,'--dry-run')
+            assert config.read_bytes()==before
+            run('install','claude',*flags)
+            rows=json.loads(run('doctor','--json'))
+            item=next(r for r in rows if r['id']=='claude')
+            assert item['mode']==mode and item['scope']=='project' and not item['verified']
+        before=config.read_bytes()
+        run('uninstall','claude','--dry-run')
+        assert config.read_bytes()==before
+        run('uninstall','claude')
+        assert json.loads(config.read_text())==original
+        run('init')
+        run('policy','validate')
+        for path in [Path('README.md'),Path('docs/README.zh-CN.md'),Path('docs/README.ja.md')]:
+            sample=re.search(r'```yaml\n(apiVersion: fencectl/v1\n.*?)```',path.read_text(),re.S)
+            assert sample,path
+            (project/'.fencectl.yaml').write_text(sample[1])
+            run('policy','validate')
+        print('RESULT preview, scope, restoration, init and three documented policies validated')
+
+
+if __name__=='__main__':
+    if sys.flags.optimize:
+        raise SystemExit('Assertions required')
+    tracked=subprocess.check_output(['git','ls-files','-z']).decode().split('\0')
+    check_sources([Path(p) for p in tracked if p])
+    quick_start(str(Path(sys.argv[1]).resolve()))

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/pineandpeat/fencectl/internal/fsutil"
 )
 
 const AttestationSchemaV1 = "fencectl.attestation/v1"
@@ -54,43 +56,55 @@ func LoadOrGenerateSigningKey(keyDir string) (ed25519.PublicKey, ed25519.Private
 	privPath := filepath.Join(keyDir, "signing.key")
 	pubPath := filepath.Join(keyDir, "signing.pub")
 
-	rawPriv, err := os.ReadFile(privPath)
+	unlock, err := fsutil.LockFile(privPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("lock signing keys: %w", err)
+	}
+	defer unlock()
+	rawPriv, err := fsutil.ReadRegular(privPath, 4096)
 	if err == nil {
 		seed, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(string(rawPriv)))
 		if decErr != nil {
 			return nil, nil, fmt.Errorf("decode signing key: %w", decErr)
 		}
-		if len(seed) == ed25519.PrivateKeySize {
-			priv := ed25519.PrivateKey(seed)
-			return priv.Public().(ed25519.PublicKey), priv, nil
+		var priv ed25519.PrivateKey
+		switch len(seed) {
+		case ed25519.SeedSize:
+			priv = ed25519.NewKeyFromSeed(seed)
+		case ed25519.PrivateKeySize:
+			priv = ed25519.NewKeyFromSeed(seed[:ed25519.SeedSize])
+			if !priv.Equal(ed25519.PrivateKey(seed)) {
+				return nil, nil, fmt.Errorf("inconsistent Ed25519 signing key")
+			}
+		default:
+			return nil, nil, fmt.Errorf("invalid Ed25519 key size: %d", len(seed))
 		}
-		if len(seed) == ed25519.SeedSize {
-			priv := ed25519.NewKeyFromSeed(seed)
-			return priv.Public().(ed25519.PublicKey), priv, nil
+		pub := priv.Public().(ed25519.PublicKey)
+		if _, err := os.Lstat(pubPath); err == nil {
+			existing, err := LoadPublicKey(pubPath)
+			if err != nil || !pub.Equal(existing) {
+				return nil, nil, fmt.Errorf("public signing key does not match private key")
+			}
+		} else if !os.IsNotExist(err) {
+			return nil, nil, err
 		}
-		return nil, nil, fmt.Errorf("invalid Ed25519 key size: %d", len(seed))
+		return pub, priv, nil
 	}
 	if !os.IsNotExist(err) {
 		return nil, nil, fmt.Errorf("read signing key %q: %w", privPath, err)
 	}
 
+	if _, err := os.Lstat(pubPath); err == nil || !os.IsNotExist(err) {
+		return nil, nil, fmt.Errorf("private key missing, refusing to replace existing public key at %q", pubPath)
+	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, nil, fmt.Errorf("generate Ed25519 keypair: %w", err)
 	}
-	if err := os.MkdirAll(keyDir, 0o700); err != nil {
-		return nil, nil, fmt.Errorf("create key dir: %w", err)
+	if err := fsutil.WriteNew(privPath, []byte(base64.StdEncoding.EncodeToString(priv)+"\n"), 0600); err != nil {
+		return nil, nil, fmt.Errorf("create private signing key: %w", err)
 	}
-	f, err := os.OpenFile(privPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, nil, fmt.Errorf("create private signing key %q: %w", privPath, err)
-	}
-	_, wErr := f.WriteString(base64.StdEncoding.EncodeToString(priv) + "\n")
-	cErr := f.Close()
-	if wErr != nil || cErr != nil {
-		return nil, nil, fmt.Errorf("write private signing key: %v", wErr)
-	}
-	if err := os.WriteFile(pubPath, []byte(base64.StdEncoding.EncodeToString(pub)+"\n"), 0o644); err != nil {
+	if err := fsutil.WriteNew(pubPath, []byte(base64.StdEncoding.EncodeToString(pub)+"\n"), 0o644); err != nil {
 		return nil, nil, fmt.Errorf("write public signing key: %w", err)
 	}
 	return pub, priv, nil
@@ -104,7 +118,7 @@ func CreateAttestation(ledger *Ledger, priv ed25519.PrivateKey, version string) 
 	if len(priv) != ed25519.PrivateKeySize {
 		return nil, fmt.Errorf("invalid Ed25519 private key")
 	}
-	sum, entries, err := ledger.Summarize()
+	sum, entries, err := ledger.SummarizeRecent(1)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +207,7 @@ func VerifyAttestationWithKey(att *Attestation, trustedPub ed25519.PublicKey) er
 
 // LoadPublicKey reads a base64-encoded Ed25519 public key from path.
 func LoadPublicKey(path string) (ed25519.PublicKey, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := fsutil.ReadRegular(path, 4096)
 	if err != nil {
 		return nil, fmt.Errorf("read public key %q: %w", path, err)
 	}

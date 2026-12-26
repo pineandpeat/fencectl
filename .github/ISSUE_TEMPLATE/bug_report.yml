@@ -1,0 +1,43 @@
+name: Installation or usage problem
+description: Report a non-sensitive problem with setup, diagnostics, packaging or removal.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This form is public.** [Report potential security issues privately](https://github.com/pineandpeat/fencectl/security/advisories/new).
+        Omit secrets, transcripts, configuration dumps, ledger entries, account IDs and private paths.
+  - type: input
+    id: version
+    attributes:
+      label: Build and operating system
+      description: Include the release or commit, installation method, operating system and architecture.
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: When did it happen?
+      options:
+        - Download or build
+        - Install, upgrade or removal
+        - Client activation or diagnostics
+        - Scan, audit or replay
+        - Git integration or Action
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps in an empty test project
+      description: Give a short, synthetic example. Include the client version and project or user scope if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: observation
+    attributes:
+      label: Expected and observed results
+      description: Describe what changed on disk or in the client. Summarize any error in your own words.
+    validations:
+      required: true

@@ -1,66 +1,96 @@
-<div align="center">
+# fencectl
 
-# 🛡️ fencectl
+fencectl は、コーディングエージェントから渡された操作をローカルで検査します。リポジトリの設定を確認し、実際のクライアントで制限が働くかを試し、コミット前に Git のステージング内容を確認できます。
 
-**AI コーディングエージェントのためのローカルファースト・セキュリティ制御プレーン & OS カーネルサンドボックス**
+[English](../README.md) · [简体中文](README.zh-CN.md) · [検証したクライアント](CLIENT_SUPPORT.md) · [脅威モデル](THREAT_MODEL.md) · [評価方法](SECURITY_EVAL.md) · [ライセンス](../LICENSE)
 
-*OS カーネルサンドボックス（macOS Seatbelt・Linux bwrap/Landlock+seccomp-bpf）· Windows プロセス隔離（Win32 Job Object）· ゼロ秘密ブローカー · サンドボックス化 MCP 防火壁 · ポリシー役割制御 · 監査デフォルト脱敏 · 345 ケース内蔵回帰テスト*
+> このブランチは未リリースです。Homebrew、`go install …@latest`、v1.3.1 の配布物には今回の修正が含まれません。更新前に[移行手順](../CHANGELOG.md#unreleased)をご確認ください。
 
-[![CI](https://img.shields.io/github/actions/workflow/status/pineandpeat/fencectl/ci.yml?style=flat-square&label=CI)](https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/pineandpeat/fencectl?style=flat-square&color=2ea44f)](https://github.com/pineandpeat/fencectl/releases)
-[![Red-Team Eval](https://img.shields.io/badge/Built--in%20Eval-345%2F345%20%7C%20100%25%20TPR%20%7C%200%25%20FPR-brightgreen?style=flat-square)](#ベンチマーク性能)
-[![Binary Size](https://img.shields.io/badge/Static%20Binary-8.3%20MB-blueviolet?style=flat-square)](#ベンチマーク性能)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](../LICENSE)
+## クライアントを選ぶ
 
-[**English**](../README.md) · [**简体中文**](README.zh-CN.md) · [**日本語**](README.ja.md) · [**Threat Model**](THREAT_MODEL.md) · [**Security Eval**](SECURITY_EVAL.md) · [**Roadmap**](../ROADMAP.md)
+対象は 10 グループで、インストールできるアダプターは 6 種類です。表のコマンドの前に `fencectl` を付けてください。確認した範囲は記載の操作に限られます。
 
-<br/>
+| # | クライアント | コマンド | ホスト環境で確認した範囲 |
+| ---: | --- | --- | --- |
+| 1 | **Claude Code** | `install claude` | ファイル書き込みと承認要求を実機で確認 |
+| 2 | **OpenAI Codex CLI** | `install codex` | フック確認後の `Bash` と `apply_patch` を検証 |
+| 3 | **Gemini CLI** | `install gemini` | 設定と MCP 接続を確認。ログイン後のツール実行は未検証 |
+| 4 | **Antigravity (agy)** | `install antigravity` | 起動と MCP ツール一覧を確認。ログイン後の実行は未検証 |
+| 5 | **Pi (pi-coding-agent)** | `install pi` | プロジェクトとユーザー設定で拡張機能を検証 |
+| 6 | **T3 Code** | `install codex` / `install pi` | Codex と Pi を別々のセッションで検証 |
+| 7 | **Cursor** | `install cursor` | エディターの Git と CLI のツール一覧を確認。Agent の対話は未検証 |
+| 8 | **GitHub Copilot / VS Code** | `mcp-proxy` / `diff-gate` | Copilot CLI の MCP と VS Code の Git を確認。Copilot Chat は未検証 |
+| 9 | **OpenCode** | `mcp-proxy` | プロキシ経由のローカル MCP サーバーを検証 |
+| 10 | **Grok Build / Aider** | `mcp-proxy` / `install git-hook` | Grok CLI は MCP、Aider は Git コミット時に検証 |
 
-<img src="demo.svg" alt="fencectl v1.0.0 ターミナルデモ" width="880" />
+[検証結果と制限](TESTING.md) · [試用手順](PILOT.md) · [ロードマップ](../ROADMAP.md) · [プロジェクト](https://github.com/users/pineandpeat/projects/6) · [Wiki](https://github.com/pineandpeat/fencectl/wiki)
 
-</div>
+## 実際のセッションで確認する
 
----
+内容を確認したソースのルートで Go 1.26 を使い、`go install ./cmd/fencectl` を実行します。クライアントが信頼できる場所からこの実行ファイルを起動できるように PATH を設定します。次に、空のテスト用リポジトリに移動します。ここでは Claude Code のプロジェクト設定を使います。
 
-## ⚡ 30 秒クイックスタート
-
-```bash
-# 1. インストール（macOS / Linux — 7.6 MB 静的単一バイナリ・依存ゼロ）
-brew install pineandpeat/tap/fencectl
-
-# 2. 全ツール面フック（Bash/Read/Write/Edit/WebFetch）と Git pre-commit ゲートを一括導入
-fencectl install all
-
-# 3. 外部リポジトリを開く前に設定・フック・不可視 Unicode を 2ms でスキャン
-fencectl scan .
-
-# 4. Docker 不要の OS カーネルサンドボックスでスクリプトを実行（~/.ssh 読取禁止 & ネットワーク遮断）
-fencectl sandbox --no-net -- npm test
+```sh
+fencectl version
+fencectl scan --json .
+fencectl install claude --shadow --dry-run
+fencectl install claude --shadow
+fencectl doctor
 ```
 
----
+プレビューで変更先を確認してください。観察モードでは操作が許可されるので、架空のデータだけを使います。クライアントでフックの内容を確認して再起動し、簡単なテキストファイルの作成を依頼します。`fencectl audit` で記録を確認してから、制限を有効にします。
 
-## 主な 7 層防御アーキテクチャと保証レベル（`v1.3.1`）
+```sh
+fencectl install claude --dry-run
+fencectl install claude
+# フックを再確認し、クライアントを再起動します。同じプロジェクトの別の端末で実行します。
+fencectl doctor --live claude
+```
 
-1. **OS カーネル隔離（Tier 1）· プロセス隔離（Tier 2）· ゼロ秘密ブローカー（`sandbox` / `secret`）**：macOS Seatbelt・Linux `bwrap` / 純 Go Landlock LSM + `seccomp-bpf`（Tier 1 カーネル隔離）および Windows Win32 Job Object（Tier 2 プロセス終了・fork 制限・クリップボード/UI 制限；カーネルファイル ACL/WFP とは区別）。AES-256-GCM 秘密ボールトと `--secret-broker` に対応。
-2. **全ツール面 AST・Codex `PreToolUse` / `apply_patch`・ポリシー役割（Tier 3、`hook` / `check` / `exec`）**：Claude/Codex 公式 `PreToolUse`（`Bash` + `apply_patch`）、`dangerouslyDisableSandbox`（`CVE-2026-42074`）、ヌルバイトホスト詐称、アプリケーション層 `--role readonly|reviewer|coder`、`install --global --shadow`、無損 `git-hook` チェーン/復元、`doctor --verify` を実装。
-3. **状態付き多段階防御（`unlock` / `watch`）**：エスカレーション遮断器（60 秒内 3 回 DENY で自動ロックダウン）、クロスステップ秘密テイント追跡、バースト書き込み制限。
-4. **サンドボックス対応 双方向 MCP 防火壁（`mcp-proxy --sandbox` / `--upstream`）**：ローカル stdio MCP サーバの OS 隔離と HTTP/SSE 応答スキャン・`sampling`/`elicitation` 遮断・OAuth SSRF 対策・SHA-256 ラグプル固定を統合。
-5. **リポジトリ・CI スキャナー & 整合性ロック（`scan` / `lock` / `diff-gate`）**：`CLAUDE.md`/`.mcp.json` の平文秘密検出、JSONC/BOM、Glassworm 変体選択符、`.git/config` 汚染、`package.json` ライフサイクル、`.github/workflows` workflow input injection を監査。
-6. **デフォルト秘密脱敏付き監査台帳 & 暗号署名証明（`audit` / `attest --pubkey` / `policy replay`）**：`audit.jsonl` および全出力をデフォルトで自動脱敏し、平文秘密を保存せず O(1) SHA-256 連鎖台帳と Ed25519 署名証明を提供。
+コマンドを実行したまま、表示された二つの書き込みを同じセッションで一つずつ依頼します。両方が終わったら `done` と入力します。最初のファイルの内容、二つ目のファイルが存在しないこと、今回の操作に対応する許可と拒否の記録などが一致した場合だけ成功と判定します。想定どおりのテストファイルは自動で削除されます。残ったファイルは内容を確認してください。
 
----
+この確認には書き込みが許可される例も必要です。読み取り専用の制約は維持し、通常の書き込みが許可された別のテスト環境で確認してください。
 
-## ベンチマーク性能
+Codex では `codex` を指定し、[`/hooks`](https://learn.chatgpt.com/docs/hooks) で `PreToolUse` の `Bash|apply_patch` を確認します。Pi では `pi` を指定し、拡張機能と[プロジェクトの信頼設定](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md)を確認します。未承認の拡張機能は読み込まれないことがあります。バージョン、設定、作業場所が変わったら再検証してください。
 
-> ※ `345/345` は内蔵の公開自作回帰テストセットの結果であり、未知のバイパスに対する絶対的安全性を証明するものではありません。
+```sh
+fencectl uninstall claude --dry-run
+fencectl uninstall claude
+fencectl doctor
+```
 
-**Cloud Linux (AMD EPYC) / Windows Cloud VM / Apple M4 Pro** 実測値（Go 1.24+）：
+インストールに `--global` を使った場合は、削除にも同じ指定が必要です。クライアントを再起動し、元の設定と動作を確認します。
 
-| 計測項目 | レイテンシ（中央値） | スループット / 結果 |
-|---|---:|---|
-| 正常コマンド AST 評価（プロセス内） | **8.42 µs / 2.96 µs** | **118k–338k ops/sec**（59 allocs） |
-| `fencectl check` コールドスタート | **3.78 ms / 3.5 ms** | Python 空起動の **3.9 倍** / Node の **6.5 倍高速** |
-| 内蔵 345 ケース紅隊ベンチマーク（`fencectl eval`） | **127.4 ms（全体）** | **100.0% TPR（249/249）・0.0% FPR（0/96）** |
+## 結果を読み取る
 
-詳細は英語版 [README.md](../README.md) および [ROADMAP.md](../ROADMAP.md) をご覧ください。
+- `scan --json .` は選択したファイルを検査します。`no-targets` は対象がゼロ、`incomplete` は検査できなかった項目があることを示します。
+- `doctor` は実行ファイルや設定の有無と範囲を表示します。`doctor --verify` はプロセス内の Claude と Codex のプロトコル例を確認します。`doctor --live` の結果は今回のセッションに限られます。同じ権限を持つプロセスはローカルの記録を変更できる場合があります。
+- `check --json 'git status'` はコマンドを実行せず、判定を返します。制限が有効な場合、終了コードは許可が 0、拒否が 10、要確認が 11、設定や使い方の誤りが 2 です。`exec --non-interactive` は要確認の操作を自動承認しません。
+- `verify` は手元にある監査記録の連番とハッシュの整合性を確認します。実際のファイル、Git のインデックス、上流サーバーの状態も別途確認してください。
+
+## 制限の範囲とプライバシー
+
+[同じ操作を 3 種類のクライアントで確認しました](CLIENT_SUPPORT.md#same-changes-through-three-different-clients)。`confirm` の場合、Claude ではホストに承認を求めます。Codex と Pi の連携では処理を止めます。`balanced` では、プロジェクト直下に `.env.example` を新規作成する際、空の値や `LOG_LEVEL=info` など一部の既定値を許可します。ネイティブツールでファイル全体を書き込む場合に限ります。既存ファイル、任意の文字列、`.env.local` には通常の検査が適用されます。
+
+読み取り専用のレビューを試すには、リポジトリ直下の `.fencectl.yaml` に次の設定を置き、`fencectl policy validate` で確認します。自動検出したプロジェクト設定はユーザー設定や既定の制限を強化する場合にのみ適用されます。`--config` には内容を確認したファイルだけを指定してください。
+
+`fencectl init` は設定例を作成します。既存の設定を意図的に置き換える場合に限り `--force` を使います。`doctor --deep` と `doctor --verify` は `--dir` で指定したプロジェクトのポリシーを探します。
+
+```yaml
+apiVersion: fencectl/v1
+version: 1
+role: readonly
+```
+
+既定の設定では通常のテキスト書き込みは許可されます。読み取り専用ロールの対象は識別できた操作です。クライアントがフックに渡さない操作や、指定した `mcp-proxy` を経由しない接続は検査できません。
+
+OS による制限には `sandbox` または `--sandbox` を使います。macOS Seatbelt、Linux bubblewrap、Landlock の対応範囲は異なります。Windows Job Object はプロセスとリソースを管理します。ファイルとネットワークにはアクセスできます。Windows で `--no-net` を指定すると、子プロセスの起動前にエラーになります。[各 OS での検証内容](THREAT_MODEL.md#platform-controls)をご確認ください。
+
+Git のフックは `fencectl install git-hook --dry-run` で事前に確認できます。通常のリポジトリでは既存の pre-commit を保存して順番に実行し、アンインストール時に復元します。フック管理ツールを使用中の場合は、既存の処理に `fencectl diff-gate --staged` を追加します。承認済みの設定ロックがある場合は `fencectl lock --verify --staged` も実行します。サーバー側での確認には [GitHub Action の例](../README.md#github-actions)を参照してください。
+
+`fencectl watch --once --no-color` または `fencectl audit --json --limit 3` でポリシーの判定と処理指示を確認できます。`deny` と `observe` の組み合わせは監視モードで処理の続行を許可したことを表します。`block` は停止の指示です。実際のファイルやコミットも確認してください。ツールが拒否されてもクライアントが終了コード 0 を返す場合があります。`--limit` で表示件数を制限しても、集計と整合性の確認には全履歴を使います。
+
+既定の監査ログ `~/.fencectl/audit.jsonl` には判定、ルール識別子、処理方法などを記録し、コマンド本文は省きます。書き込みに失敗した場合は警告を表示し、ポリシーの判定はそのまま適用します。状態ファイルにはセッション ID が残る場合があります。以前のログはそのまま残ります。
+
+`FENCECTL_AUDIT_COMMANDS=redacted` を明示すると、`policy replay` 用に一部を伏せたコマンドを保存します。検出できなかった機密情報が残る可能性があります。省略や置換によって再判定の精度も変わります。ログや会話の原文を公開しないでください。
+
+公開の 345 件は回帰テスト用です。[クライアント別の検証記録](CLIENT_SUPPORT.md)でバージョンと操作を確認してください。機密性の高い問題は[非公開の報告手順](../SECURITY.md)に従ってください。

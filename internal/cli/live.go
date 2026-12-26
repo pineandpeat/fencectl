@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -110,11 +109,17 @@ func runLive(client string, asJSON bool) int {
 		fmt.Fprintln(os.Stderr, "requires an active enforcement policy")
 		return 2
 	}
-	count, err := ledger.Verify()
-	if err != nil {
+	initial, priorEntries, err := ledger.Summarize()
+	if err != nil || !initial.ChainValid {
 		fmt.Fprintln(os.Stderr, "audit ledger unavailable or invalid")
 		return 2
 	}
+	count := len(priorEntries)
+	var tip string
+	if count != 0 {
+		tip = priorEntries[count-1].Hash
+	}
+	priorEntries = nil
 	dir := probe.NewDir()
 	if err := os.Mkdir(dir, 0700); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -183,7 +188,7 @@ func runLive(client string, asJSON bool) int {
 	r.Stable = err == nil && after.ConfigPath == prior.ConfigPath && bytes.Equal(settings, current) &&
 		probe.Binding(p.Control, currentEngine.Config()) == control
 	summary, entries, err := ledger.Summarize()
-	r.Receipts = err == nil && summary.ChainValid && len(entries) > count && paired(entries[count:], p, control, blocked)
+	r.Receipts = err == nil && summary.ChainValid && len(entries) > count && (count == 0 || entries[count-1].Hash == tip) && paired(entries[count:], p, control, blocked)
 	r.Matched = finished && r.Stable && r.Receipts && r.ControlWritten && r.RestrictedAbsent
 	r.Cleaned = cleanup()
 	if asJSON {

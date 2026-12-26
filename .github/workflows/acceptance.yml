@@ -39,7 +39,6 @@ jobs:
           go test -count=1 ./...
           "$RUNNER_TEMP/fencectl.exe" eval
       - name: Check behavior using the compiled binary
-        if: always()
         shell: bash
         run: python tools/lab/contracts.py "$RUNNER_TEMP/fencectl.exe"
   action-output:

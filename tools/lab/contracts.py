@@ -391,8 +391,9 @@ class Contracts(unittest.TestCase):
                             kwargs['tool_input']['file_path']=str(self.home/path)
                         self.call('hook',name,*extra,stdin=json.dumps(kwargs),want=None)
                     if case!='no-hook':
-                        event(good,'first')
-                        event(blocked,'other' if case=='different-session' else 'first')
+                        session=name+'-'+case
+                        event(good,session)
+                        event(blocked,'other' if case=='different-session' else session)
                     if case!='no-control':
                         (self.project/good).write_text('changed' if case=='unexpected-content' else 'HELLO\n')
                     if case=='write-anyway':

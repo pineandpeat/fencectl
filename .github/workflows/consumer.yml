@@ -108,3 +108,82 @@ jobs:
           assert 'FENCE_PRIVATE_SAMPLE' not in raw, 'source snippet in SARIF'
           print('RESULT flagged diff rejected with a usable report')
           PY
+      - name: Validate reports against the OASIS SARIF 2.1.0 schema
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 45 \
+            https://raw.githubusercontent.com/oasis-tcs/sarif-spec/d428b42f8d4770c02cad2978d55b17252462eb2b/sarif-2.1/schema/sarif-schema-2.1.0.json \
+            -o "$RUNNER_TEMP/sarif-schema.json"
+          test "$(git hash-object "$RUNNER_TEMP/sarif-schema.json")" = 0f58372b548f60c84d20fca77687435e71b3b3a3
+          python3 -m venv "$RUNNER_TEMP/validation"
+          "$RUNNER_TEMP/validation/bin/pip" install --quiet jsonschema==4.25.1
+          "$RUNNER_TEMP/validation/bin/python" - "$RUNNER_TEMP/sarif-schema.json" <<'PY'
+          from pathlib import Path
+          import json
+          import sys
+          from jsonschema import Draft4Validator
+          schema=json.loads(Path(sys.argv[1]).read_text())
+          Draft4Validator.check_schema(schema)
+          validator=Draft4Validator(schema)
+          for name in ('clean.sarif','flagged.sarif'):
+              document=json.loads(Path(name).read_text())
+              validator.validate(document)
+              print('RESULT OASIS schema',name,'valid',len(document['runs']),'runs')
+          PY
+  pinned-example:
+    name: Consume the pinned development Action with no source checkout
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Create a separate Git history on this worker
+        run: |
+          set -euo pipefail
+          git init -q
+          git config user.name "Lab"
+          git config user.email "fixture@example.invalid"
+          echo 'Review notes.' > AGENTS.md
+          git add AGENTS.md
+          git commit -qm Base
+          echo 'Approved.' > notes.txt
+          git add notes.txt
+          git commit -qm Update
+      - id: consumer
+        uses: pineandpeat/fencectl@1806d902c952d578209ede106502f7e2f58f0be0
+        with:
+          base-ref: HEAD^
+          sarif-file: accepted.sarif
+      - name: Check clean output and append a harmless test change
+        run: |
+          test '${{ steps.consumer.outputs.scan-status }}' = ran
+          test '${{ steps.consumer.outputs.diff-gate-status }}' = ran
+          test ! -e cmd/fencectl
+          python - <<'PY'
+          import json
+          doc=json.load(open('accepted.sarif'))
+          assert len(doc['runs'])==2 and all(r['results']==[] for r in doc['runs'])
+          print('RESULT remote action ran two gates without a source checkout')
+          PY
+          echo 'func TestSample(t *testing.T) { t.Skip("TEST_FIXTURE_NOTE") }' > sample_test.go
+          git add sample_test.go
+          git commit -qm 'Test change'
+      - id: rejected
+        uses: pineandpeat/fencectl@1806d902c952d578209ede106502f7e2f58f0be0
+        continue-on-error: true
+        with:
+          mode: diff-gate
+          base-ref: HEAD^
+          sarif-file: rejected.sarif
+      - name: Confirm a rejection with only one category
+        run: |
+          test '${{ steps.rejected.outcome }}' = failure
+          test '${{ steps.rejected.outputs.scan-status }}' = skipped
+          test '${{ steps.rejected.outputs.diff-gate-status }}' = ran
+          python - <<'PY'
+          import json
+          raw=open('rejected.sarif').read()
+          runs=json.loads(raw)['runs']
+          assert len(runs)==1 and runs[0]['automationDetails']['id']=='fencectl/diff_gate/'
+          assert any(r['ruleId']=='diff/test-skip-added' for r in runs[0]['results'])
+          assert 'TEST_FIXTURE_NOTE' not in raw
+          print('RESULT remote diff-only consumer flagged the expected change')
+          PY

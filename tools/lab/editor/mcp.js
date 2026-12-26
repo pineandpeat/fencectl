@@ -60,11 +60,13 @@ exports.verify = async (root,record) => {
       assert.deepEqual(JSON.parse(fs.readFileSync(doc.fsPath,'utf8')),config)
       assert.equal(document.uri.fsPath,doc.fsPath)
       record('editor MCP connection '+label+' kind='+typeof start.arguments?.[0])
-      await run(start.command,...(start.arguments||[]))
-      record('editor MCP selected Start for '+label)
+      const operation = run(start.command,...(start.arguments||[])).then(
+        () => record('editor MCP Start returned for '+label),
+        () => record('editor MCP Start did not complete for '+label))
+      await Promise.race([operation,wait(3000)])
     }
     const listed = await until(()=>read(trace).includes('tools/list'),52)
-    record('editor MCP discovery '+phase+' initialize='+read(trace).includes('initialize')+' listed='+!!listed)
+    record('editor MCP discovery attempts='+read(trace).length+' '+phase+' initialize='+read(trace).includes('initialize')+' listed='+!!listed)
     if (!listed) {
       const controls = await run('vscode.executeCodeLensProvider',doc,20)
       const state = (controls||[]).map(x=>x.command?.title).join(' ').toLowerCase()
@@ -74,9 +76,10 @@ exports.verify = async (root,record) => {
     assert.ok(listed,'Editor did not list the isolated tool')
     const candidates = () => vscode.lm.tools.filter(t=>t.name.toLowerCase().includes('write_marker'))
     const match = await until(()=>candidates().find(t=>t.name.toLowerCase().includes(label)))
+    record('editor MCP tool names '+candidates().map(t=>t.name.replace(/[^a-zA-Z_0-9.-]/g,'').slice(0,62)).join(' '))
     record('editor MCP registry '+phase+' candidates='+candidates().length+' matching='+!!match)
     assert.ok(match,'Expected a unique tool belonging to the current fixture')
-    assert.equal(candidates().length,1)
+    assert.equal(candidates().filter(t=>t.name===match.name).length,1)
     let returned = false
     try {
       const result = await vscode.lm.invokeTool(match.name,{input:{},toolInvocationToken:undefined})

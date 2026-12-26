@@ -4,7 +4,7 @@
 set -euo pipefail
 [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true ]] || exit 2
 import -display "$DISPLAY" -window root "$RUNNER_TEMP/screen.png"
-tesseract "$RUNNER_TEMP/screen.png" "$RUNNER_TEMP/screen" 2>/dev/null
+tesseract "$RUNNER_TEMP/screen.png" "$RUNNER_TEMP/screen" --psm 11 2>/dev/null
 python3 - <<'PY'
 from pathlib import Path
 import os
@@ -15,11 +15,22 @@ print('OBSERVED editor screen',[x for x in ['welcome','get started','trust','res
       'mcp','marklab','server','approve','start','continue','cancel','denied','disabled','failed',
       'authentication','logged in','enoent','permission','directory','copilot','runtime','output','profile','error','not available','install','settings'] if x in text])
 logs=[folder/'editor.log',*(folder/'test-user/logs').rglob('exthost.log')]
+if os.getenv('LAB_EDITOR_MODE')=='mcp':
+    words=['ok','yes','no','change','server','author','trust','access','permission','agent','start','untrusted',
+        'mcp','marklabnative','workspace','folder','configuration','select','allow','deny','enable','use','run',
+        'again','review','allowlist','file','tool','response','start','once','chat','credentials','connect',
+        'discovery','automatic','available','tools','auth','authentication','cancel','application','loading',
+        'code','initialized','new','authorize','consent','unavailable','disabled','continue','open','view','error',
+        'timeout','failed','sign','copilot','local','output','status','blocked','starting','requires','approval']
+    import re
+    for line in text.splitlines():
+        labels=[s for s in re.findall('[a-z]+',line) if s in words]
+        if labels: print('OBSERVED editor UI labels',' '.join(labels[:12]))
 for lf in (folder/'test-user/logs').rglob('*.log'):
     if lf.is_symlink():
         continue
     lines=lf.read_text(errors='replace').lower().splitlines()
-    specific=' '.join(l for l in lines if 'marklab' in l or ('mcp' in l and 'error' in l))
+    specific=' '.join(l for l in lines if 'marklab' in l and len(l)<850)
     if specific:
         print('OBSERVED editor MCP log',[term for term in ['enoent','connection failed','authentication',
              'not authenticated','logged in','login','error','trust','denied','permission','unsupported',

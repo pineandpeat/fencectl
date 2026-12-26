@@ -87,10 +87,12 @@ xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 bash -c '
       echo "INCOMPLETE editor driver did not activate"
       exit 1
     fi
-    for j in {1..290}; do
+    limit=290
+    if [[ "$LAB_EDITOR_MODE" == mcp ]]; then limit=155; fi
+    for ((j=1; j<=limit; j++)); do
       if ! kill -0 "$pid" 2>/dev/null; then break; fi
       if grep -qE "$LAB_DONE|^ERROR" "$LAB_TRACE"; then break; fi
-      if (( j == 18 || j == 80 )); then bash "$inspect"; fi
+      if (( j == 16 || j == 40 )); then bash "$inspect"; fi
       sleep 1
     done
   else

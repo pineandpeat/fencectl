@@ -16,7 +16,8 @@ project=sys.argv[1]
 repo={'dcg':'Dicklesworthstone/destructive_command_guard',
       'openmoat':'crocodile-labs/openmoat','roo':'RooCodeInc/Roo-Code'}[project]
 dest=Path(os.environ['RUNNER_TEMP'])
-with urllib.request.urlopen('https://api.github.com/repos/'+repo+'/releases/latest',timeout=40) as res:
+version={'dcg':'v0.18.1','openmoat':'v0.32.0','roo':'v3.54.0'}[project]
+with urllib.request.urlopen('https://api.github.com/repos/'+repo+'/releases/tags/'+version,timeout=40) as res:
     release=json.load(res)
 print('RELEASE',repo,release['tag_name'],flush=True)
 assets=release['assets']
@@ -25,7 +26,7 @@ if project=='roo':
 else:
     choices=[a for a in assets if re.search('linux',a['name'],re.I) and
              re.search('amd64|x86_64|x64',a['name'],re.I) and
-             not re.search('gui|desktop|musl|server|aarch',a['name'],re.I) and
+             not re.search('gui|desktop|server|aarch',a['name'],re.I) and
              (a['name'].endswith(('.tar.gz','.tgz','.tar.xz','.zip')) or '.' not in a['name'])]
 if len(choices)!=1:
     print('ASSETS', [a['name'] for a in assets if project=='roo' or 'linux' in a['name'].lower()][:36])
@@ -64,6 +65,7 @@ elif zipfile.is_zipfile(out):
 else:
     out.rename(exe)
 exe.chmod(0o700)
-for arg in (['--version'],['--help'],['hook','--help'],['install','--help']):
+docs = ['guard','init','check'] if project=='openmoat' else ['test','install']
+for arg in [['--version'], *[[entry,'--help'] for entry in docs]]:
     result=subprocess.run([str(exe),*arg],cwd=dest,text=True,input='',capture_output=True,timeout=25)
     print('PROBE',project,arg,result.returncode,(result.stdout+result.stderr)[:2200])

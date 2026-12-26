@@ -14,7 +14,7 @@ type ReplayRecord struct {
 type ReplayDelta struct {
 	Seq            int64  `json:"seq"`
 	Source         string `json:"source"`
-	Command        string `json:"command"`
+	Command        string `json:"command,omitempty"`
 	PreviousAction Action `json:"previous_action"`
 	NewAction      Action `json:"new_action"`
 	RuleIDs        string `json:"rule_ids,omitempty"`

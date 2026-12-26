@@ -103,6 +103,30 @@ func (l *Ledger) Record(w io.Writer, source string, dec policy.Decision, duratio
 	}
 }
 
+func sourceLabel(source string) string {
+	source = capString(redact.Text(source).Text, maxLabelBytes)
+	if strings.HasPrefix(source, "mcp:") {
+		fields := strings.SplitN(source, ":", 3)
+		return strings.Join(fields[:2], ":")
+	}
+	if strings.HasPrefix(source, "hook:") {
+		parts := strings.Split(source, ":")
+		start := 2
+		if len(parts) > 1 && parts[1] == "shadow" {
+			start++
+		}
+		if len(parts) > start {
+			switch strings.ToLower(parts[start]) {
+			case "bash", "shell", "read", "write", "edit", "multiedit", "webfetch", "apply_patch", "exec_command", "run_shell_command", "run_command", "write_file", "edit_file", "read_file", "replace", "web_fetch", "read_url_content", "invalid":
+			default:
+				parts[start] = "other"
+			}
+			return strings.Join(parts[:start+1], ":")
+		}
+	}
+	return source
+}
+
 // Append writes a new hash-chained entry to disk safely across concurrent goroutines and processes.
 func (l *Ledger) Append(source string, dec policy.Decision, durationMs int64, exitCode *int) (Entry, error) {
 	return l.appendEntry(source, dec, durationMs, exitCode, "")
@@ -133,12 +157,7 @@ func (l *Ledger) appendEntry(source string, dec policy.Decision, durationMs int6
 		boundedCmd = capString(redact.Text(dec.Command).Text, maxAuditCmdBytes)
 	}
 	boundedFindings := capAndSortFindings(dec.Findings)
-	source = capString(redact.Text(source).Text, maxLabelBytes)
-	// MCP names can be supplied by remote servers. Keep only event type.
-	if strings.HasPrefix(source, "mcp:") {
-		fields := strings.SplitN(source, ":", 3)
-		source = strings.Join(fields[:2], ":")
-	}
+	source = sourceLabel(source)
 
 	entry := Entry{
 		Seq:         seq + 1,
@@ -237,7 +256,8 @@ func verifyEntries(entries []Entry) (int, error) {
 	return len(entries), nil
 }
 
-// Summarize computes aggregate counts and verifies the chain in a single pass.
+// Summarize verifies original records, then projects the public view.
+// Legacy logs and opt-in command capture must not leak into audit or watch.
 func (l *Ledger) Summarize() (Summary, []Entry, error) {
 	entries, err := l.ReadAll()
 	if err != nil {
@@ -252,7 +272,11 @@ func (l *Ledger) Summarize() (Summary, []Entry, error) {
 	if _, verifyErr := verifyEntries(entries); verifyErr != nil {
 		sum.ChainValid = false
 	}
-	for _, e := range entries {
+	for i := range entries {
+		e := &entries[i]
+		e.Command = ""
+		e.Findings = capAndSortFindings(e.Findings)
+		e.Source = sourceLabel(e.Source)
 		sum.BySource[e.Source]++
 		switch e.Action {
 		case policy.ActionAllow:

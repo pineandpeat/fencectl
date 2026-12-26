@@ -160,16 +160,12 @@ func InspectUnifiedDiff(diffText string) *Report {
 					continue
 				}
 				if rule.regex.MatchString(added) {
-					preview := strings.TrimSpace(added)
-					if len(preview) > 100 {
-						preview = preview[:97] + "..."
-					}
 					rep.Findings = append(rep.Findings, policy.Finding{
 						RuleID:      rule.id,
 						Action:      rule.action,
 						Severity:    rule.severity,
 						Title:       rule.title,
-						Reason:      fmt.Sprintf("added line matches %s: %q", rule.id, preview),
+						Reason:      "Added line matches " + rule.id + " (source text omitted)",
 						File:        currentFile,
 						Line:        currentLine,
 						Remediation: rule.remediation,

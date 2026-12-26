@@ -140,7 +140,7 @@ func RenderFrameWithState(ledger *audit.Ledger, store *state.Store, limit int, c
 				c(ansiDim, ts),
 				badge,
 				truncate(e.Source, 18),
-				truncate(e.Command, 48),
+				string(e.Disposition),
 			))
 		}
 	}

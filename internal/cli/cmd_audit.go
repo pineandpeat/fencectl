@@ -125,7 +125,7 @@ func runAudit(args []string) int {
 			if len(ts) >= 19 {
 				ts = ts[:19]
 			}
-			fmt.Printf("  #%d [%s] %-7s (%s) %s\n", e.Seq, ts, strings.ToUpper(string(e.Action)), e.Source, truncate(e.Command, 80))
+			fmt.Printf("  #%d [%s] %-7s (%s) %s\n", e.Seq, ts, strings.ToUpper(string(e.Action)), e.Source, e.Disposition)
 		}
 	}
 	return 0

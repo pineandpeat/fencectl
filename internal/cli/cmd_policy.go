@@ -133,6 +133,10 @@ func runPolicyCmd(args []string) int {
 			})
 		}
 		rep := policy.Replay(engine, records)
+		// Re-evaluate opt-in historical data in memory without exporting it.
+		for i := range rep.Deltas {
+			rep.Deltas[i].Command = ""
+		}
 		if *asJSON {
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
@@ -143,7 +147,7 @@ func runPolicyCmd(args []string) int {
 		fmt.Printf("fencectl Policy Replay (replayed=%d, unchanged=%d, newly_blocked=%d, newly_allowed=%d)\n",
 			rep.TotalReplayed, rep.Unchanged, rep.NewlyBlocked, rep.NewlyAllowed)
 		for _, d := range rep.Deltas {
-			fmt.Printf("  #%-4d %-7s -> %-7s  (%s)  %s\n", d.Seq, strings.ToUpper(string(d.PreviousAction)), strings.ToUpper(string(d.NewAction)), d.RuleIDs, truncate(d.Command, 64))
+			fmt.Printf("  #%-4d %-7s -> %-7s  (%s)\n", d.Seq, strings.ToUpper(string(d.PreviousAction)), strings.ToUpper(string(d.NewAction)), d.RuleIDs)
 		}
 		return 0
 	default:
@@ -233,6 +237,15 @@ func runSupplyChain(args []string) int {
 	}
 	eco := strings.ToLower(pos[0])
 	pkgs := pos[1:]
+	if (eco != "npm" && eco != "pypi" && eco != "cargo") || *minAgeDays < 1 {
+		fmt.Fprintln(os.Stderr, "use npm, pypi or cargo and a positive --min-age-days")
+		return 2
+	}
+	if *verifyRegistry && eco == "cargo" {
+		fmt.Fprintln(os.Stderr, "registry verification unavailable for cargo")
+		return 2
+	}
+	incomplete := false
 
 	findings := supplychain.InspectInstallCommand(eco, append([]string{"install"}, pkgs...))
 	if *verifyRegistry && (eco == "npm" || eco == "pypi") {
@@ -241,7 +254,8 @@ func runSupplyChain(args []string) int {
 		for _, pkg := range pkgs {
 			f, err := verifier.VerifyPackage(context.Background(), eco, pkg)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "registry lookup warning (%s): %v\n", pkg, err)
+				fmt.Fprintln(os.Stderr, "registry check incomplete: package metadata unavailable")
+				incomplete = true
 				continue
 			}
 			if f != nil {
@@ -250,6 +264,9 @@ func runSupplyChain(args []string) int {
 		}
 	}
 
+	if len(findings) == 0 && incomplete {
+		return 2
+	}
 	if len(findings) == 0 {
 		fmt.Printf("OK: %d %s package(s) passed supply-chain checks.\n", len(pkgs), eco)
 		return 0
@@ -263,6 +280,9 @@ func runSupplyChain(args []string) int {
 			exitCode = 10
 		}
 		fmt.Printf("[%s] (%s) %s\n  reason: %s\n  fix   : %s\n", level, f.RuleID, f.Title, f.Reason, f.Remediation)
+	}
+	if incomplete {
+		return 2
 	}
 	return exitCode
 }
@@ -278,6 +298,10 @@ func runDiffGate(args []string) int {
 		return 2
 	}
 
+	if fs.NArg() != 0 || (*asJSON && *asSARIF) || (*useStdin && (*staged || *baseRef != "")) || (*staged && *baseRef != "") {
+		fmt.Fprintln(os.Stderr, "usage: fencectl diff-gate [--staged|--base ref|--stdin] [--json|--sarif]")
+		return 2
+	}
 	var (
 		rep *diffgate.Report
 		err error
@@ -297,6 +321,7 @@ func runDiffGate(args []string) int {
 		}
 	}
 
+	rep.Findings = policy.PublicFindings(rep.Findings)
 	switch {
 	case *asSARIF:
 		b, sErr := sarif.MarshalJSONIndent(Version, rep.Findings)

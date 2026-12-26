@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/pineandpeat/fencectl/internal/secretbroker"
 )
+
+var errPrivateAddress = errors.New("SSRF blocked: private, loopback or metadata address")
 
 // EgressProxy is a lightweight loopback HTTP/HTTPS CONNECT proxy that enforces a strict
 // domain allowlist with anti-SSRF IP validation (blocking DNS rebinding to loopback,
@@ -292,7 +295,11 @@ func (ep *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	resp, err := tr.RoundTrip(outReq)
 	if err != nil {
 		w.Header().Set("X-Fencectl-Blocked", "egress-dial-blocked")
-		http.Error(w, "fencectl egress proxy: upstream request failed", http.StatusBadGateway)
+		message := "upstream request failed"
+		if errors.Is(err, errPrivateAddress) {
+			message = errPrivateAddress.Error()
+		}
+		http.Error(w, "fencectl egress proxy: "+message, http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
@@ -347,11 +354,14 @@ func (ep *EgressProxy) safeDialContext(ctx context.Context, network, addr string
 	if err != nil {
 		return nil, fmt.Errorf("resolve %q: %w", host, err)
 	}
+	if len(ips) == 0 {
+		return nil, errors.New("no addresses for target host")
+	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	for _, ipAddr := range ips {
 		ip := ipAddr.IP
 		if !ep.AllowPrivate && isDisallowedEgressIP(ip) {
-			return nil, fmt.Errorf("SSRF blocked: %q resolved to private/loopback/metadata IP %s", host, ip.String())
+			return nil, errPrivateAddress
 		}
 		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 		if dialErr == nil {

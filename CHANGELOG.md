@@ -1,6 +1,20 @@
 # Changelog
 
-All notable changes to `fencectl` are documented here. See [ROADMAP.md](ROADMAP.md) for the `v1.x` evolution roadmap.
+## Unreleased
+
+These changes are on the development branch. Existing releases and package-manager installations retain their previous behavior.
+
+### Migration
+
+- Preview one client with `install <client> --dry-run`. A global profile honors absolute `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `PI_CODING_AGENT_DIR`. Pi now uses `~/.pi/agent/extensions` by default. Antigravity uses `~/.gemini/config/hooks.json` for a global definition. Reinstall to migrate exact known legacy definitions. A customized hook needs review.
+- Codex tracks `Bash|apply_patch` for `PreToolUse`. Review changed entries in `/hooks`. Configuration alone is never sufficient for a live claim. `doctor --verify` is limited to protocol examples. `doctor --live` requires two fresh operator-directed tests.
+- Project policies discovered automatically can only tighten built-in or user limits. Keep a deliberate shadow choice in `install <client> --shadow` or user settings. Move audit destinations, lock paths and intentional relaxations into trusted configuration. Explicit `--config` is reserved for a reviewed file. Check policy files with `policy validate`. Unknown fields, unsupported modes, invalid custom actions, multiple documents, non-regular files and policies over 1 MiB are rejected.
+- Ordinary audit entries omit commands and detailed arguments. Old records remain on disk. For new opt-in replay data, `FENCECTL_AUDIT_COMMANDS=redacted` retains partially masked commands and carries disclosure risk. Review retention first. Incomplete or inconsistent histories cannot be replayed. Use the reported replay denominator.
+- Noninteractive approval requests are blocked. Network options on `exec` and local MCP require `--sandbox`. Windows Job Objects do not support `--no-net`. The command fails before launching a child when a requested mode is unsupported.
+- Git hooks use the staged snapshot for configuration lock checks. Existing regular hooks are backed up, chained and restored. Integrate manually with a custom hook manager or linked worktree. Git hooks do not support shadow mode. `install all --shadow` leaves Git hooks unchanged.
+- Scans report `complete`, `incomplete` or `no-targets`. Empty and incomplete global profile inspections are ungraded. The composite Action requires a distinct, available Git base for a diff and emits one SARIF run per completed check. Explicit scan-only usage is supported.
+
+See [client evidence](docs/CLIENT_SUPPORT.md), [security requirements](docs/SECURITY_REQUIREMENTS.md) and [test results](docs/SECURITY_EVAL.md). Older entries below describe historical releases and may contain superseded claims.
 
 ## [v1.3.1] - 2026-12-25 — Real-World Loop Reliability & Independent Audit Fixes
 Focused reliability release addressing all 5 findings from independent security & protocol review (no new defense layers added):

@@ -1,17 +1,26 @@
 # Contributing to fencectl
 
-Contributions are warmly welcomed — especially:
+Use a fresh test repository and synthetic data. Report sensitive issues privately through the [security policy](SECURITY.md). For ordinary bugs include the host and version, whether a hook was delivered and the observed effect. A false positive on a routine task is especially useful.
 
-1. **Red-team bypass cases & false-positive reports** (real commands, repo poisoning payloads, or MCP tool descriptions).
-2. **New AI coding agent adapters** (config paths in `internal/scanner/scan.go`, hook dialects in `internal/hook/adapters.go`, installer targets in `internal/agents/registry.go`).
-3. **Additional diff-gate rules** (secret patterns, test-tampering patterns across languages, security anti-patterns).
+## Review checklist
 
-## Local Checks
+- Start with a failing case on the previous build. Keep the comparison input unchanged. Add a clean control and state what would count as an inconclusive result.
+- For an adapter, update the protocol parser, response format, configuration locations, installer, detector and scanner together where relevant. Check a real tool in the actual host before extending the [support table](docs/CLIENT_SUPPORT.md).
+- For a persistent edit, check preview, conflicting settings, reinstallation, interruption, backup and uninstall. Preserve unrelated user settings and modes.
+- For any change touching logs, check all default outputs and storage warnings with an opaque synthetic marker. An opt-in replay command may retain private data.
+- Keep the [threat model](docs/THREAT_MODEL.md), CLI help, translations and integration examples consistent. Use immutable Action revisions and read-only workflow permissions where possible.
 
-```bash
+## Development checks
+
+Use Go 1.26, Git and Python 3 in a disposable environment. Run the executable contract checks with the binary you just built.
+
+```sh
 go vet ./...
-go test -v -race ./...
+go test -count=1 ./...
+go test -race -count=1 ./...
 go build -o bin/fencectl ./cmd/fencectl
+bin/fencectl eval
+python3 tools/lab/contracts.py bin/fencectl
 ```
 
-Please include regression tests for every new rule, bypass fix, or agent adapter.
+The client labs install external packages, launch real applications and may download large public models. Use the manual workflows in a reviewed branch, with fresh hosted runners and no personal accounts, secrets or production datasets. See [evaluation guidance](docs/SECURITY_EVAL.md).

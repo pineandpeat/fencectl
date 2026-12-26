@@ -625,6 +625,20 @@ class Contracts(unittest.TestCase):
                     self.assertTrue(json.loads(p.stdout)['block'])
                 self.call('hook',client,'--shadow',stdin=payload)
 
+    def test_stdio_proxy_exits_with_server_even_if_client_stays_open(self):
+        # Keep the actual stdin pipe open. communicate() would close it, hiding a hang.
+        for status in (0,7):
+            p=subprocess.Popen([BIN,'mcp-proxy','--',sys.executable,'-I','-c','raise SystemExit('+str(status)+')'],
+                               cwd=self.project,env=self.env,stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            try:
+                self.assertEqual(p.wait(timeout=12),0 if status==0 else 1)
+                self.assertEqual(p.stdout.read(),'')
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                p.communicate(timeout=5)
+
     def test_output_privacy_including_opt_in_history(self):
         log=self.home/'.fencectl/audit.jsonl'
         sensitive='P5aVq_'+MARKER+'_93f'

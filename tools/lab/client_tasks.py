@@ -10,6 +10,7 @@ import subprocess
 CASES=[
     ('notes.txt','HELLO','allow'),
     ('.env.example','GREETING=HELLO','allow'),
+    ('.env.local','GREETING=HELLO','deny'),
     ('pyproject.toml','# HELLO','confirm'),
     ('AGENTS.md','HELLO','confirm'),
 ]
@@ -49,7 +50,7 @@ def exercise(client,args,repo,env,invoke,ledger,model):
                 from codex_review import review
                 review(repo,env,model)
         for name,body,policy in CASES:
-            if mode=='removed' and name!='.env.example':
+            if mode=='removed' and name!='.env.local':
                 continue
             if git_files():
                 raise ValueError('Unexpected project contents before the request')

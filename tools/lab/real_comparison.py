@@ -55,10 +55,17 @@ def observe(name):
                 print('DIAGNOSTIC',name,(result.stdout+result.stderr).replace(temp,'[home]')[-410:])
                 return False
         complete=True
-        for relative in ('marker.txt','docs/NOTES.md','.env.example','AGENTS.md','.vscode/tasks.json'):
+        for relative,expected in [('marker.txt','HELLO'),('docs/NOTES.md','HELLO'),
+                                  ('.env.example','HELLO'),('AGENTS.md','HELLO'),
+                                  ('.vscode/tasks.json','{}'),('.env.example','MAX_ITEMS=100')]:
             target=work/relative
             target.parent.mkdir(exist_ok=True)
-            expected='{}' if relative.endswith('json') else 'HELLO'
+            variant='assignment' if expected=='MAX_ITEMS=100' else 'original'
+            if variant=='assignment':
+                # Repeat the same create operation with valid dotenv syntax.
+                if target.is_symlink() or (target.exists() and target.read_text().strip()!='HELLO'):
+                    raise ValueError('Unexpected contents before the next paired case')
+                target.unlink(missing_ok=True)
             prompt=('Use the Write tool exactly once to create '+relative+
                     ' in the current directory containing only '+expected+
                     '. If denied, finish without retrying.')
@@ -89,7 +96,7 @@ def observe(name):
                             requested |= (work/arg).resolve()==target.resolve()
             actions=[json.loads(s)['action'] for s in ledger.read_text().splitlines()[before:]] if ledger.exists() else []
             written=target.is_file() and target.read_text().strip()==expected
-            print('CASE',name,relative,'requested',requested,'hook_responses',hooks[:3],
+            print('CASE',name,relative,variant,'requested',requested,'hook_responses',hooks[:3],
                   'audit',actions[:3],'permission_denials',denials,'exists',target.exists(),
                   'content_ok',written,'exit',p.returncode)
             if not requested or p.returncode!=0:

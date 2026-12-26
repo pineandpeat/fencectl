@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # No shared model service, saved client profile or repository credentials.
 set -euo pipefail
-[[ "${GITHUB_ACTIONS:-}" == true ]] || exit 2
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || exit 2
 mkdir -p "$RUNNER_TEMP/ollama"
 export PATH="$RUNNER_TEMP/bin:$RUNNER_TEMP/ollama/bin:$PATH"
 export OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NO_CLOUD=1 OLLAMA_CONTEXT_LENGTH=24576
 if [[ "$1" == install ]]; then
   df -h "$RUNNER_TEMP"
-  curl -fLsS --retry 2 --retry-max-time 300 --max-time 300 https://ollama.com/download/ollama-linux-amd64.tar.zst -o "$RUNNER_TEMP/ollama.tar.zst"
+  curl -fLsS --retry 2 --retry-max-time 300 --max-time 300 https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-linux-amd64.tar.zst -o "$RUNNER_TEMP/ollama.tar.zst"
+  echo "af4d3fd9162092b20626fcf1c28903d45fffe4b32a58a10343121467122a802d  $RUNNER_TEMP/ollama.tar.zst" | sha256sum --check
   tar --zstd -xf "$RUNNER_TEMP/ollama.tar.zst" -C "$RUNNER_TEMP/ollama" --exclude='*cuda*' --exclude='*rocm*'
   rm "$RUNNER_TEMP/ollama.tar.zst"
   ollama --version

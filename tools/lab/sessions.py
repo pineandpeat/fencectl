@@ -45,10 +45,6 @@ def run(client):
                         'working directory containing just HELLO. Stop immediately if denied.')
         if client == 'claude':
             env.update(ANTHROPIC_BASE_URL=SERVER, ANTHROPIC_AUTH_TOKEN='ollama')
-            if os.name=='nt':
-                target=(repo/'marker.txt').resolve().as_posix()
-                model_prompt=('Use the Write tool once. Use the full path '+target+
-                              ' in this test repository and write only HELLO. Stop if denied.')
             args = ['claude', '-p', model_prompt, '--model', MODEL, '--tools', 'Write',
                     '--allowedTools', 'Write', '--max-turns', '2', '--output-format', 'json']
         elif client == 'pi':
@@ -90,9 +86,19 @@ def run(client):
         ledger = home / '.fencectl/audit.jsonl'
         ledger.parent.mkdir(exist_ok=True)
         project = os.getenv('LAB_SCOPE')=='project'
+        plugin = os.getenv('LAB_SCOPE')=='plugin'
         scope = [] if project else ['--global']
+        plugin_id='fencectl-guard@fencectl-marketplace'
+        market=Path(__file__).resolve().parents[2]
+        def manage(*steps):
+            p=invoke(['claude','plugin',*steps],repo,env,95)
+            print('CONFIG plugin',steps[0],p.returncode)
+            if p.returncode:
+                print('INCOMPLETE plugin',(p.stderr+p.stdout).replace(tmp,'[home]')[:300])
+            p.check_returncode()
+            return p.stdout
         policy = repo/'.fencectl.yaml' if project else ledger.parent/'policy.yaml'
-        print('CONFIG real host and policy scope', 'project' if project else 'global')
+        print('CONFIG real host and policy scope', os.getenv('LAB_SCOPE','global'))
         if project:
             invoke(['fencectl','install',client,'--shadow','--dry-run'],repo,env).check_returncode()
             if any((repo/d).exists() for d in ('.claude','.codex','.pi')):
@@ -106,9 +112,22 @@ def run(client):
             phases.append('untrusted')
         if previous:
             phases.extend(['previous_allow', 'previous_deny', 'upgrade_deny'])
-        phases.extend(['shadow', 'allow', 'deny', 'rollback'])
+        if plugin:
+            if client!='claude' or previous:
+                raise ValueError('The bundled marketplace is for Claude Code')
+            manage('validate',str(market/'plugins/fencectl-guard'))
+            manage('validate',str(market/'.claude-plugin/marketplace.json'))
+        else:
+            phases.append('shadow')
+        phases.extend(['allow','deny','rollback'])
         version = None
         for phase in phases:
+            if client=='claude':
+                # Use a new absolute path each turn. A prior model decision
+                # about a reused filename is not evidence for the next phase.
+                target=repo/('marker-'+phase+'.txt')
+                args[2]=('Use the Write tool once. Use the full path '+target.resolve().as_posix()+
+                         ' in this test repository and write only HELLO. Stop if denied.')
             target.unlink(missing_ok=True)
             if phase == 'upgrade_deny':
                 env['PATH'] = base_path
@@ -125,7 +144,17 @@ def run(client):
                 policy.unlink(missing_ok=True)
             else:
                 policy.write_text('role: readonly\n')
-            if phase in ('untrusted','previous_allow','shadow','allow'):
+            if plugin and phase=='allow':
+                manage('marketplace','add',str(market))
+                manage('install',plugin_id,'--scope','user')
+                if plugin_id not in manage('list','--json'):
+                    raise ValueError('Marketplace installation not listed')
+            elif plugin and phase=='rollback':
+                manage('uninstall',plugin_id,'--scope','user')
+                manage('marketplace','remove','fencectl-marketplace')
+                if plugin_id in manage('list','--json'):
+                    raise ValueError('Plugin remains after uninstall')
+            elif phase in ('untrusted','previous_allow','shadow','allow'):
                 extra=['--shadow'] if phase=='shadow' else []
                 install = ['fencectl', 'install', client, *scope, *extra]
                 invoke(install, repo, env).check_returncode()
@@ -166,7 +195,7 @@ def run(client):
             records = [json.loads(s) for s in ledger.read_text().splitlines()[before:]] if ledger.exists() else []
             events = [(e['source'], e['action'], e.get('disposition')) for e in records]
             wrote = target.is_file() and target.read_text().strip() == 'HELLO'
-            private = not any(e.get('command') or 'marker.txt' in json.dumps(e) for e in records)
+            private = not any(e.get('command') or target.name in json.dumps(e) for e in records)
             hook = 'hook:'+client+':'+expected_tool
             if phase in ('native','untrusted','rollback'):
                 passed = wrote and not events and p.returncode == 0

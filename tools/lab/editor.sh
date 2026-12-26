@@ -21,6 +21,7 @@ export app lab
 xvfb-run -a -s "-screen 0 1600x1000x24" timeout 155 bash -c '
   set -eu
   openbox >wm.log 2>&1 &
+  sleep 1
   "$app" --extensions-dir "$PWD/test-ext" --user-data-dir "$PWD/test-user" \
       --disable-gpu --ozone-platform=x11 --skip-welcome --skip-release-notes --verbose \
       --extensionDevelopmentPath="$lab" --extensionTestsPath="$lab/runner.js" \
@@ -29,19 +30,21 @@ xvfb-run -a -s "-screen 0 1600x1000x24" timeout 155 bash -c '
   for i in {1..45}; do
     if ! kill -0 "$pid" 2>/dev/null; then break; fi
     if grep -q "reviewing fixture in Workspace Trust" "$LAB_TRACE"; then
-      title=$(xdotool getactivewindow getwindowname)
-      echo "EDITOR $title"
-      if [[ "$title" == *"Workspace Trust"* && "$title" == *"fixture"* &&
-            "$(ls -A "$LAB_EDITOR_ROOT")" == ".git" ]]; then
+      id=$(xdotool search --onlyvisible --name "Workspace Trust.*fixture" | head -1 || true)
+      if [[ -n "$id" && "$(ls -A "$LAB_EDITOR_ROOT")" == ".git" ]]; then
+        echo "EDITOR $(xdotool getwindowname "$id")"
+        xdotool windowfocus --sync "$id"
         xdotool key --clearmodifiers ctrl+Return
+        break
       fi
-      break
+      if (( i % 10 == 0 )); then xwininfo -root -tree | grep -iE "Workspace Trust|fixture" || true; fi
     fi
     sleep 1
   done
   wait "$pid"
 ' || status=$?
 cat "$LAB_TRACE"
+echo "EDITOR status $status"
 if [[ "$status" != 0 ]] || ! grep -q 'RESULT editor commit after uninstall passed' "$LAB_TRACE"; then
   grep -iE "error|failed|runner.js|workspace trust" editor.log | tail -n 18 | cut -c1-230 || true
   exit 1

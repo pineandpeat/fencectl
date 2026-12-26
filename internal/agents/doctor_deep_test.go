@@ -76,3 +76,40 @@ func TestRelocatedProfileResolvesSystemAliasesButRefusesUserLinks(t *testing.T) 
 		t.Fatal("wrote through a linked directory")
 	}
 }
+func TestExtensionInventoryDoesNotFollowLinkedRoots(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	dir := filepath.Join(home, ".pi", "agent", "extensions")
+	if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("unexpected file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		report := RunDeepAudit(home, repo, nil)
+		if report.Coverage != "incomplete" || len(report.Skipped) == 0 || report.Grade != "" {
+			t.Error("incomplete extension inventory not reported", report.Coverage, report.Grade)
+		}
+	}
+	check()
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	if err := os.Symlink(other, dir); err != nil {
+		t.Skip(err)
+	}
+	check()
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(other, "missing.js"), filepath.Join(dir, "linked.js")); err != nil {
+		t.Skip(err)
+	}
+	check()
+}

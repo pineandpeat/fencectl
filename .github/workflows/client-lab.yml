@@ -1,0 +1,38 @@
+name: Official client lab
+on:
+  workflow_dispatch:
+  push:
+    branches: [hardening/verified-client-integrations]
+    paths: ['.github/workflows/client-lab.yml', 'tools/lab/install.sh', 'tools/lab/desktop.sh']
+permissions:
+  contents: read
+jobs:
+  client:
+    name: Install ${{ matrix.client }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 13
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        client: [codex, claude, gemini, pi, t3, copilot, cline, opencode, aider, antigravity, grok, cursor, vscode, windsurf]
+        os: [ubuntu-latest]
+        include:
+          - {client: claude, os: windows-latest}
+          - {client: codex, os: windows-latest}
+          - {client: claude, os: macos-latest}
+          - {client: codex, os: macos-latest}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        if: matrix.client == 'aider'
+        with:
+          python-version: '3.12'
+      - name: Install in disposable VM and start actual executable
+        shell: bash
+        run: bash tools/lab/install.sh "${{ matrix.client }}"

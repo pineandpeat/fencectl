@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# The editor, its extension host and individual extensions have different evidence.
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true ]] || exit 2
+case "$1" in
+  vscode)
+    curl -fLsS --retry 3 'https://update.code.visualstudio.com/latest/linux-x64/stable' -o app.tgz
+    tar xzf app.tgz
+    app="$PWD/VSCode-linux-x64/bin/code"
+    ;;
+  windsurf)
+    repo=https://windsurf-stable.codeiumdata.com/wVxQEIWkwPUEAGf3
+    curl --retry 3 -fsSL "$repo/windsurf.gpg" | gpg --dearmor >wind.gpg
+    sudo install -m644 wind.gpg /etc/apt/keyrings/windsurf-stable.gpg
+    echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/windsurf-stable.gpg] $repo/apt stable main" | sudo tee /etc/apt/sources.list.d/windsurf.list
+    sudo apt-get update -qq
+    sudo apt-get install -y windsurf
+    app="$(command -v windsurf)"
+    ;;
+  *) exit 2 ;;
+esac
+"$app" --version
+mkdir sample
+xvfb-run -a bash -c '
+  set -eu
+  "$1" --user-data-dir "$PWD/user" --extensions-dir "$PWD/ext" --disable-gpu --new-window "$PWD/sample" >startup.log 2>&1 &
+  for i in {1..35}; do
+    if xwininfo -root -tree | grep -Ei "(Code|Windsurf|Devin).*([4-9][0-9]{2}|[0-9]{4})x[0-9]+"; then
+      echo "RESULT $2 launched real editor window"
+      exit 0
+    fi
+    sleep 1
+  done
+  tail -n 20 startup.log
+  exit 1
+' _ "$app" "$1"
+if [[ "$1" == vscode ]]; then
+  for ext in GitHub.copilot-chat saoudrizwan.claude-dev; do
+    "$app" --extensions-dir "$PWD/ext" --install-extension "$ext"
+    "$app" --extensions-dir "$PWD/ext" --list-extensions --show-versions | grep -i "^$ext@"
+    echo "RESULT $ext installed; authentication untested"
+  done
+fi

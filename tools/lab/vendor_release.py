@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -21,13 +20,11 @@ with urllib.request.urlopen('https://api.github.com/repos/'+repo+'/releases/tags
     release=json.load(res)
 print('RELEASE',repo,release['tag_name'],flush=True)
 assets=release['assets']
-if project=='roo':
-    choices=[a for a in assets if a['name'].endswith('.vsix')]
-else:
-    choices=[a for a in assets if re.search('linux',a['name'],re.I) and
-             re.search('amd64|x86_64|x64',a['name'],re.I) and
-             not re.search('gui|desktop|server|aarch',a['name'],re.I) and
-             (a['name'].endswith(('.tar.gz','.tgz','.tar.xz','.zip')) or '.' not in a['name'])]
+pinned={'dcg':('dcg-x86_64-unknown-linux-musl.tar.xz','ef067df4607f3abfd2da467a28048b8da6a91790f4ad9b51b9f95c14a70ad53a'),
+        'openmoat':('openmoat-x86_64-unknown-linux-gnu.tar.xz','635820b18718a1f7ab8c3506bd5a314f17887836accde6f3191f6a4a86a07790'),
+        'roo':('roo-cline-3.54.0.vsix','615b7e30ab456c51fe2e1f413a6e05fe4bd370f2350e14de574ec92e25366b4b')}
+filename, expected=pinned[project]
+choices=[a for a in assets if a['name']==filename]
 if len(choices)!=1:
     print('ASSETS', [a['name'] for a in assets if project=='roo' or 'linux' in a['name'].lower()][:36])
     raise SystemExit('No unambiguous release asset')
@@ -40,7 +37,7 @@ subprocess.run(['curl','-fsSL','--retry','2','--max-time','220','--proto','=http
                 '-o',str(out),asset['browser_download_url']],check=True)
 with out.open('rb') as f:
     digest='sha256:'+hashlib.file_digest(f,'sha256').hexdigest()
-if not asset.get('digest') or asset['digest']!=digest:
+if digest!='sha256:'+expected or asset.get('digest')!=digest:
     raise SystemExit('Cannot validate release digest')
 if project=='roo':
     with zipfile.ZipFile(out) as z:

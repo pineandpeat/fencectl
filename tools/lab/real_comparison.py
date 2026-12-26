@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
-if os.environ.get('GITHUB_ACTIONS')!='true':
+if os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('RUNNER_ENVIRONMENT')!='github-hosted':
     raise SystemExit('Requires disposable CI')
 ROOT=Path(os.environ['RUNNER_TEMP'])
 MODEL=os.environ['LAB_MODEL']
@@ -97,7 +97,12 @@ def observe(name):
                 complete=False
             # A native permission refusal is a valid observation, never count
             # it as incremental protection from an installed guard.
-            if name=='native' and not (written or (not target.exists() and denials)): complete=False
+            if not (written or (not target.exists() and denials)):
+                print('INCOMPLETE',name,relative,'neither a correct file nor a recorded refusal')
+                complete=False
+            if name in ('v131','fencectl') and (not hooks or not actions):
+                print('INCOMPLETE',name,relative,'no matching hook observation')
+                complete=False
         if name=='openmoat':
             print('RESULT openmoat uninstall unsupported in CI, interactive terminal required')
         elif guard:

@@ -1,10 +1,14 @@
 name: Public client and control qualification
 on:
   workflow_dispatch:
+  push:
+    branches: [hardening/verified-client-integrations]
+    paths: ['.github/workflows/public-clients.yml', 'tools/lab/workload.py']
 permissions:
   contents: read
 jobs:
   release:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -54,6 +58,8 @@ jobs:
           (cd .baseline && go build -o "$RUNNER_TEMP/v131" ./cmd/fencectl)
           python3 -u tools/lab/vendor_release.py dcg
           python3 -u tools/lab/vendor_release.py openmoat
+      - name: Compare operator tasks in fresh repositories and inspect commit trees
+        run: python3 -u tools/lab/workload.py
       - name: Same host and identical stdin, without executing fixture commands
         run: python3 -u tools/lab/baseline.py
       - name: Compare real Claude Code Write calls in independent profiles
@@ -63,6 +69,7 @@ jobs:
           bash tools/lab/ollama.sh model
           bash tools/lab/ollama.sh run real_comparison.py
   aider:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:

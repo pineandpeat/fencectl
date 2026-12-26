@@ -10,7 +10,8 @@ import subprocess
 import tempfile
 import time
 
-assert os.environ.get('GITHUB_ACTIONS') == 'true'
+if os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('RUNNER_ENVIRONMENT')!='github-hosted':
+    raise SystemExit('Use a disposable hosted VM')
 BIN=Path(os.environ['RUNNER_TEMP'])
 SAMPLES=[
     ('clean/status','git status --short'),

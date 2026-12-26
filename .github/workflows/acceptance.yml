@@ -11,6 +11,7 @@ on:
       - 'go.*'
       - 'action.yml'
       - 'tools/lab/contracts.py'
+      - 'tools/lab/migrate.py'
   pull_request:
   workflow_dispatch:
 permissions:
@@ -44,6 +45,14 @@ jobs:
       - name: Check behavior using the compiled binary
         shell: bash
         run: python tools/lab/contracts.py "$RUNNER_TEMP/fencectl.exe"
+      - name: Check upgrades from the exact published source revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/original"
+          git archive a61de9032f288643b5616f08941aca66bf066f9a | tar -xf - -C "$RUNNER_TEMP/original"
+          (cd "$RUNNER_TEMP/original" && go build -o "$RUNNER_TEMP/original.exe" ./cmd/fencectl)
+          python -u tools/lab/migrate.py "$RUNNER_TEMP/original.exe" "$RUNNER_TEMP/fencectl.exe"
   action-output:
     runs-on: ubuntu-latest
     timeout-minutes: 8

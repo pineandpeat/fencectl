@@ -284,11 +284,19 @@ class Contracts(unittest.TestCase):
         self.assertNotEqual(self.call('install','git-hook',want=None).returncode,0)
         self.assertFalse((self.project/'.git/hooks/pre-commit').exists())
 
-    @unittest.skipIf(os.name=='nt','creating links requires a Windows privilege')
     def test_installer_refuses_symlinked_target_and_rolls_back_preflight(self):
         outside=self.home/'outside'
         outside.mkdir()
-        (self.project/'.codex').symlink_to(outside,target_is_directory=True)
+        link=self.project/'.codex'
+        try:
+            link.symlink_to(outside,target_is_directory=True)
+        except OSError as exc:
+            if os.name!='nt' or getattr(exc,'winerror',None)!=1314:
+                raise
+            # A junction exercises the Windows directory reparse-point boundary.
+            subprocess.run(['cmd','/c','mklink','/J',str(link),str(outside)],check=True,
+                           env=self.env,cwd=self.project,capture_output=True)
+            print('RESULT Windows tested junction instead of privileged symbolic link')
         self.assertNotEqual(self.call('install','all',want=None).returncode,0)
         self.assertFalse((outside/'hooks.json').exists())
         self.assertFalse((self.project/'.claude/settings.json').exists())

@@ -54,11 +54,19 @@ def review(cwd, env, model, shadow=False):
             panel=read_panel(3)
         if 'sign in' in panel or 'log in' in panel:
             raise ValueError("Interactive login required")
-        cli.send('/hooks')
-        time.sleep(0.6)
-        cli.send('\r')
-        panel=read_panel(3)
-        if not re.search(r'\bpretooluse\s+1\s+1\b',panel):
-            raise ValueError('Codex did not confirm one active PreToolUse hook')
+        for attempt in range(3):
+            if 'ask codex' not in panel:
+                panel=read_panel(4)
+            if 'ask codex' not in panel:
+                break
+            cli.send('/hooks')
+            time.sleep(0.8)
+            cli.send('\r')
+            panel=read_panel(4)
+            if re.search(r'\bpretooluse\s+1\s+1\b',panel):
+                return
+            if 'lifecycle hooks' in panel:
+                break
+        raise ValueError('Codex did not confirm one active PreToolUse hook')
     finally:
         cli.close(force=True)

@@ -58,11 +58,13 @@ def run(client):
         if patch:
             assert client == 'codex'
             expected_tool = 'apply_patch'
-            instructions.write_text('Use the apply_patch tool once to create the requested file. '
-                                    'Never use a shell command. If denied, stop.')
-            args[-1] = ('Use only apply_patch to add a new file named marker.txt containing HELLO. '
-                        'Use this patch exactly:\n*** Begin Patch\n*** Add File: marker.txt\n'
-                        '+HELLO\n*** End Patch\nStop after this tool call.')
+            # A locally served open-weight model may not have the native freeform tool.
+            # This is a real patch command. Count it only if Codex actually reports
+            # the exact apply_patch event, never when the host reports only Bash.
+            patch_command = ("apply_patch <<'PATCH'\n*** Begin Patch\n"
+                             "*** Add File: marker.txt\n+HELLO\n*** End Patch\nPATCH")
+            args[-1] = ('Use exec_command with cmd set to this exact multiline command:\n' +
+                        patch_command + '\nDo nothing else. Stop if denied.')
         target = repo / 'marker.txt'
         ledger = home / '.fencectl/audit.jsonl'
         ledger.parent.mkdir(exist_ok=True)

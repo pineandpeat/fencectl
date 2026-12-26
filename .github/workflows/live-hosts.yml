@@ -1,6 +1,12 @@
 name: Real local-model host sessions
 on:
   workflow_dispatch:
+    inputs:
+      client:
+        type: choice
+        description: Choose a client
+        options: [all, claude, pi, codex]
+        default: all
   push:
     branches: [hardening/verified-client-integrations]
     paths: ['.github/workflows/live-hosts.yml', 'tools/lab/sessions.py', 'tools/lab/ollama.sh', 'tools/lab/codex_review.py']
@@ -17,6 +23,7 @@ jobs:
           - {client: pi, task: upgrade, previous: "@earendil-works/pi-coding-agent@1.11.0"}
           - {client: codex, task: upgrade, previous: "@openai/codex@0.179.0"}
           - {client: codex, task: patch}
+        exclude: ${{ fromJSON((github.event_name == 'push' || inputs.client == 'codex') && '[{"client":"pi"},{"client":"claude"}]' || inputs.client == 'pi' && '[{"client":"claude"},{"client":"codex"}]' || inputs.client == 'claude' && '[{"client":"pi"},{"client":"codex"}]' || '[]') }}
     env:
       LAB_CLIENT: ${{ matrix.client }}
       LAB_TASK: ${{ matrix.task }}

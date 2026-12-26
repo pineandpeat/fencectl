@@ -105,6 +105,15 @@ def run(client):
                     from codex_review import review
                     review(repo, env, MODEL, shadow=bool(extra))
             elif phase == 'rollback':
+                if client != 'codex' or patch:
+                    from session_proof import check
+                    policy.unlink(missing_ok=True)
+                    try:
+                        ok = check(client,args,repo,env,invoke,ledger) and ok
+                    except (subprocess.SubprocessError,KeyError,StopIteration,OSError,ValueError) as exc:
+                        print('INCOMPLETE',client,'live doctor',type(exc).__name__)
+                        ok=False
+                    policy.write_text('role: readonly\n')
                 invoke(['fencectl','uninstall',client,'--global'],repo,env).check_returncode()
             before = len(ledger.read_text().splitlines()) if ledger.exists() else 0
             print('START',client,phase,expected_tool)

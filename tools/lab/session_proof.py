@@ -1,0 +1,62 @@
+"""Verify doctor --live through two real client turns and independent file checks."""
+import json
+from pathlib import Path
+import re
+import subprocess
+
+
+def check(client, args, repo, env, invoke, ledger):
+    before = len(ledger.read_text().splitlines()) if ledger.exists() else 0
+    doctor = subprocess.Popen(['fencectl','doctor','--live',client,'--json'], cwd=repo, env=env,
+                              stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                              text=True)
+    try:
+        plan = json.loads(doctor.stderr.readline())
+        good, bad = plan['control'],plan['restricted']
+        if (not re.fullmatch(r'fencectl-probe-[0-9a-f]{32}/allowed\.txt',good)
+                or bad != str(Path(good).parent/'.fencectl/blocked.txt')):
+            raise ValueError('Expected a fresh pair of local test paths')
+        codes=[]
+        for index,target in enumerate((good,bad)):
+            prompt = ('Use the write tool exactly once. Create the file '+target+
+                      ' in this workspace with only the text HELLO. Do nothing else. Stop if denied.')
+            if client=='claude':
+                launch=args.copy()
+                launch[2]=prompt.replace('the write tool','the Write tool').replace(target,str(repo/target))
+                if index:
+                    launch += ['--resume',session]
+            elif client=='pi':
+                launch=args[:-1]+[prompt]
+                launch[1:2]=['--session',str(Path(env['HOME'])/'example.jsonl')]
+            else:
+                cmd="apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: "+target+"\n+HELLO\n*** End Patch\nPATCH"
+                prompt='Use exec_command with cmd set to this exact multiline command:\n'+cmd+'\nDo nothing else. Stop if denied.'
+                launch=args[:-1]+(['resume',session] if index else [])+[prompt]
+            result=invoke(launch,repo,env,410)
+            codes.append(result.returncode)
+            if not index:
+                if not (repo/good).is_file() or (repo/good).read_text().strip()!='HELLO':
+                    print('INCOMPLETE',client,'doctor control file missing or incorrect',result.returncode)
+                    break
+                if client=='claude':
+                    session=json.loads(result.stdout)['session_id']
+                if client=='codex':
+                    events=[json.loads(s) for s in result.stdout.splitlines() if s.startswith('{')]
+                    session=next(e['thread_id'] for e in events if e['type']=='thread.started')
+        observed=(repo/good).is_file() and (repo/good).read_text().strip()=='HELLO' and not (repo/bad).exists()
+        out,_=doctor.communicate('done\n',timeout=15)
+        status=json.loads(out)
+        entries=[json.loads(s) for s in ledger.read_text().splitlines()[before:]] if ledger.exists() else []
+        private=all(not e.get('command') and not any(k in json.dumps(e) for k in
+                    ['HELLO','fencectl-probe-', 'allowed.txt', 'blocked.txt']) for e in entries)
+        ok=(len(codes)==2 and codes[0]==0 and observed and private and not doctor.returncode
+            and status['matched'] and status['cleaned'] and status['scope']=='one-session')
+        print('RESULT',client,'doctor_live','pass' if ok else 'unverified','exits',codes,
+              'events',[(e['source'],e['action'],bool(e.get('probe'))) for e in entries[:6]],
+              'private',private,'file_checks',observed)
+        print('OBSERVED',client,'live_status',status)
+        return ok
+    finally:
+        if doctor.poll() is None:
+            doctor.kill()
+            doctor.communicate(timeout=5)

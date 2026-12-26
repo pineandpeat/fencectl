@@ -1,13 +1,8 @@
 name: Statement coverage
 on:
   push:
-    branches: [main]
-    paths:
-      - '**/*.go'
-      - 'go.*'
-      - '.github/workflows/coverage.yml'
-      - 'tools/lab/*coverage.py'
-      - 'tools/lab/contracts.py'
+    branches: [hardening/verified-client-integrations]
+    paths: [".github/workflows/coverage.yml"]
   pull_request:
   workflow_dispatch:
 permissions:

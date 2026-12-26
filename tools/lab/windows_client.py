@@ -54,3 +54,27 @@ class Console:
     def close(self,force):
         self.proc.close(force=force)
         self.reader.join(timeout=3)
+
+
+def diagnostic(message):
+    """Report a bounded error from a synthetic offline session without IDs or URLs."""
+    import re
+    for line in message.splitlines()[:10]:
+        if not re.search(r'error|sandbox|system cannot|not found|failed|unsupported',line,re.I):
+            continue
+        if re.search(r'authorization|token|bearer|password|https?:|cookie|secret|api.key',line,re.I):
+            continue
+        line=re.sub(r'(?i)[a-z]:[\\/][^\s"]+','[path]',line)
+        line=re.sub(r'[0-9a-f-]{16,}','[id]',line)
+        print('DIAGNOSTIC Windows',line[:212])
+
+
+def native_control(invoke,repo,env):
+    # Exercise exactly this CLI's configured sandbox, in a disposable
+    # account. Do not relax permissions or start an elevated setup wizard.
+    p=invoke(['codex','sandbox','--include-managed-config','--permission-profile',
+              ':workspace','--','cmd.exe','/d','/c','echo','NATIVE_OK'],repo,env,90)
+    print('RESULT Windows Codex console check exit',p.returncode,'response','NATIVE_OK' in p.stdout)
+    if p.returncode or 'NATIVE_OK' not in p.stdout:
+        diagnostic(p.stderr)
+        raise RuntimeError('Codex sandbox control did not complete')

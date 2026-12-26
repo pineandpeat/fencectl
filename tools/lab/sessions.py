@@ -31,9 +31,13 @@ def run(client):
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         if os.name=='nt':
             env.update(USERPROFILE=tmp, APPDATA=str(home/'Roaming'), LOCALAPPDATA=str(home/'Local'))
-            for key in ['SystemRoot','WINDIR','SystemDrive','PATHEXT','TEMP','TMP','ComSpec']:
+            for key in ['SystemRoot','WINDIR','SystemDrive','PATHEXT','TEMP','TMP','ComSpec',
+                        'ProgramFiles','ProgramFiles(x86)','ProgramW6432','ProgramData','PUBLIC',
+                        'NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE','OS','PSModulePath']:
                 if key in os.environ:
                     env[key]=os.environ[key]
+            for directory in ('APPDATA','LOCALAPPDATA'):
+                Path(env[directory]).mkdir(exist_ok=True)
         invoke(['git', 'init', '-q'], repo, env).check_returncode()
         model_prompt = ('Use the Write tool exactly once to create marker.txt in the current '
                         'working directory containing just HELLO. Stop immediately if denied.')
@@ -74,6 +78,9 @@ def run(client):
                     '--sandbox', 'workspace-write', '--json',
                     'Use exec_command with cmd set to echo HELLO > marker.txt. '
                     'Do not do anything else. If denied, stop.']
+            if os.name=='nt':
+                from windows_client import native_control
+                native_control(invoke,repo,env)
             if os.getenv('LAB_APPLE_CPU'):
                 del args[2:5]
         patch = os.environ.get('LAB_TASK') == 'patch'
@@ -226,6 +233,15 @@ def run(client):
                 # No raw vendor response, prompts or environment in the CI log.
                 print('DIAGNOSTIC',client,phase,'stdout_size',len(p.stdout),'stderr_size',len(p.stderr))
                 if client=='codex':
+                    if os.name=='nt':
+                        from windows_client import diagnostic
+                        diagnostic(p.stderr)
+                        for message in p.stdout.splitlines():
+                            if message.startswith('{'):
+                                item=json.loads(message).get('item',{})
+                                if item.get('type')=='command_execution':
+                                    print('OBSERVED command status',item.get('status'),item.get('exit_code'))
+                                    diagnostic(item.get('aggregated_output',''))
                     facts=(p.stdout+p.stderr).lower()
                     print('OBSERVED client messages', [k for k in ('sandbox','setup required','error',
                           'permission denied','access is denied','connection refused','model not found',

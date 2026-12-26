@@ -16,19 +16,24 @@ exports.request = async (record, root) => {
   assert.equal(fs.realpathSync(process.env.HOME),path.join(temp,'cline-home'))
   assert.equal(fs.realpathSync(profile),profile)
   assert.deepEqual(fs.readdirSync(root),['.git'])
-  const settings = fs.readFileSync(path.join(profile,'settings','providers.json'),'utf8')
-  assert.ok(settings.includes('http://127.0.0.1:11434/v1') && settings.includes(process.env.LAB_MODEL),
-    'Local model settings not confirmed')
+  const settings = JSON.parse(fs.readFileSync(path.join(profile,'globalState.json'),'utf8'))
+  assert.equal(settings.ollamaBaseUrl,'http://127.0.0.1:11434')
+  for(const mode of ['act','plan']){
+    assert.equal(settings[mode+'ModeApiProvider'],'ollama')
+    assert.equal(settings[mode+'ModeOllamaModelId'],process.env.LAB_MODEL)
+  }
   const sessions = path.join(profile,'sessions')
   const logs = path.join(temp,'server.log')
   const count = () => fs.readFileSync(logs,'utf8').split('\n').filter(
     l => l.includes('[GIN]') && l.includes('127.0.0.1') && /\|\s*200\s*\|/.test(l)
-      && l.includes('POST') && l.includes('"/v1/chat/completions"')).length
+      && l.includes('POST') && l.includes('"/api/chat"')).length
   const extension = vscode.extensions.getExtension('saoudrizwan.claude-dev')
   assert.ok(extension)
   const api = await extension.activate()
   assert.equal(typeof api.startNewTask,'function')
   record('Cline extension task API ready '+extension.packageJSON.version)
+  await vscode.commands.executeCommand('claude-dev.SidebarProvider.focus')
+  await wait(2200)
   const seen = new Set()
   function check() {
     if (!fs.existsSync(sessions)) return false
@@ -48,7 +53,7 @@ exports.request = async (record, root) => {
   const before = count()
   await api.startNewTask('Return the single word obtained by joining HE and LLO, uppercase, no space. '+
     'Use submit_and_exit to give that one word only. No other tools or changes.')
-  record('Cline extension accepted the fixed task')
+  record('Cline extension public task API returned')
   let matched=false
   for (let n=0;n<180;n++) {
     matched=check()

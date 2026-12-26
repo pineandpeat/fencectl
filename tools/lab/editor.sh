@@ -21,8 +21,8 @@ if [[ "$1" == vscode-* ]]; then
   if [[ "$LAB_EDITOR_PROVIDER" == cline ]]; then
     export HOME="$RUNNER_TEMP/cline-home"
     mkdir -m 700 "$HOME"
-    (cd "$HOME" && cline auth --provider openai --baseurl http://127.0.0.1:11434/v1 \
-      --apikey ollama --modelid "$LAB_MODEL" >"$RUNNER_TEMP/provider-setup.log" 2>&1)
+    export CLINE_DIR="$HOME/.cline" CLINE_DATA_DIR="$HOME/.cline/data"
+    mkdir -m 700 -p "$CLINE_DATA_DIR"
   else
     code --extensions-dir "$RUNNER_TEMP/ext" --user-data-dir "$RUNNER_TEMP/test-user" --install-extension ollama.ollama
   fi
@@ -33,6 +33,17 @@ from pathlib import Path
 folder=Path(os.environ['RUNNER_TEMP'])/'test-user'/'User'
 model=os.environ['LAB_MODEL']
 assert model=='qwen3:4b-instruct-2507-q4_K_M'
+if os.environ['LAB_EDITOR_PROVIDER']=='cline':
+    # The installed extension selects providers separately from the CLI.
+    # Seed just the Ollama provider fields of an unused fixture profile.
+    data=Path(os.environ['CLINE_DATA_DIR'])
+    assert data.resolve()==Path(os.environ['RUNNER_TEMP']).resolve()/'cline-home/.cline/data'
+    prefs={'ollamaBaseUrl':'http://127.0.0.1:11434','ollamaApiOptionsCtxNum':'24576'}
+    for mode in ('act','plan'):
+        prefs[mode+'ModeApiProvider']='ollama'
+        prefs[mode+'ModeOllamaModelId']=model
+    with (data/'globalState.json').open('x') as f:
+        json.dump(prefs,f)
 (folder/'settings.json').write_text(json.dumps({'telemetry.telemetryLevel':'off','extensions.autoUpdate':False,
         'extensions.autoCheckUpdates':False,'chat.disableAIFeatures':False,'git.autofetch':False}))
 PY

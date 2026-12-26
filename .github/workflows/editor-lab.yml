@@ -32,15 +32,14 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
           case "${{ matrix.editor }}" in
-            vscode-cline) bash tools/lab/install.sh vscode; bash tools/lab/install.sh cline ;;
-            vscode-local) bash tools/lab/install.sh vscode ;;
+            vscode-local|vscode-cline) bash tools/lab/install.sh vscode ;;
             *-desktop) bash tools/lab/extra_desktops.sh "${{ matrix.editor }}" ;;
             *) bash tools/lab/install.sh "${{ matrix.editor }}" ;;
           esac
       - name: Use the editor Git API and verify commits independently
         if: matrix.editor != 'antigravity-desktop' && !startsWith(matrix.editor, 'vscode-')
         run: bash tools/lab/editor.sh "${{ matrix.editor }}"
-      - name: Check the selected extension in a real VS Code window with local inference
+      - name: Use a fresh VS Code profile and the selected extension with local Ollama
         if: startsWith(matrix.editor, 'vscode-')
         env:
           LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M

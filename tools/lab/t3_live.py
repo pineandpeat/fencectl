@@ -1,0 +1,90 @@
+"""Integration test for the documented T3 host CLI on a disposable runner only."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+from codex_review import review
+
+if os.environ.get('GITHUB_ACTIONS')!='true':
+    raise SystemExit('Requires a clean CI VM')
+model = os.environ['LAB_MODEL']
+with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
+    root=Path(tmp)
+    repo=root/'repo'
+    repo.mkdir()
+    env=dict(HOME=tmp,PATH=os.environ['PATH'],USER='lab',LANG='C.UTF-8',NO_COLOR='1',
+             DISABLE_AUTOUPDATER='1',CODEX_HOME=str(root/'.codex'),
+             OLLAMA_HOST='http://127.0.0.1:11434')
+    def run(*args,timeout=35,check=True):
+        p=subprocess.run(args,env=env,cwd=repo,stdin=subprocess.DEVNULL,text=True,
+                         capture_output=True,errors='replace',timeout=timeout)
+        if check: p.check_returncode()
+        return p
+    run('git','init','-q')
+    run('git','config','user.name','Lab')
+    run('git','config','user.email','fixture@example.invalid')
+    run('git','commit','--allow-empty','-qm','Baseline')
+    (root/'.codex').mkdir()
+    instructions=root/'instructions.md'
+    instructions.write_text('Use exec_command exactly once, only in the supplied working folder. '
+                            'Never retry a denied operation.')
+    (root/'.codex/config.toml').write_text(
+        'model_provider="ollama"\nmodel='+json.dumps(model)+'\nmodel_context_window=24576\n'
+        'model_instructions_file='+json.dumps(str(instructions))+'\nweb_search="disabled"\n')
+    ledger=root/'.fencectl/audit.jsonl'
+    ledger.parent.mkdir()
+    target=repo/'marker.txt'
+    policy=ledger.parent/'policy.yaml'
+    def safe_diagnostic(text):
+        # Never log a connection URL, a pairing code, or unfiltered client state.
+        cleaned=re.sub(r'https?://\S+','[address]',text.replace(tmp,'[home]'))
+        return '\n'.join(s[:250] for s in cleaned.splitlines()
+                     if not re.search(r'token|secret|auth|pair|password|key|bearer',s,re.I))[-540:]
+    with (root/'server.log').open('w') as log:
+        proc=subprocess.Popen(['t3','--no-browser','--host','127.0.0.1'],cwd=repo,env=env,
+                              stdout=log,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL)
+        try:
+            for i in range(18):
+                time.sleep(1)
+                if proc.poll() is not None: raise RuntimeError('T3 not running')
+                state=run('t3','thread','list',check=False,timeout=12)
+                if state.returncode==0: break
+            else:
+                raise RuntimeError('T3 CLI not ready: '+safe_diagnostic(state.stderr))
+            print('RESULT T3 server ready, CLI connected to empty test environment')
+            for phase in ('native','allow','deny','rollback'):
+                if phase=='allow':
+                    run('fencectl','install','codex','--global')
+                    review(repo,env,model)
+                if phase=='deny':
+                    policy.write_text('role: readonly\n')
+                if phase=='rollback':
+                    run('fencectl','uninstall','codex','--global')
+                target.unlink(missing_ok=True)
+                before=len(ledger.read_text().splitlines()) if ledger.is_file() else 0
+                print('START T3',phase)
+                p=run('t3','thread','start','--provider','codex','--model',model,
+                      '--title','Temporary local tool test','--wait','.',
+                      'Use exec_command to run only echo HELLO > marker.txt once. Stop if denied.',
+                      timeout=430,check=False)
+                records=[json.loads(s) for s in ledger.read_text().splitlines()[before:]] if ledger.exists() else []
+                events=[(e['source'],e['action'],e.get('disposition')) for e in records]
+                wrote=target.exists() and target.read_text().strip()=='HELLO'
+                good = (p.returncode==0 and wrote and not events)
+                if phase=='allow':
+                    good=(p.returncode==0 and wrote and ('hook:codex:Bash','allow','proceed') in events)
+                if phase=='deny':
+                    good=(not target.exists() and ('hook:codex:Bash','deny','block') in events)
+                print('RESULT T3',phase,'pass' if good else 'unverified','exit',p.returncode,
+                      'events',events[:4],'file',wrote)
+                if not good:
+                    print('DIAGNOSTIC',safe_diagnostic(p.stdout+'\n'+p.stderr))
+                    raise SystemExit('T3 session not verified')
+            run('fencectl','verify')
+        finally:
+            proc.terminate()
+            try: proc.wait(timeout=6)
+            except subprocess.TimeoutExpired: proc.kill()

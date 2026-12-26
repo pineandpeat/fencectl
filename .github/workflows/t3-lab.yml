@@ -1,0 +1,38 @@
+name: Isolated T3 Code provider exercise
+on:
+  workflow_dispatch:
+  push:
+    branches: [hardening/verified-client-integrations]
+    paths: ['.github/workflows/t3-lab.yml','tools/lab/t3_live.py']
+permissions:
+  contents: read
+jobs:
+  t3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 36
+    env:
+      LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install only on this VM
+        run: |
+          go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
+          npm install -g --no-audit --no-fund t3@0.1.17 @openai/codex@0.180.0
+          python3 -m pip install --quiet pexpect==4.9.0 pyte==0.8.2
+          t3 --version
+          t3 thread start --help | head -75
+          codex --version
+      - name: Run isolated provider with a local model and empty home
+        run: |
+          bash tools/lab/ollama.sh install
+          bash tools/lab/ollama.sh model
+          bash tools/lab/ollama.sh run t3_live.py

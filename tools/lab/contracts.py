@@ -29,6 +29,62 @@ class Contracts(unittest.TestCase):
             self.assertEqual(p.returncode, want, (args, p.stdout[:250], p.stderr[:250]))
         return p
 
+    def test_pi_project_trust_is_explicit(self):
+        preview=self.call('install','pi','--dry-run')
+        self.assertIn('project trust',preview.stdout.lower())
+        self.call('install','pi')
+        rows=json.loads(self.call('doctor','--json').stdout)
+        pi=next(row for row in rows if row['id']=='pi')
+        self.assertEqual((pi['scope'],pi['trusted'],pi['verified']),('project','requires-trust',False))
+        self.assertIn('trust',pi['status_detail'].lower())
+        self.call('uninstall','pi')
+        self.call('install','pi','--global')
+        rows=json.loads(self.call('doctor','--json').stdout)
+        pi=next(row for row in rows if row['id']=='pi')
+        self.assertEqual((pi['scope'],pi['trusted']),('global','unknown'))
+
+    def test_protocol_check_does_not_promote_a_discovered_policy(self):
+        subdir=self.project/'other'
+        subdir.mkdir()
+        (subdir/'.fencectl.yaml').write_text('mode: shadow\n')
+        result=self.call('doctor','--verify','--dir',str(subdir),'--json')
+        self.assertIn('monotonic-policy/mode',result.stderr)
+        self.assertFalse(json.loads(result.stdout)['host_verified'])
+        # An explicitly selected shadow policy is still trusted and cannot pass denial probes.
+        explicit=self.call('doctor','--verify','--config',str(subdir/'.fencectl.yaml'),'--json',want=1)
+        self.assertGreater(json.loads(explicit.stdout)['failed'],0)
+
+    def test_doctor_uses_the_requested_directory_in_both_modes(self):
+        subdir=self.project/'other'
+        subdir.mkdir()
+        selected=subdir/'.fencectl.yaml'
+        selected.write_text('role: typo\n')
+        for option in ('--deep','--verify'):
+            self.call('doctor',option,'--dir',str(subdir),'--json',want=2)
+        selected.unlink()
+        (self.project/'.fencectl.yaml').write_text('role: typo\n')
+        for option in ('--deep','--verify'):
+            self.call('doctor',option,'--dir',str(subdir),'--json')
+
+    def test_init_replaces_only_the_selected_policy_name(self):
+        other=self.project/'prior.yaml'
+        other.write_text('role: readonly\n')
+        cfg=self.project/'.fencectl.yaml'
+        os.link(other,cfg)
+        self.call('init',want=1)
+        self.call('init','--force')
+        self.assertEqual(other.read_text(),'role: readonly\n')
+        self.assertNotEqual(cfg.read_bytes(),other.read_bytes())
+        self.call('policy','validate')
+        cfg.unlink()
+        cfg.mkdir()
+        self.call('init','--force',want=1)
+        self.assertTrue(cfg.is_dir())
+
+    def test_init_rejects_unexpected_output_name(self):
+        self.call('init','--force','elsewhere.yaml',want=2)
+        self.assertFalse((self.project/'.fencectl.yaml').exists())
+
     def test_historical_shadow_is_not_current_trust(self):
         self.call('install', 'codex')
         log = self.home / '.fencectl/audit.jsonl'

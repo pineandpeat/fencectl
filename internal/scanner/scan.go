@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/pineandpeat/fencectl/internal/policy"
 )
@@ -150,6 +151,10 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 			return nil
 		}
 		text := string(rawBytes)
+		if !utf8.Valid(rawBytes) {
+			skip(relSlash, "selected file is not valid UTF-8")
+			return nil
+		}
 		complete := true
 		if agent != "" {
 			agentSet[agent] = true
@@ -162,14 +167,10 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 		case targetInstruction:
 			report.Findings = append(report.Findings, ScanPromptInjection(relSlash, text)...)
 			report.Findings = append(report.Findings, ScanAgentFileSecrets(relSlash, text)...)
-		case targetJSONConfig:
-			findings, ok := InspectJSONConfig(relSlash, text, engine)
+		case targetJSONConfig, targetTOMLOrYAML:
+			findings, ok := InspectConfig(relSlash, text, engine)
 			complete = ok
 			report.Findings = append(report.Findings, findings...)
-			report.Findings = append(report.Findings, ScanPromptInjection(relSlash, text)...)
-			report.Findings = append(report.Findings, ScanAgentFileSecrets(relSlash, text)...)
-		case targetTOMLOrYAML:
-			report.Findings = append(report.Findings, ScanRawTOMLOrYAMLConfig(relSlash, text)...)
 			report.Findings = append(report.Findings, ScanPromptInjection(relSlash, text)...)
 			report.Findings = append(report.Findings, ScanAgentFileSecrets(relSlash, text)...)
 		case targetPiExtension:
@@ -179,12 +180,13 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 			complete = ok
 			report.Findings = append(report.Findings, findings...)
 		case targetGitHubWorkflow:
+			_, complete = yamlMapping(text)
 			report.Findings = append(report.Findings, ScanGitHubWorkflowAI(relSlash, text)...)
 		}
 		if complete {
 			report.FilesScanned++
 		} else {
-			skip(relSlash, "unsupported, malformed or ambiguous JSON configuration")
+			skip(relSlash, "unsupported, malformed or ambiguous configuration")
 		}
 		return nil
 	})
@@ -217,7 +219,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 	if base == "claude.md" || base == "claude.local.md" {
 		return targetInstruction, "claude-code"
 	}
-	if base == ".mcp.json" || base == "mcp.json" {
+	if base == ".mcp.json" || (base == "mcp.json" && !strings.HasPrefix(lower, ".cursor/") && lower != ".vscode/mcp.json") {
 		return targetJSONConfig, "mcp"
 	}
 
@@ -296,11 +298,14 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 	}
 
 	// OpenCode
-	if base == "opencode.json" || (strings.HasPrefix(lower, ".opencode/") && strings.HasSuffix(base, ".json")) {
+	if base == "opencode.json" || base == "opencode.jsonc" || (strings.HasPrefix(lower, ".opencode/") && (strings.HasSuffix(base, ".json") || strings.HasSuffix(base, ".jsonc"))) {
 		return targetJSONConfig, "opencode"
 	}
 
 	// Grok / Aider
+	if lower == ".grok/config.toml" {
+		return targetTOMLOrYAML, "grok"
+	}
 	if strings.HasPrefix(lower, ".grok/") && strings.HasSuffix(base, ".json") {
 		return targetJSONConfig, "grok"
 	}

@@ -75,6 +75,7 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 		{".cursor/hooks.json", "json"},
 		{".cursor/mcp.json", "json"},
 		{".config/opencode/opencode.json", "json"},
+		{".config/opencode/opencode.jsonc", "json"},
 		{".t3/userdata/settings.json", "json"},
 		{".grok/settings.json", "json"},
 		{".grok/config.toml", "toml"},
@@ -164,15 +165,11 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 		rep.Findings = append(rep.Findings, scanner.ScanInvisibleUnicode(display, text)...)
 
 		// 3. Config-specific security checks (BASE_URL hijacks, approval bypass, unpinned npx MCP, external MCP)
-		if tgt.kind == "json" {
-			findings, complete := scanner.InspectJSONConfig(display, text, engine)
-			rep.Findings = append(rep.Findings, findings...)
-			if !complete {
-				rep.ConfigsAudited--
-				skipped()
-			}
-		} else {
-			rep.Findings = append(rep.Findings, scanner.ScanRawTOMLOrYAMLConfig(display, text)...)
+		findings, complete := scanner.InspectConfig(display, text, engine)
+		rep.Findings = append(rep.Findings, findings...)
+		if !complete {
+			rep.ConfigsAudited--
+			skipped()
 		}
 	}
 

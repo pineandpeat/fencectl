@@ -39,3 +39,14 @@ func TestDeepHostAuditDetectsPlaintextSecretsAndUnsafeGlobalConfigs(t *testing.T
 		}
 	}
 }
+
+func TestMalformedGlobalSettingsCannotReceiveGrade(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	putProfile(t, home, ".codex/config.toml", "[broken\n")
+	putProfile(t, home, ".grok/config.toml", "name='valid'\n")
+	report := RunDeepAudit(home, t.TempDir(), nil)
+	if report.ConfigsAudited != 1 || report.Grade != "unrated" || len(report.Skipped) != 1 {
+		t.Fatalf("malformed file graded: %+v", report)
+	}
+}

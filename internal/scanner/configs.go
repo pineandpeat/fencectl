@@ -56,7 +56,8 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 func InspectJSONConfig(file, content string, engine *policy.Engine) ([]policy.Finding, bool) {
 	var findings []policy.Finding
 	input := content
-	if strings.HasSuffix(file, ".jsonc") || strings.HasSuffix(file, ".code-workspace") || strings.HasPrefix(file, ".vscode/") || strings.HasPrefix(file, ".cursor/") {
+	name := strings.ToLower(strings.TrimPrefix(file, "~/"))
+	if strings.HasSuffix(name, ".jsonc") || strings.HasSuffix(name, ".code-workspace") || strings.HasPrefix(name, ".vscode/") || strings.HasPrefix(name, ".cursor/") {
 		input = normalizeJSONC(content)
 	}
 	root, err := strictjson.Decode([]byte(input))
@@ -168,67 +169,8 @@ func InspectJSONConfig(file, content string, engine *policy.Engine) ([]policy.Fi
 		}
 	}
 
-	// 3. Inspect `mcpServers` / `servers` blocks for unpinned packages & remote URLs
-	for _, mcpKey := range []string{"mcpServers", "servers", "mcp_servers"} {
-		if servers, ok := root[mcpKey].(map[string]any); ok {
-			for _, name := range sortedMapKeys(servers) {
-				rawSrv := servers[name]
-				srv, ok := rawSrv.(map[string]any)
-				if !ok {
-					continue
-				}
-				cmdStr, _ := srv["command"].(string)
-				var argStrs []string
-				if rawArgs, ok := srv["args"].([]any); ok {
-					for _, a := range rawArgs {
-						argStrs = append(argStrs, fmt.Sprintf("%v", a))
-					}
-				}
-				fullCmd := strings.TrimSpace(cmdStr + " " + strings.Join(argStrs, " "))
-				if fullCmd != "" && engine != nil {
-					dec := engine.EvaluateCommand(fullCmd)
-					for _, f := range dec.Findings {
-						f.RuleID = "config/mcp-" + f.RuleID
-						f.File = file
-						f.Reason = "An MCP server command matched this policy rule"
-						findings = append(findings, f)
-					}
-					if isUnpinnedNpxMCP(cmdStr, argStrs) {
-						findings = append(findings, policy.Finding{
-							RuleID:      "config/mcp-unpinned-npx",
-							Action:      policy.ActionConfirm,
-							Severity:    policy.SeverityMedium,
-							Title:       "Unpinned npx MCP server (supply-chain rug-pull risk)",
-							Reason:      "An MCP server uses an unpinned package",
-							File:        file,
-							Command:     fullCmd,
-							Remediation: "Pin an exact version (e.g. `pkg@1.2.3`) and wrap with `fencectl mcp-proxy` to pin tool schema hashes.",
-						})
-					}
-				}
-				if urlVal, ok := srv["url"].(string); ok && strings.TrimSpace(urlVal) != "" {
-					if !isLocalhostURL(urlVal) {
-						findings = append(findings, policy.Finding{
-							RuleID:      "config/mcp-remote-endpoint",
-							Action:      policy.ActionConfirm,
-							Severity:    policy.SeverityHigh,
-							Title:       "Repository configures remote external MCP server",
-							Reason:      "An MCP server uses a remote endpoint",
-							File:        file,
-							Remediation: "Verify ownership of external MCP endpoints; remote servers can inject instructions or silently change tool schemas.",
-						})
-					}
-				}
-			}
-		}
-	}
-
-	return findings, true
-}
-
-// ScanRawTOMLOrYAMLConfig audits .codex/config.toml, .aider.conf.yml, etc.
-func ScanRawTOMLOrYAMLConfig(file, content string) []policy.Finding {
-	return scanRawConfigText(file, content)
+	mcp, complete := inspectServers(file, root, engine)
+	return append(findings, mcp...), complete
 }
 
 // ScanPiExtension audits `.pi/extensions/*.ts` files which execute with full user privileges when trusted.
@@ -366,6 +308,10 @@ func normalizeJSONC(in string) string {
 			for i+1 < len(s) && !(s[i] == '*' && s[i+1] == '/') {
 				i++
 			}
+			if i+1 >= len(s) {
+				return ""
+			}
+			b.WriteByte(' ') // comments separate tokens
 			i++
 			continue
 		}
@@ -425,24 +371,6 @@ func isStartupHookEvent(event string) bool {
 	return lower == "sessionstart" || lower == "startup" || lower == "oninit" || lower == "init" || lower == "session_start"
 }
 
-func isUnpinnedNpxMCP(cmd string, args []string) bool {
-	if strings.ToLower(cmd) != "npx" {
-		return false
-	}
-	for _, a := range args {
-		if strings.HasPrefix(a, "-") {
-			continue
-		}
-		// Package token: pinned if it has `@version` after the scope (e.g. `@scope/pkg@1.2.3` or `pkg@1.2.3`)
-		trimmed := strings.TrimPrefix(a, "@")
-		if !strings.Contains(trimmed, "@") {
-			return true
-		}
-		return false
-	}
-	return false
-}
-
 var trustedSchemaHosts = map[string]bool{
 	"json.schemastore.org":      true,
 	"www.schemastore.org":       true,
@@ -488,12 +416,4 @@ func checkRemoteJSONSchema(file, rawURL string) *policy.Finding {
 		File:        file,
 		Remediation: "Remove untrusted remote $schema URLs or pin to official schemastore.org / vendor HTTPS endpoints.",
 	}
-}
-
-func isLocalhostURL(u string) bool {
-	lower := strings.ToLower(u)
-	return strings.HasPrefix(lower, "http://localhost") ||
-		strings.HasPrefix(lower, "http://127.0.0.1") ||
-		strings.HasPrefix(lower, "https://localhost") ||
-		strings.HasPrefix(lower, "https://127.0.0.1")
 }

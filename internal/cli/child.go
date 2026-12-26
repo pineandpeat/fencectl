@@ -7,9 +7,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strings"
 	"time"
 
+	"github.com/pineandpeat/fencectl/internal/ast"
 	"github.com/pineandpeat/fencectl/internal/audit"
 	"github.com/pineandpeat/fencectl/internal/policy"
 	"github.com/pineandpeat/fencectl/internal/redact"
@@ -23,11 +23,7 @@ func analysisText(argv []string, shellString bool) string {
 	if shellString && len(argv) == 1 {
 		return argv[0]
 	}
-	encoded := make([]string, len(argv))
-	for i, arg := range argv {
-		encoded[i] = "'" + strings.ReplaceAll(arg, "'", "'\\''") + "'"
-	}
-	return strings.Join(encoded, " ")
+	return ast.JoinArgs(argv)
 }
 
 func (f *isolationFlags) options(root string) (*sandbox.Options, error) {

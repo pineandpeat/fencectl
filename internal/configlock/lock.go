@@ -269,7 +269,7 @@ func isTrackedAIFile(relSlash string) bool {
 	switch base {
 	case "agents.md", "claude.md", "gemini.md", "skill.md",
 		".cursorrules",
-		".mcp.json", "opencode.json", ".aider.conf.yml", ".fencectl.yaml",
+		".mcp.json", "opencode.json", "opencode.jsonc", ".aider.conf.yml", ".aider.conf.yaml", ".fencectl.yaml",
 		"copilot-instructions.md":
 		return true
 	}

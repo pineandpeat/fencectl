@@ -48,7 +48,8 @@ def observe(name):
             result=invoke(SETUP[name][0])
             data=json.loads(config.read_text())
             installed=bool(data.get('hooks',{}).get('PreToolUse'))
-            print('RESULT',name,'installer',result.returncode,'pretooluse',installed,'kept',data.get('env')==original['env'])
+            print('RESULT',name,'installer',result.returncode,'pretooluse',installed,'kept_fixture',
+                  data.get('env',{}).get('FIXTURE_SETTING')=='kept','same_env',data.get('env')==original['env'])
             if result.returncode or not installed:
                 print('INCOMPLETE',name,'could not start a configured hook')
                 print('DIAGNOSTIC',name,(result.stdout+result.stderr).replace(temp,'[home]')[-410:])

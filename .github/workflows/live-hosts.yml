@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(github.event_name == 'push' && '["codex","claude","pi","patch"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note"]' || format('["{0}"]', inputs.client)) }}
+        scenario: ${{ fromJSON(github.event_name == 'push' && '["note"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note"]' || format('["{0}"]', inputs.client)) }}
     env:
       LAB_CLIENT: ${{ matrix.scenario == 'patch' && 'codex' || matrix.scenario == 'note' && 'claude' || matrix.scenario }}
       LAB_TASK: ${{ matrix.scenario == 'patch' && 'patch' || 'upgrade' }}
@@ -26,16 +26,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 58
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Build the exact branch and install one official client
         run: |
           go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl

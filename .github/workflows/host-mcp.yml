@@ -1,5 +1,8 @@
 name: Cloud MCP client qualification
 on:
+  push:
+    branches: [hardening/verified-client-integrations]
+    paths: [".github/workflows/host-mcp.yml"]
   workflow_dispatch:
     inputs:
       stage:
@@ -17,7 +20,7 @@ jobs:
       max-parallel: 5
       matrix:
         include: >-
-          ${{ fromJSON(inputs.stage == 'startup' && '[{"client":"gemini","phase":"connect"},{"client":"antigravity","phase":"discover"},{"client":"cursor","phase":"discover"},{"client":"grok","phase":"discover"},{"client":"copilot","phase":"config"},{"client":"opencode","phase":"discover"}]' ||
+          ${{ fromJSON((github.event_name == 'push' || inputs.stage == 'startup') && '[{"client":"gemini","phase":"connect"},{"client":"antigravity","phase":"discover"},{"client":"cursor","phase":"discover"},{"client":"grok","phase":"discover"},{"client":"copilot","phase":"config"},{"client":"opencode","phase":"discover"}]' ||
           inputs.stage == 'sessions' && '[{"client":"copilot","phase":"live"},{"client":"opencode","phase":"live"},{"client":"grok","phase":"live"}]' ||
           format('[{{"client":"{0}","phase":"live"}}]', inputs.stage)) }}
     env:

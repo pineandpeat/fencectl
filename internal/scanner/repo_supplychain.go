@@ -12,7 +12,7 @@ import (
 var (
 	gitConfigDangerKeyRe = regexp.MustCompile(`(?i)^\s*(fsmonitor|sshcommand|hookspath|pager|editor|external|driver|clean|smudge|helper|uploadpack|receivepack|textconv|process|askpass|gitproxy)\s*=\s*(.+)$`)
 	gitConfigIncludeRe   = regexp.MustCompile(`(?i)^\s*path\s*=\s*(.+)$`)
-	ghaAIAgentMarkerRe   = regexp.MustCompile(`(?i)\b(claude(?:-code)?|codex|gemini(?:-cli)?|cline|anthropics/claude|openai/codex|google-github-actions/run-gemini|copilot-swe-agent)\b`)
+	ghaAIAgentMarkerRe   = regexp.MustCompile(`(?i)\b(claude(?:-code)?|codex|gemini(?:-cli)?|anthropics/claude|openai/codex|google-github-actions/run-gemini|copilot-swe-agent)\b`)
 	ghaUntrustedExprRe   = regexp.MustCompile(`\$\{\{\s*(?:github\.event\.(?:issue|pull_request|comment|review|review_comment|discussion|pages|head_commit)\.(?:title|body|name|message|email)|github\.head_ref)\s*\}\}`)
 	ghaBlockScalarRe     = regexp.MustCompile(`^[|>][+-]?\d*[+-]?$`)
 )
@@ -138,7 +138,7 @@ func scanPackage(file, content string, engine *policy.Engine) ([]policy.Finding,
 	return out, complete
 }
 
-// ScanGitHubWorkflowAI inspects .github/workflows/*.yml files for Clinejection / CVE-2026-12537
+// ScanGitHubWorkflowAI inspects .github/workflows/*.yml files for CVE-2026-12537
 // indirect prompt injection where untrusted issue/PR/comment text is directly interpolated
 // inside shell `run:` blocks or AI prompt arguments (ignoring safe `env:` bindings and `if:` checks).
 func ScanGitHubWorkflowAI(file, content string) []policy.Finding {
@@ -182,7 +182,7 @@ func ScanGitHubWorkflowAI(file, content string) []policy.Finding {
 				RuleID:      "ci/ai-workflow-prompt-injection",
 				Action:      policy.ActionDeny,
 				Severity:    policy.SeverityCritical,
-				Title:       "Untrusted GitHub event expression interpolated into AI agent workflow (Clinejection)",
+				Title:       "Untrusted GitHub event expression interpolated into AI agent workflow",
 				Reason:      "An agent workflow interpolates untrusted event input into a command or prompt",
 				File:        file,
 				Line:        i + 1,

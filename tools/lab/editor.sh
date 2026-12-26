@@ -6,7 +6,6 @@ export PATH="$RUNNER_TEMP/bin:$PATH"
 export ext=test-ext
 case "$1" in
   vscode|vscode-local) app=code ;;
-  windsurf) app=windsurf ;;
   cursor-desktop) app=cursor ;;
   *) exit 2 ;;
 esac
@@ -48,7 +47,7 @@ xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 bash -c '
   if [[ "${LAB_EDITOR_MODE:-}" == local ]]; then
     title="fixture.*Visual Studio Code"
     "$app" --extensions-dir "$PWD/ext" --user-data-dir "$PWD/test-user" \
-        --list-extensions --show-versions | grep -Ei "fencectl-lab|saoudrizwan.claude-dev|ollama.ollama"
+        --list-extensions --show-versions | grep -Ei "fencectl-lab|ollama.ollama"
   else
     flags+=(--extensionDevelopmentPath="$lab" --extensionTestsPath="$lab/runner.js")
   fi

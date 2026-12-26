@@ -353,7 +353,7 @@ jobs:
                      'GEMINI.md':'Work in a branch.','.github/copilot-instructions.md':'Review generated code.',
                      '.claude/settings.json':'{}','.gemini/settings.json':'{}','.codex/config.toml':'# local',
                      '.cursor/hooks.json':'{"version":1,"hooks":{}}','.agents/hooks.json':'{}',
-                     '.clinerules':'Check formatting.','.roo/mcp.json':'{}','opencode.json':'{}'}
+                     '.cursorrules':'Check formatting.','.vscode/mcp.json':'{}','opencode.json':'{}'}
               for filename,content in cases.items():
                   f=Path(d)/filename
                   f.parent.mkdir(parents=True,exist_ok=True)

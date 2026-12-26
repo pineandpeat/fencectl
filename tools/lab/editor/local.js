@@ -19,9 +19,9 @@ exports.request = async record => {
   assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted')
   assert.equal(vscode.workspace.isTrusted, true)
   record('editor AI features disabled=' + vscode.workspace.getConfiguration('chat').get('disableAIFeatures'))
-  record('chat extension IDs ' + vscode.extensions.all.map(x=>x.id).filter(id=>/copilot|cline|claude-dev|ollama/i.test(id)).join(' '))
+  record('chat extension IDs ' + vscode.extensions.all.map(x=>x.id).filter(id=>/copilot|ollama/i.test(id)).join(' '))
   let vendors = []
-  for (const id of ['saoudrizwan.claude-dev','ollama.ollama']) {
+  for (const id of ['ollama.ollama']) {
     let client
     for (let i=0; i<15 && !client; i++) {
       client = vscode.extensions.getExtension(id) || vscode.extensions.all.find(x=>x.id.toLowerCase()===id.toLowerCase())
@@ -34,8 +34,7 @@ exports.request = async record => {
       record('activation incomplete ' + id + ' timeout=' + (error.message==='deadline'))
       throw new Error('Extension did not activate')
     }
-    record('extension ' + id + ' ' + client.packageJSON.version + ' active=' + client.isActive +
-      ' taskAPI=' + (typeof client.exports?.startNewTask === 'function'))
+    record('extension ' + id + ' ' + client.packageJSON.version + ' active=' + client.isActive)
     assert.ok(client.isActive)
     if (id === 'ollama.ollama') {
       vendors = (client.packageJSON.contributes?.languageModelChatProviders || []).map(x => x.vendor)

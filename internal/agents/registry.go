@@ -59,10 +59,8 @@ var catalog = []spec{
 	{id: "cursor", name: "Cursor", binaries: []string{"cursor-agent", "cursor"}, project: ".cursor/hooks.json", event: "preToolUse"},
 	{id: "pi", name: "Pi (pi-coding-agent)", binaries: []string{"pi"}, project: ".pi/extensions/fencectl-guard.ts", global: ".pi/agent/extensions/fencectl-guard.ts"},
 	{id: "t3-code", name: "T3 Code", binaries: []string{"t3", "t3-code"}, method: "Manually wrap selected MCP servers with fencectl mcp-proxy"},
-	{id: "windsurf", name: "Windsurf / Devin", binaries: []string{"windsurf", "devin"}, method: "MCP proxy or repository scan"},
 	{id: "copilot", name: "Copilot CLI / VS Code", binaries: []string{"copilot"}, method: "MCP proxy or GitHub Action"},
 	{id: "opencode", name: "OpenCode", binaries: []string{"opencode"}, method: "MCP proxy or fencectl exec"},
-	{id: "cline-roo", name: "Cline / legacy Roo configs", binaries: []string{"cline"}, method: "MCP proxy or repository scan"},
 	{id: "grok-aider", name: "Grok CLI / Aider", binaries: []string{"grok", "aider"}, method: "Git pre-commit or fencectl exec"},
 }
 

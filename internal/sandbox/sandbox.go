@@ -93,7 +93,6 @@ var DefaultProtectedWorkspaceSubpaths = []string{
 	".vscode/settings.json",
 	".vscode/tasks.json",
 	".vscode/mcp.json",
-	".roo/mcp.json",
 	".pi/extensions",
 	".pi/agent/extensions",
 }

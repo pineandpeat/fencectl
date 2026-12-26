@@ -50,7 +50,7 @@ type VerifyReport struct {
 	Findings []policy.Finding `json:"findings,omitempty"`
 }
 
-// Snapshot walks rootDir, discovers all AI agent configs/hooks/rules/skills across all 12 ecosystems,
+// Snapshot walks rootDir, discovers supported configuration and instruction files,
 // and computes deterministic SHA-256 digests.
 func Snapshot(rootDir string) (*Lockfile, error) {
 	absRoot, err := filepath.Abs(rootDir)
@@ -258,13 +258,13 @@ func isTrackedAIFile(relSlash string) bool {
 	// Exact root or nested instruction/skill/config filenames.
 	switch base {
 	case "agents.md", "claude.md", "gemini.md", "skill.md",
-		".cursorrules", ".windsurfrules", ".clinerules", ".roorules", ".roomodes",
+		".cursorrules",
 		".mcp.json", "opencode.json", ".aider.conf.yml", ".fencectl.yaml",
 		"copilot-instructions.md":
 		return true
 	}
 
-	// Tracked agent directories across all 12 ecosystems.
+	// Tracked agent directories.
 	trackedPrefixes := []string{
 		".claude/",
 		".codex/",
@@ -272,11 +272,9 @@ func isTrackedAIFile(relSlash string) bool {
 		".agents/",
 		".agent/",
 		".cursor/",
-		".windsurf/",
 		".pi/",
 		".t3/",
 		".opencode/",
-		".roo/",
 		".grok/",
 		".vscode/mcp.json",
 		".github/copilot-instructions.md",

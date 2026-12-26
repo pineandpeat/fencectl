@@ -5,7 +5,8 @@ import (
 	"testing"
 )
 
-// Keep the public list aligned with the actual doctor output. Only six have installable integrations. Discovery does not imply enforcement.
+// Keep the public list aligned with the actual doctor output.
+// Discovery alone does not imply enforcement.
 func TestSupportedClientCatalog(t *testing.T) {
 	want := []string{"antigravity", "claude", "codex", "copilot", "cursor", "gemini", "grok-aider", "opencode", "pi", "t3-code"}
 	var ids, hooks []string

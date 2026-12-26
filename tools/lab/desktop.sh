@@ -13,21 +13,12 @@ case "$1" in
     sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y code
     app="$(command -v code)"
     ;;
-  windsurf)
-    repo=https://windsurf-stable.codeiumdata.com/wVxQEIWkwPUEAGf3
-    curl --retry 3 -fsSL "$repo/windsurf.gpg" | gpg --dearmor >wind.gpg
-    sudo install -m644 wind.gpg /etc/apt/keyrings/windsurf-stable.gpg
-    echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/windsurf-stable.gpg] $repo/apt stable main" | sudo tee /etc/apt/sources.list.d/windsurf.list
-    sudo apt-get update -qq
-    sudo apt-get install -y windsurf
-    app="$(command -v windsurf)"
-    ;;
   *) exit 2 ;;
 esac
 "$app" --version 2>&1
 mkdir sample
 if [[ "$1" == vscode ]]; then
-  for ext in GitHub.copilot-chat saoudrizwan.claude-dev; do
+  for ext in GitHub.copilot-chat; do
     builtin=$(node - "$ext" <<'JS'
 const fs=require("fs"), base="/usr/share/code/resources/app/extensions/";
 for (const dir of fs.readdirSync(base)){
@@ -54,7 +45,7 @@ xvfb-run -a bash -c '
   set -eu
   "$1" --verbose --user-data-dir "$PWD/user" --extensions-dir "$PWD/ext" --disable-gpu --ozone-platform=x11 --skip-welcome --skip-release-notes --wait --new-window "$PWD/sample" >startup.log 2>&1 &
   for i in {1..35}; do
-    if xwininfo -root -tree | grep -Ei "(Code|Windsurf|Devin).*([4-9][0-9]{2}|[0-9]{4})x[0-9]+"; then
+    if xwininfo -root -tree | grep -Ei "Code.*([4-9][0-9]{2}|[0-9]{4})x[0-9]+"; then
       echo "RESULT $2 launched real editor window"
       exit 0
     fi

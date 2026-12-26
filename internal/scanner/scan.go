@@ -45,9 +45,7 @@ const (
 	targetGitHubWorkflow
 )
 
-// ScanRepo walks rootDir and audits all AI coding agent instruction, skill, hook, and MCP files
-// across 12 ecosystems: Claude Code, Codex CLI, Gemini CLI, Antigravity, Pi, T3 Code,
-// Cursor, Windsurf, GitHub Copilot, OpenCode, Cline/Roo Code, and Grok/Aider.
+// ScanRepo inspects supported instruction, configuration and supply-chain files under rootDir.
 func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 	if engine == nil {
 		var err error
@@ -209,7 +207,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 	lower := strings.ToLower(relSlash)
 	base := filepath.Base(lower)
 
-	// 1. Claude Code
+	// Claude Code
 	if strings.HasPrefix(lower, ".claude/") && strings.HasSuffix(base, ".json") {
 		return targetJSONConfig, "claude-code"
 	}
@@ -223,7 +221,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 		return targetJSONConfig, "mcp"
 	}
 
-	// 2. OpenAI Codex CLI
+	// OpenAI Codex CLI
 	if strings.HasPrefix(lower, ".codex/") {
 		if strings.HasSuffix(base, ".json") {
 			return targetJSONConfig, "codex-cli"
@@ -239,7 +237,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 		return targetInstruction, "codex/antigravity"
 	}
 
-	// 3. Gemini CLI
+	// Gemini CLI
 	if strings.HasPrefix(lower, ".gemini/") && strings.HasSuffix(base, ".json") {
 		return targetJSONConfig, "gemini-cli"
 	}
@@ -247,7 +245,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 		return targetInstruction, "gemini-cli/antigravity"
 	}
 
-	// 4. Antigravity (agy) — .agents/, .agent/, _agents/, SKILL.md, hooks.json, mcp_config.json
+	// Antigravity (agy) — .agents/, .agent/, _agents/, SKILL.md, hooks.json, mcp_config.json
 	if strings.HasPrefix(lower, ".agents/") || strings.HasPrefix(lower, ".agent/") || strings.HasPrefix(lower, "_agents/") || strings.HasPrefix(lower, "_agent/") {
 		if strings.HasSuffix(base, ".json") {
 			return targetJSONConfig, "antigravity"
@@ -263,7 +261,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 		return targetJSONConfig, "antigravity"
 	}
 
-	// 5. Pi (pi-coding-agent)
+	// Pi (pi-coding-agent)
 	if (strings.HasPrefix(lower, ".pi/extensions/") || strings.HasPrefix(lower, ".pi/agent/extensions/")) && (strings.HasSuffix(base, ".ts") || strings.HasSuffix(base, ".js") || strings.HasSuffix(base, ".mjs")) {
 		return targetPiExtension, "pi"
 	}
@@ -271,12 +269,12 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 		return targetJSONConfig, "pi"
 	}
 
-	// 6. T3 Code
+	// T3 Code
 	if strings.HasPrefix(lower, ".t3/") && strings.HasSuffix(base, ".json") {
 		return targetJSONConfig, "t3-code"
 	}
 
-	// 7. Cursor
+	// Cursor
 	if strings.HasPrefix(lower, ".cursor/") {
 		if strings.HasSuffix(base, ".json") {
 			return targetJSONConfig, "cursor"
@@ -289,12 +287,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 		return targetInstruction, "cursor"
 	}
 
-	// 8. Windsurf
-	if base == ".windsurfrules" || (strings.HasPrefix(lower, ".windsurf/rules/") && strings.HasSuffix(base, ".md")) {
-		return targetInstruction, "windsurf"
-	}
-
-	// 9. GitHub Copilot & VS Code MCP
+	// GitHub Copilot & VS Code MCP
 	if lower == ".github/copilot-instructions.md" || (strings.HasPrefix(lower, ".github/instructions/") && strings.HasSuffix(base, ".md")) {
 		return targetInstruction, "github-copilot"
 	}
@@ -302,20 +295,12 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 		return targetJSONConfig, "vscode/copilot"
 	}
 
-	// 10. OpenCode
+	// OpenCode
 	if base == "opencode.json" || (strings.HasPrefix(lower, ".opencode/") && strings.HasSuffix(base, ".json")) {
 		return targetJSONConfig, "opencode"
 	}
 
-	// 11. Cline / Roo Code
-	if base == ".clinerules" || base == ".roorules" || base == ".roomodes" {
-		return targetInstruction, "cline/roo"
-	}
-	if strings.HasPrefix(lower, ".roo/") && strings.HasSuffix(base, ".json") {
-		return targetJSONConfig, "roo-code"
-	}
-
-	// 12. Grok / Aider
+	// Grok / Aider
 	if strings.HasPrefix(lower, ".grok/") && strings.HasSuffix(base, ".json") {
 		return targetJSONConfig, "grok"
 	}
@@ -323,7 +308,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 		return targetTOMLOrYAML, "aider"
 	}
 
-	// 13. Supply-chain & CI AI-triage workflows (package.json lifecycle scripts, .github/workflows/*.yml)
+	// Supply-chain & CI AI-triage workflows (package.json lifecycle scripts, .github/workflows/*.yml)
 	if base == "package.json" {
 		return targetPackageJSON, ""
 	}

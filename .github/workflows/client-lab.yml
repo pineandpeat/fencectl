@@ -13,7 +13,7 @@ jobs:
       max-parallel: 6
       matrix:
         os: [ubuntu-latest]
-        client: [codex, claude, gemini, pi, t3, copilot, cline, opencode, aider, antigravity, grok, cursor, vscode, windsurf]
+        client: [codex, claude, gemini, pi, t3, copilot, opencode, aider, antigravity, grok, cursor, vscode]
         include:
           - {client: claude, os: macos-15}
           - {client: claude, os: windows-latest}

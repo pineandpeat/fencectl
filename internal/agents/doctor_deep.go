@@ -74,7 +74,6 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 		{".gemini/config/mcp_config.json", "json"},
 		{".cursor/hooks.json", "json"},
 		{".cursor/mcp.json", "json"},
-		{".codeium/windsurf/mcp_config.json", "json"},
 		{".config/opencode/opencode.json", "json"},
 		{".t3/userdata/settings.json", "json"},
 		{".grok/settings.json", "json"},

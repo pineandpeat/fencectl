@@ -23,7 +23,6 @@ case "$target" in
   pi) install_npm @earendil-works/pi-coding-agent@1.12.0 ;;
   t3) install_npm t3@0.1.17 ;;
   copilot) install_npm @github/copilot@1.0.129 ;;
-  cline) install_npm cline@3.0.77 ;;
   opencode) install_npm opencode-ai@1.19.6 ;;
   antigravity) vendor_install https://antigravity.google/cli/install.sh 588bcc376fb7c3ba60f3720bccb3c431644e1e19aebffb32db2be857dcbd15d5; target=agy ;;
   cursor) vendor_install https://cursor.com/install 2c0fdeb367752d237fb2f51155ffdbebf08c6867db700af8c721013f62172800; target=cursor-agent ;;
@@ -33,7 +32,7 @@ case "$target" in
     source aider-env/bin/activate
     python -m pip install -q aider-chat==0.86.2
     ;;
-  vscode|windsurf) exec bash "$source_dir/desktop.sh" "$target" ;;
+  vscode) exec bash "$source_dir/desktop.sh" "$target" ;;
   *) exit 2 ;;
 esac
 type -p "$target"

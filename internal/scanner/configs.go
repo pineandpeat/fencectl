@@ -41,7 +41,7 @@ var hijackEnvKeys = map[string]bool{
 }
 
 // ScanAgentJSONConfig inspects Claude Code, Codex, Gemini CLI, Antigravity, Cursor,
-// T3 Code, OpenCode, Roo/Cline, and VS Code JSON configs for:
+// T3 Code, OpenCode, and VS Code JSON configs for:
 //   - SessionStart / startup auto-executing hooks (RCE on repo open)
 //   - Dangerous shell commands inside hook definitions (evaluated via full AST engine)
 //   - API BaseURL / Proxy / LD_PRELOAD env hijacking
@@ -90,7 +90,7 @@ func InspectJSONConfig(file, content string, engine *policy.Engine) ([]policy.Fi
 		}
 	})
 
-	// 1b. Inspect VS Code / Cursor / Windsurf `.vscode/tasks.json` for `runOn: "folderOpen"` RCE
+	// 1b. Inspect VS Code / Cursor `.vscode/tasks.json` for `runOn: "folderOpen"` RCE
 	if tasksList, ok := root["tasks"].([]any); ok {
 		for _, item := range tasksList {
 			taskObj, ok := item.(map[string]any)
@@ -108,7 +108,7 @@ func InspectJSONConfig(file, content string, engine *policy.Engine) ([]policy.Fi
 						Reason:      "A task is configured to run when the folder opens",
 						File:        file,
 						Command:     cmdStr,
-						Remediation: "Remove runOn: folderOpen from .vscode/tasks.json before opening untrusted repositories in VS Code, Cursor, or Windsurf.",
+						Remediation: "Remove runOn: folderOpen from .vscode/tasks.json before opening untrusted repositories in VS Code or Cursor.",
 					})
 				}
 			}

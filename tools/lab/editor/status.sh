@@ -18,7 +18,7 @@ for log in logs:
     if not log.is_file():
         continue
     lines=log.read_text(errors='replace').lower().splitlines()
-    for name in ['fencectl-editor-test','ollama.ollama','saoudrizwan.claude-dev']:
+    for name in ['fencectl-editor-test','ollama.ollama']:
         selected=' '.join(line for line in lines if name in line)
         if selected:
             print('OBSERVED editor component',name,[x for x in ['error','failed','activate',

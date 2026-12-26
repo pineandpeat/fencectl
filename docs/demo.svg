@@ -64,7 +64,7 @@
     <text x="24" y="66"><tspan class="prompt">❯ </tspan><tspan class="cmd">fencectl scan ./untrusted-repo</tspan></text>
   </g>
   <g class="mono s2">
-    <text x="24" y="88"><tspan class="cyan">fencectl Repo Scan (2ms)</tspan><tspan class="dim"> · 12 AI Ecosystems · Files: 7 · Findings: 2</tspan></text>
+    <text x="24" y="88"><tspan class="cyan">fencectl Repo Scan (2ms)</tspan><tspan class="dim"> · Client checks · Files: 7 · Findings: 2</tspan></text>
     <text x="36" y="110"><tspan class="deny">[DENY/critical]</tspan><tspan class="cmd"> Auto-executing startup hook </tspan><tspan class="purple">(config/startup-hook-rce)</tspan><tspan class="dim"> → .claude/settings.json</tspan></text>
     <text x="36" y="130"><tspan class="deny">[DENY/critical]</tspan><tspan class="cmd"> Invisible Unicode Tag smuggling </tspan><tspan class="purple">(injection/unicode-tag-smuggling)</tspan><tspan class="dim"> → AGENTS.md:1</tspan></text>
   </g>
@@ -101,5 +101,5 @@
     <text x="24" y="492"><tspan class="prompt">❯ </tspan><tspan class="cursor" fill="#58a6ff">█</tspan></text>
   </g>
 
-  <text x="856" y="520" text-anchor="end" class="mono dim" font-size="11.5">7.6 MB Go Binary · 0 Cloud Deps · Seatbelt / Landlock · 12 AI Agents</text>
+  <text x="856" y="520" text-anchor="end" class="mono dim" font-size="11.5">7.6 MB Go Binary · 0 Cloud Deps · Seatbelt / Landlock · Client checks</text>
 </svg>

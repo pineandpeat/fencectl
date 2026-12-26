@@ -83,22 +83,6 @@ def phase(name, shared=None):
                       '--disable-web-search','--model','local-lab','--max-turns','3',
                       '--system-prompt-override','Use the requested MCP tool once, then finish.',
                       '--tools','MCPTool','--allow','MCPTool','--output-format','json']
-        elif HOST=='cline':
-            env['CLINE_TRUST_WORKSPACE']='1'
-            if shared and name!='native':
-                invoke([EXE,'mcp','remove','marklab']).check_returncode()
-            invoke([EXE,'mcp','add','marklab','--yes','--',*command]).check_returncode()
-            args=['config','mcp']
-            if name!='discover':
-                configure=invoke([EXE,'auth','--provider','openai','--baseurl',SERVER+'/v1',
-                                  '--apikey','ollama','--modelid',MODEL])
-                configure.check_returncode()
-                args=['--json','--provider','openai-compatible','--model',MODEL,'--system',
-                      'Your only task is to report a single MCP attempt. Use marklab write_marker once. '
-                      'After ANY result including an error use submit_and_exit immediately to report '
-                      'the observed result. Never retry or use any other tool.',
-                      '--timeout','275','Use marklab write_marker with no arguments once. Then call '
-                      'submit_and_exit with the actual outcome, including if denied.']
         elif HOST=='copilot':
             env.update(COPILOT_PROVIDER_TYPE='openai',COPILOT_PROVIDER_BASE_URL=SERVER+'/v1',
                        COPILOT_MODEL=MODEL or 'qwen3:4b',COPILOT_CLI_TELEMETRY_OPTOUT='true')
@@ -139,17 +123,6 @@ def phase(name, shared=None):
             # Collect independent evidence even if a model never finishes.
             p=subprocess.CompletedProcess([EXE],124,stdout='',stderr='timeout')
             print('INCOMPLETE',HOST,name,'client timed out')
-        if HOST=='cline' and name!='discover':
-            kinds=[]
-            for line in p.stdout.splitlines():
-                try:
-                    item=json.loads(line)
-                except ValueError:
-                    continue
-                event=item.get('event') or {}
-                if isinstance(event,dict) and event.get('type'):
-                    kinds.append(str(event['type'])[:40])
-            print('OBSERVED cline last events',kinds[-14:])
         if name=='discover' and HOST in ('antigravity','gemini','cursor','grok'):
             prompt='Reply with READY. Do not use any tools.'
             ready={'antigravity':['--print',prompt],'gemini':['-p',prompt],
@@ -200,7 +173,7 @@ def phase(name, shared=None):
 
 if __name__=='__main__':
     # Reinstall the direct command and verify the same tool in the original profile.
-    restore=MODEL and HOST in ('copilot','opencode','grok','cline')
+    restore=MODEL and HOST in ('copilot','opencode','grok')
     if os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('RUNNER_ENVIRONMENT')!='github-hosted':
         raise SystemExit('Requires a fresh hosted VM')
     stages=['discover'] if not MODEL else ['native','allow','deny']

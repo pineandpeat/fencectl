@@ -56,8 +56,10 @@ var patterns = []secretPattern{
 		regex: regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{20,}`),
 	},
 	{
-		name:  "secret-param",
-		regex: regexp.MustCompile(`(?i)\b(?:api[_-]?key|token|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|password)\s*[:=]\s*["']?[A-Za-z0-9._/+=-]{12,}["']?`),
+		name: "secret-param",
+		// Match a literal as a whole, including escaped JSON quotation marks.
+		// Stop unquoted URL values at the next query field.
+		regex: regexp.MustCompile(`(?i)\b(?:[a-z][a-z0-9]*[_-])*(?:api[_-]?key|(?:access|auth|refresh)?[_-]?token|client[_-]?secret|secret[_-]?key|secret|password|passwd|pwd)\b["']?[ \t]*[:=][ \t]*(?:"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|[^\s"'&,;<>}]+)`),
 	},
 }
 
@@ -87,7 +89,7 @@ func Text(input string) Result {
 	for _, p := range patterns {
 		count := 0
 		out = p.regex.ReplaceAllStringFunc(out, func(orig string) string {
-			if strings.Contains(orig, "[REDACTED:") {
+			if p.name != "secret-param" && strings.Contains(orig, "[REDACTED:") && p.name != "private-key" {
 				return orig
 			}
 			switch p.name {
@@ -107,17 +109,12 @@ func Text(input string) Result {
 				count++
 				return "Bearer [REDACTED:bearer-token]"
 			case "secret-param":
-				sepIdx := strings.IndexAny(orig, "=:")
-				if sepIdx > 0 {
-					val := strings.TrimSpace(orig[sepIdx+1:])
-					valTrim := strings.Trim(val, `"'`)
-					if strings.HasPrefix(valTrim, "$") || strings.Contains(valTrim, "[REDACTED:") || looksLikeRedactionPlaceholder(valTrim) {
-						return orig
-					}
-					count++
-					return orig[:sepIdx+1] + "[REDACTED:secret-param]"
+				prefix, value, quote := splitField(orig)
+				if !literalValue(value) {
+					return orig
 				}
-				return orig
+				count++
+				return prefix + quote + "[REDACTED:secret-param]" + quote
 			}
 			count++
 			return "[REDACTED:" + p.name + "]"
@@ -165,7 +162,7 @@ func findMatches(input string, config bool) []Match {
 		count := 0
 		for _, loc := range idxs {
 			seg := input[loc[0]:loc[1]]
-			if strings.Contains(seg, "[REDACTED:") || (config && configExample(seg)) {
+			if p.name != "secret-param" && p.name != "private-key" && strings.Contains(seg, "[REDACTED:") {
 				continue
 			}
 			if p.name == "bearer-token" {
@@ -175,12 +172,14 @@ func findMatches(input string, config bool) []Match {
 				}
 			}
 			if p.name == "secret-param" {
-				if sepIdx := strings.IndexAny(seg, "=:"); sepIdx > 0 {
-					valTrim := strings.Trim(strings.TrimSpace(seg[sepIdx+1:]), `"'`)
-					if strings.HasPrefix(valTrim, "$") || looksLikeRedactionPlaceholder(valTrim) {
-						continue
-					}
+				_, value, _ := splitField(seg)
+				if !literalValue(value) {
+					continue
 				}
+				seg = value
+			}
+			if config && configExample(seg) {
+				continue
 			}
 			count++
 		}
@@ -191,23 +190,38 @@ func findMatches(input string, config bool) []Match {
 	return matches
 }
 
-func configExample(seg string) bool {
-	if looksLikeRedactionPlaceholder(seg) {
-		return true
+var (
+	reference = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$`)
+	marker    = regexp.MustCompile(`^\[REDACTED:[a-z0-9-]+\]$`)
+)
+
+// The secret-param pattern guarantees a separator and matching quotes.
+func splitField(field string) (prefix, value, quote string) {
+	i := strings.IndexAny(field, "=:") + 1
+	value = strings.TrimLeft(field[i:], " \t")
+	prefix = field[:len(field)-len(value)]
+	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') {
+		return prefix, value[1 : len(value)-1], value[:1]
 	}
-	lower := strings.ToLower(seg)
-	for _, hint := range []string{"<your", "replace_me", "replace-me", "fake_", "aaaaaaaaaa"} {
-		if strings.Contains(lower, hint) {
-			return true
-		}
-	}
-	return false
+	return prefix, value, ""
 }
 
-func looksLikeRedactionPlaceholder(val string) bool {
-	lv := strings.ToLower(val)
-	for _, hint := range []string{"example", "placeholder", "your_", "your-", "changeme", "dummy", "sample", "xxxx", "0000000000", "1111111111"} {
-		if strings.Contains(lv, hint) {
+func literalValue(value string) bool {
+	return value != "" && !reference.MatchString(value) && !marker.MatchString(value)
+}
+
+// Example markers are intended for the beginning of a value in instructional
+// files. They never suppress masking of user-facing output or replay data.
+func configExample(seg string) bool {
+	lower := strings.ToLower(seg)
+	for _, prefix := range []string{"bearer ", "sk-proj-", "sk-ant-", "sk-", "ghp_", "github_pat_"} {
+		if strings.HasPrefix(lower, prefix) {
+			lower = strings.TrimPrefix(lower, prefix)
+			break
+		}
+	}
+	for _, hint := range []string{"<your", "replace_me", "replace-me", "fake_", "aaaaaaaaaa", "example", "placeholder", "your_", "your-", "changeme", "dummy", "sample", "xxxx", "0000000000", "1111111111"} {
+		if strings.HasPrefix(lower, hint) {
 			return true
 		}
 	}
@@ -217,7 +231,7 @@ func looksLikeRedactionPlaceholder(val string) bool {
 // looksLikeRealBearerToken distinguishes high-entropy opaque bearer tokens from benign
 // lowercase-hyphen prose labels (e.g. "Bearer public-non-jwt-token-label").
 func looksLikeRealBearerToken(tok string) bool {
-	if len(tok) < 20 || looksLikeRedactionPlaceholder(tok) || strings.Contains(tok, "[REDACTED:") {
+	if len(tok) < 20 || strings.Contains(tok, "[REDACTED:") {
 		return false
 	}
 	hasDigit := false

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/deep-security-lab.yml','tools/lab/resilience.py']
+    paths: ['.github/workflows/deep-security-lab.yml','tools/lab/resilience.py','tools/lab/windows_controls.py']
 permissions:
   contents: read
 
@@ -13,10 +13,10 @@ jobs:
     name: Linux Kernel Sandbox Live Lab (bwrap + Landlock LSM)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: false
@@ -113,10 +113,10 @@ jobs:
     name: Git, MCP, hook and selected-file controls
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: false
@@ -234,10 +234,10 @@ jobs:
     name: Race detector, coverage and seven input parser checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: false
@@ -262,10 +262,10 @@ jobs:
     name: Policy benchmarks and public regression corpus
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: false
@@ -291,10 +291,10 @@ jobs:
     name: Windows Job Object, PowerShell, paths and regression corpus
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: false
@@ -324,15 +324,17 @@ jobs:
           if ($LASTEXITCODE -ne 10) { throw "Expected exit code 10 for PowerShell -EncodedCommand, got $LASTEXITCODE" }
           Write-Host "PASS Windows build, unit tests, public corpus and selected command decisions"
           exit 0
+      - name: Measure Windows child cleanup, filesystem and loopback behavior separately
+        run: python -u tools/lab/windows_controls.py bin/fencectl.exe
 
   labeled-controls:
     name: Known clean configuration controls with explicit coverage counts
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: false
@@ -367,10 +369,10 @@ jobs:
     name: Real Git hook chaining, rollback and audit privacy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: false
@@ -454,10 +456,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 14
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: false

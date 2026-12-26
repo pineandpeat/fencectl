@@ -2,7 +2,7 @@ name: Independent Action consumer
 on:
   workflow_dispatch:
   push:
-    branches: [hardening/verified-client-integrations]
+    branches: [main, hardening/verified-client-integrations]
     paths: ['action.yml', '.github/workflows/consumer.yml', 'internal/diffgate/**', 'internal/sarif/**']
   pull_request:
     paths: ['action.yml', '.github/workflows/consumer.yml', 'internal/diffgate/**', 'internal/sarif/**']
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: vendor/fencectl
           persist-credentials: false

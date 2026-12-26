@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, hardening/verified-client-integrations]
   pull_request:
 
 permissions:
@@ -18,8 +18,10 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
+          cache: false
       - name: Vet & Race Tests
         run: |
+          go mod verify
           go vet ./...
           go test -race -count=1 ./...
       - name: Build and run the public regression corpus
@@ -28,9 +30,13 @@ jobs:
           ./bin/fencectl version
           ./bin/fencectl scan .
           ./bin/fencectl eval
+          ./bin/fencectl policy validate --config examples/fencectl.yaml
+          ./bin/fencectl policy test --config examples/fencectl.yaml examples/fencectl.tests.yaml
       - name: Cross-Compile Verification (macOS, Linux, Windows)
         run: |
           GOOS=darwin  GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/fencectl
           GOOS=darwin  GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/fencectl
           GOOS=linux   GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/fencectl
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/fencectl
+      - name: Validate workflow syntax and embedded shell scripts
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12

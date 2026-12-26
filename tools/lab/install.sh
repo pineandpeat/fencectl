@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run only in a disposable, credential-free CI VM. Does not prove hook dispatch.
 set -euo pipefail
-[[ "${GITHUB_ACTIONS:-}" == true ]] || { echo 'Requires disposable CI'; exit 2; }
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || { echo 'Requires disposable CI'; exit 2; }
 target=$1
 source_dir=$(cd "$(dirname "$0")" && pwd)
 cd "$RUNNER_TEMP"
@@ -13,7 +13,7 @@ install_npm() {
 }
 vendor_install() {
   curl --retry 3 --max-time 90 -fsSL "$1" -o setup.sh
-  sha256sum setup.sh
+  printf '%s  setup.sh\n' "$2" | sha256sum --check
   bash setup.sh </dev/null
 }
 case "$target" in
@@ -25,9 +25,9 @@ case "$target" in
   copilot) install_npm @github/copilot@1.0.129 ;;
   cline) install_npm cline@3.0.77 ;;
   opencode) install_npm opencode-ai@1.19.6 ;;
-  antigravity) vendor_install https://antigravity.google/cli/install.sh; target=agy ;;
-  cursor) vendor_install https://cursor.com/install; target=cursor-agent ;;
-  grok) vendor_install https://x.ai/cli/unified/install.sh ;;
+  antigravity) vendor_install https://antigravity.google/cli/install.sh 588bcc376fb7c3ba60f3720bccb3c431644e1e19aebffb32db2be857dcbd15d5; target=agy ;;
+  cursor) vendor_install https://cursor.com/install 2c0fdeb367752d237fb2f51155ffdbebf08c6867db700af8c721013f62172800; target=cursor-agent ;;
+  grok) vendor_install https://x.ai/cli/unified/install.sh c944cdde8b1882cc471005469f270c45e55a269b8a9aa47adc38ed1c0db4ad19 ;;
   aider)
     python -m venv aider-env
     source aider-env/bin/activate

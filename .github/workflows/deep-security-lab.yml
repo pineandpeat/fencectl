@@ -1,4 +1,4 @@
-name: Defensive controls and platform checks
+name: Defensive controls, resilience and platform checks
 
 on:
   workflow_dispatch:

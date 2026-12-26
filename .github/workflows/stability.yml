@@ -1,9 +1,6 @@
 name: One hour CLI and monitor stability check
 on:
   workflow_dispatch:
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/stability.yml','tools/lab/stability.py']
 permissions:
   contents: read
 jobs:

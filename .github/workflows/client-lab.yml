@@ -1,9 +1,6 @@
 name: Official client lab
 on:
   workflow_dispatch:
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/client-lab.yml', 'tools/lab/install.sh', 'tools/lab/desktop.sh']
 permissions:
   contents: read
 jobs:
@@ -15,15 +12,22 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        include: ${{ fromJSON( (github.event_name == 'push' && contains(github.event.head_commit.message, '[editors]')) && '[{"os":"ubuntu-latest","client":"vscode"},{"os":"ubuntu-latest","client":"windsurf"}]' || '[{"client":"codex","os":"ubuntu-latest"},{"client":"claude","os":"ubuntu-latest"},{"client":"gemini","os":"ubuntu-latest"},{"client":"pi","os":"ubuntu-latest"},{"client":"t3","os":"ubuntu-latest"},{"client":"copilot","os":"ubuntu-latest"},{"client":"cline","os":"ubuntu-latest"},{"client":"opencode","os":"ubuntu-latest"},{"client":"aider","os":"ubuntu-latest"},{"client":"antigravity","os":"ubuntu-latest"},{"client":"grok","os":"ubuntu-latest"},{"client":"cursor","os":"ubuntu-latest"},{"client":"vscode","os":"ubuntu-latest"},{"client":"windsurf","os":"ubuntu-latest"},{"client":"claude","os":"macos-latest"},{"client":"claude","os":"windows-latest"},{"client":"codex","os":"macos-latest"},{"client":"codex","os":"windows-latest"}]') }}
+        os: [ubuntu-latest]
+        client: [codex, claude, gemini, pi, t3, copilot, cline, opencode, aider, antigravity, grok, cursor, vscode, windsurf]
+        include:
+          - {client: claude, os: macos-15}
+          - {client: claude, os: windows-latest}
+          - {client: codex, os: macos-15}
+          - {client: codex, os: windows-latest}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
-      - uses: actions/setup-python@v5
+          package-manager-cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         if: matrix.client == 'aider'
         with:
           python-version: '3.12'

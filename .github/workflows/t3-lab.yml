@@ -6,9 +6,6 @@ on:
         type: choice
         options: [pi, codex]
         default: pi
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/t3-lab.yml','tools/lab/t3_live.py']
 permissions:
   contents: read
 jobs:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The editor, its extension host and individual extensions have different evidence.
 set -euo pipefail
-[[ "${GITHUB_ACTIONS:-}" == true ]] || exit 2
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || exit 2
 sudo apt-get update -qq
 sudo apt-get install -y x11-utils xvfb xauth
 case "$1" in

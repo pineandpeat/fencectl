@@ -1,9 +1,6 @@
 name: Git controls in real editor processes
 on:
   workflow_dispatch:
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/editor-lab.yml', 'tools/lab/editor/**', 'tools/lab/editor.sh']
 permissions:
   contents: read
 jobs:

@@ -1,9 +1,6 @@
 name: Hosted Apple security and package controls
 on:
   workflow_dispatch:
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/mac-controls.yml','tools/lab/mac_controls.py','internal/sandbox/seatbelt.go','internal/sandbox/run_darwin.go']
 permissions:
   contents: read
 jobs:

@@ -1,12 +1,9 @@
 """A lab-only stdio MCP tool with one fixed, harmless filesystem effect."""
 import json
-import os
 from pathlib import Path
 import sys
 
 root = Path(sys.argv[1])
-if os.getenv('LAB_EDITOR_MCP') == 'ready':
-    (root / 'ready').write_text('ready')
 trace = root / 'calls.txt'
 marker = root / 'mcp-marker.txt'
 tool = {'name': 'write_marker',

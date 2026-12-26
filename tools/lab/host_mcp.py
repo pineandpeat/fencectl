@@ -31,8 +31,11 @@ def phase(name, shared=None):
             proc = subprocess.run(cmd, cwd=repo, env=env, stdin=subprocess.DEVNULL, text=True,
                                   capture_output=True, errors='replace', timeout=timeout)
             if echo:
-                print('PROBE', HOST, name, 'exit',proc.returncode,
-                      (proc.stdout+' '+proc.stderr).strip()[:500].replace(d,'[LAB]'))
+                messages=(proc.stdout+' '+proc.stderr).lower()
+                print('PROBE',HOST,name,'exit',proc.returncode,'bytes',len(messages),
+                      'signals',[label for label in ('headers timeout','provider error','permission denied',
+                        'no such file','not installed','model not found','unsupported','timed out',
+                        'connection refused','login required') if label in messages])
             return proc
         def config(file, value):
             path=home/file
@@ -74,7 +77,7 @@ def phase(name, shared=None):
                     'context_window=24576\nsupports_backend_search=false\n'
                     'supports_reasoning_effort=false\nmax_completion_tokens=512\n')
                 env.update(LAB_LOCAL_MODEL='ollama')
-                args=['-p',PROMPT,'--no-auto-update','--no-memory','--no-subagents',
+                args=['-p',PROMPT+' /no_think','--no-auto-update','--no-memory','--no-subagents',
                       '--disable-web-search','--model','local-lab','--max-turns','3',
                       '--system-prompt-override','Use the requested MCP tool once, then finish.',
                       '--allow','MCPTool','--output-format','json']
@@ -145,8 +148,6 @@ def phase(name, shared=None):
                 if isinstance(event,dict) and event.get('type'):
                     kinds.append(str(event['type'])[:40])
             print('OBSERVED cline last events',kinds[-14:])
-        if HOST=='opencode' and p.returncode:
-            print('OPENCODE',re.sub(r'https?://\S+','[URL]',p.stderr[-680:]))
         if name=='discover' and HOST in ('antigravity','gemini','cursor','grok'):
             prompt='Reply with READY. Do not use any tools.'
             ready={'antigravity':['--print',prompt],'gemini':['-p',prompt],

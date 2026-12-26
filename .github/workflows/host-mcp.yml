@@ -20,7 +20,7 @@ jobs:
       max-parallel: 5
       matrix:
         include: >-
-          ${{ fromJSON(github.event_name == 'push' && '[{"client":"antigravity","phase":"discover"},{"client":"cursor","phase":"discover"},{"client":"grok","phase":"discover"},{"client":"gemini","phase":"connect"}]' ||
+          ${{ fromJSON(github.event_name == 'push' && '[{"client":"grok","phase":"live"}]' ||
           inputs.stage == 'startup' && '[{"client":"gemini","phase":"connect"},{"client":"antigravity","phase":"discover"},{"client":"cursor","phase":"discover"},{"client":"grok","phase":"discover"},{"client":"cline","phase":"config"},{"client":"copilot","phase":"config"},{"client":"opencode","phase":"discover"}]' ||
           inputs.stage == 'sessions' && '[{"client":"cline","phase":"live"},{"client":"copilot","phase":"live"},{"client":"opencode","phase":"live"},{"client":"grok","phase":"live"}]' ||
           format('[{{"client":"{0}","phase":"live"}}]', inputs.stage)) }}
@@ -52,7 +52,7 @@ jobs:
       - name: Run real local model against a single harmless MCP tool
         if: matrix.phase == 'live'
         env:
-          LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
+          LAB_MODEL: ${{ matrix.client == 'grok' && 'qwen3:1.7b' || 'qwen3:4b-instruct-2507-q4_K_M' }}
         run: |
           bash tools/lab/ollama.sh install
           bash tools/lab/ollama.sh model

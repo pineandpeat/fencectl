@@ -60,7 +60,10 @@ def run(client):
             # Keep the real permissions, sandbox, tool adapters and review UI.
             # A short prompt limits CPU time on hosted runners.
             config=home/'.codex'
-            env['CODEX_HOME']=str(config)
+            # Use the default home on Unix. Explicit overrides deliberately
+            # reject symlinked ancestors such as a /var temporary path.
+            if os.name=='nt':
+                env['CODEX_HOME']=str(config.resolve())
             config.mkdir()
             extra=''
             if os.name=='nt':
@@ -118,8 +121,13 @@ def run(client):
             return p.stdout
         policy = repo/'.fencectl.yaml' if project else ledger.parent/'policy.yaml'
         print('CONFIG real host and policy scope', os.getenv('LAB_SCOPE','global'))
+        if not plugin:
+            plan=invoke(['fencectl','install',client,*scope,'--shadow','--dry-run'],repo,env)
+            print('CONFIG install preview',client,'exit',plan.returncode,
+                  'profile has alias',str(home)!=str(home.resolve()))
+            if plan.returncode:
+                raise ValueError('Installation preflight failed: '+plan.stderr.replace(tmp,'[profile]')[:130])
         if project:
-            invoke(['fencectl','install',client,'--shadow','--dry-run'],repo,env).check_returncode()
             if any((repo/d).exists() for d in ('.claude','.codex','.pi')):
                 raise ValueError('A preview changed the project')
         ok = True
@@ -176,7 +184,9 @@ def run(client):
             elif phase in ('untrusted','previous_allow','shadow','allow'):
                 extra=['--shadow'] if phase=='shadow' else []
                 install = ['fencectl', 'install', client, *scope, *extra]
-                invoke(install, repo, env).check_returncode()
+                changed=invoke(install,repo,env)
+                if changed.returncode:
+                    raise ValueError('Cannot install reviewed hook: '+changed.stderr.replace(tmp,'[profile]')[:140])
                 if client=='codex' and phase!='untrusted':
                     from codex_review import review
                     review(repo, env, MODEL, shadow=bool(extra), project=project)

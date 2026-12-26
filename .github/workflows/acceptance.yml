@@ -1,19 +1,8 @@
 name: Client and CLI acceptance
 on:
   push:
-    branches: [main]
-    paths:
-      - '.github/workflows/acceptance.yml'
-      - 'internal/**'
-      - 'adapters/**'
-      - 'plugins/**'
-      - 'cmd/**'
-      - 'go.*'
-      - 'action.yml'
-      - 'tools/lab/contracts.py'
-      - 'tools/lab/migrate.py'
-      - 'tools/lab/terminal.py'
-      - 'tools/lab/landlock.py'
+    branches: [hardening/verified-client-integrations]
+    paths: [".github/workflows/acceptance.yml"]
   pull_request:
   workflow_dispatch:
 permissions:

@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'push' && '[{"os":"windows-latest","client":"claude"},{"os":"windows-latest","client":"pi"}]' || '[{"os":"macos-15","client":"pi"},{"os":"macos-15-intel","client":"pi"},{"os":"windows-latest","client":"pi"},{"os":"macos-15-intel","client":"claude"},{"os":"windows-latest","client":"claude"},{"os":"macos-15-intel","client":"codex"},{"os":"macos-15","client":"claude"}]') }}
+        include: ${{ fromJSON(github.event_name == 'push' && '[{"os":"macos-15-intel","client":"claude"},{"os":"macos-15-intel","client":"codex"}]' || '[{"os":"macos-15","client":"pi"},{"os":"macos-15-intel","client":"pi"},{"os":"windows-latest","client":"pi"},{"os":"macos-15-intel","client":"claude"},{"os":"windows-latest","client":"claude"},{"os":"macos-15-intel","client":"codex"},{"os":"macos-15","client":"claude"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
     env:

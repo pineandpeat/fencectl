@@ -1,5 +1,6 @@
 """Drive the real, interactive Codex /hooks review in an empty ephemeral profile."""
 import json
+import os
 import re
 from pathlib import Path
 import time
@@ -9,6 +10,8 @@ import pyte
 
 
 def review(cwd, env, model, shadow=False, project=False):
+    if os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('RUNNER_ENVIRONMENT')!='github-hosted':
+        raise RuntimeError('Only for a fresh hosted test VM')
     profile = Path(env['HOME']) / '.codex/hooks.json'
     local = cwd / '.codex/hooks.json'
     source = local if project else profile
@@ -43,36 +46,43 @@ def review(cwd, env, model, shadow=False, project=False):
         print('CODEX REVIEW', ' | '.join(lines[-24:])[:1500])
         return ' '.join(lines).lower()
     try:
-        panel=read_panel(7)
-        if 'trust' in panel and 'folder' in panel and ('yes' in panel or 'continue' in panel):
-            cli.send('\r')
+        # macOS can show the empty composer briefly before Folder access.
+        # Answer only the explicit UI of this just-created CI project.
+        deadline=time.monotonic()+80
+        approved_folder=approved_command=False
+        while time.monotonic()<deadline:
             panel=read_panel(3)
-        if ('hooks need review' in panel and '1 hook is new or changed' in panel and
-                '2. trust all and continue' in panel and json.loads(source.read_text())==expected):
-            # Fresh temporary HOME, a single reviewed definition and no project hooks.
-            # Confirm using the client's own interactive command, never edit its trust store.
-            cli.send('\x1b[B')
-            selected=read_panel(1)
-            if '› 2. trust all and continue' not in selected:
-                raise ValueError('Codex trust selection did not match the reviewed single hook')
-            cli.send('\r')
-            panel=read_panel(3)
-        if 'sign in' in panel or 'log in' in panel:
-            raise ValueError("Interactive login required")
-        for attempt in range(4):
             if re.search(r'\bpretooluse\s+1\s+1\b',panel):
                 return
+            if 'sign in' in panel or 'log in' in panel:
+                raise ValueError("Interactive login required")
+            if 'trust this folder?' in panel:
+                if (approved_folder or '› 1. trust and continue' not in panel
+                        or (str(cwd).lower() not in panel and str(cwd.resolve()).lower() not in panel)):
+                    raise ValueError('Unexpected folder review prompt')
+                cli.send('\r')
+                approved_folder=True
+                continue
+            if 'hooks need review' in panel:
+                if (approved_command or '1 hook is new or changed' not in panel
+                        or '2. trust all and continue' not in panel
+                        or list(cwd.glob('.codex/*'))!=files or (project and profile.exists())
+                        or json.loads(source.read_text())!=expected):
+                    raise ValueError('Unexpected hook review prompt')
+                cli.send('\x1b[B')
+                selected=read_panel(1)
+                if '› 2. trust all and continue' not in selected or json.loads(source.read_text())!=expected:
+                    raise ValueError('Unexpected hook review selection')
+                cli.send('\r')
+                approved_command=True
+                continue
             if 'lifecycle hooks from config' in panel:
                 break
             if 'ask codex' in panel:
                 cli.send('/hooks')
-                # Keep answering terminal-position requests before Enter.
                 panel=read_panel(2)
             if '/hooks' in panel and 'lifecycle hooks' in panel:
                 cli.send('\r')
-            panel=read_panel(3)
-        if re.search(r'\bpretooluse\s+1\s+1\b',panel):
-            return
         raise ValueError('Codex did not confirm one active PreToolUse hook')
     finally:
         cli.close(force=True)

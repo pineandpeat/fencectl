@@ -120,6 +120,12 @@ func TestHTTPTransportErrorsAndLifecycle(t *testing.T) {
 	if n, e := ledger.Verify(); e != nil || n < 3 {
 		t.Fatalf("audit %d %v", n, e)
 	}
+	hp.ListenAddr = "0.0.0.0:0"
+	cancelled, done := context.WithCancel(t.Context())
+	done()
+	if err := hp.ListenAndServe(cancelled); err == nil {
+		t.Fatal("accepted non-loopback listener")
+	}
 	hp.ListenAddr = "127.0.0.1:0"
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
@@ -142,7 +148,7 @@ func TestMCPMessageBoundariesAndAudit(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", `[]`, `[false]`, `{"method":"sampling/createMessage"}`, `{"method":"elicitation/create"}`, "{bad"} {
-		if raw, drop := p.InspectServerMessage([]byte(bad)); !drop && len(raw) == 0 {
+		if raw, drop := p.InspectServerMessage([]byte(bad)); !drop && !bytes.Contains(raw, []byte(`"error"`)) {
 			t.Error("empty forwarded frame")
 		}
 	}

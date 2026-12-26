@@ -343,7 +343,7 @@ func runMCPProxy(args []string) int {
 	name := fs.String("name", "", "server identifier for .fencectl.lock rug-pull pinning")
 	lockPath := fs.String("lock", "", "override lockfile path (defaults to .fencectl.lock)")
 	upstreamURL := fs.String("upstream", "", "remote Streamable HTTP/SSE MCP server URL (switches to HTTP proxy mode)")
-	listenAddr := fs.String("listen", "127.0.0.1:8787", "local listen address for HTTP/SSE MCP proxy mode")
+	listenAddr := fs.String("listen", "127.0.0.1:8787", "loopback listen address for HTTP/SSE MCP proxy mode")
 	strictConfirm := fs.Bool("strict-confirm", true, "block tools/call requiring confirmation in headless mode")
 	redactOut := fs.Bool("redact", true, "redact leaked secrets from upstream MCP server responses")
 	readOnly := fs.Bool("read-only", false, "deny mutating MCP tools/call operations (write/edit/delete/exec/push)")
@@ -397,15 +397,10 @@ func runMCPProxy(args []string) int {
 		MaxResponseBytes: *maxRespBytes,
 	}
 	if isolation.enable {
-		ws := engine.Config().WorkspaceRoot
-		if strings.TrimSpace(*workspace) != "" {
-			ws = *workspace
-		}
-		p.Sandbox = &sandbox.Options{
-			WorkspaceRoot: ws,
-			NoNet:         isolation.noNet,
-			NoLocalhost:   isolation.noLocalhost,
-			AllowHosts:    isolation.allowHosts,
+		p.Sandbox, err = isolation.options(engine.Config().WorkspaceRoot)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "invalid sandbox configuration")
+			return 2
 		}
 	}
 

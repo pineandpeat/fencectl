@@ -23,6 +23,7 @@ import (
 	"github.com/pineandpeat/fencectl/internal/redact"
 	"github.com/pineandpeat/fencectl/internal/sandbox"
 	"github.com/pineandpeat/fencectl/internal/scanner"
+	"github.com/pineandpeat/fencectl/internal/strictjson"
 )
 
 type rpcMessage struct {
@@ -273,7 +274,7 @@ func (p *Proxy) InspectClientMessage(raw []byte) (bool, []byte) {
 
 func (p *Proxy) inspectSingleClientObject(raw []byte) (bool, []byte) {
 	var req rpcMessage
-	if err := json.Unmarshal(raw, &req); err != nil {
+	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &req) != nil {
 		dec := policy.Decision{Action: policy.ActionDeny, Command: "mcp:client:parse-error"}
 		return true, encodePolicyError(nil, -32700, "fencectl blocked unparseable JSON-RPC object", dec)
 	}
@@ -449,7 +450,7 @@ func (p *Proxy) InspectServerMessage(raw []byte) ([]byte, bool) {
 
 func (p *Proxy) inspectSingleServerObject(raw []byte) ([]byte, bool) {
 	var msg rpcMessage
-	if err := json.Unmarshal(raw, &msg); err != nil {
+	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &msg) != nil {
 		return nil, true
 	}
 
@@ -654,7 +655,7 @@ func (p *Proxy) InspectToolsList(tools []mcpTool) policy.Decision {
 		}
 	}
 
-	if p.LockPath != "" && len(tools) > 0 {
+	if dec.Action != policy.ActionDeny && p.LockPath != "" && len(tools) > 0 {
 		hash := hashToolsCatalog(tools)
 		if errFinding := p.verifyOrPinHash(hash); errFinding != nil {
 			dec.Findings = append(dec.Findings, *errFinding)
@@ -683,12 +684,15 @@ func (p *Proxy) verifyOrPinHash(currentHash string) *policy.Finding {
 	if readErr != nil && !os.IsNotExist(readErr) {
 		return lockCorruptFinding(p.ServerKey, p.LockPath, readErr)
 	}
-	if readErr == nil && len(bytes.TrimSpace(raw)) > 0 {
-		if err := json.Unmarshal(raw, &lock); err != nil {
-			return lockCorruptFinding(p.ServerKey, p.LockPath, fmt.Errorf("corrupt lockfile (refusing to overwrite pins): %w", err))
+	if readErr == nil {
+		// Only a missing file authorizes initial pinning. Reject partial writes,
+		// unknown versions, duplicate keys and unsupported fields without editing.
+		root, err := strictjson.Decode(raw)
+		if err != nil || len(root) != 2 || root["version"] != json.Number("1") || root["servers"] == nil {
+			return lockCorruptFinding(p.ServerKey, p.LockPath, fmt.Errorf("expected a version 1 catalog lock"))
 		}
-		if lock.Servers == nil {
-			lock.Servers = make(map[string]string)
+		if err := json.Unmarshal(raw, &lock); err != nil {
+			return lockCorruptFinding(p.ServerKey, p.LockPath, err)
 		}
 	}
 
@@ -737,7 +741,7 @@ func lockCorruptFinding(serverKey, lockPath string, err error) *policy.Finding {
 		Reason:      fmt.Sprintf("server %q lock verification failed on %s: %v", serverKey, lockPath, err),
 		Command:     serverKey,
 		File:        lockPath,
-		Remediation: "Inspect " + lockPath + " for tampering or syntax corruption before re-pinning.",
+		Remediation: "Inspect the configured catalog lock for changes or syntax errors before pinning.",
 	}
 }
 
@@ -917,10 +921,10 @@ func detectToolShadowing(serverKey string, t mcpTool, combined string) *policy.F
 	return nil
 }
 
-func buildBlockMessage(phase, target string, dec policy.Decision) string {
+func buildBlockMessage(phase, _ string, dec policy.Decision) string {
 	reasons := make([]string, 0, len(dec.Findings))
 	for _, f := range dec.Findings {
 		reasons = append(reasons, fmt.Sprintf("[%s] %s", f.RuleID, f.Title))
 	}
-	return fmt.Sprintf("fencectl blocked MCP %s on %q (%s): %s", phase, target, dec.Action, strings.Join(reasons, "; "))
+	return fmt.Sprintf("fencectl blocked MCP %s (%s): %s", phase, dec.Action, strings.Join(reasons, "; "))
 }

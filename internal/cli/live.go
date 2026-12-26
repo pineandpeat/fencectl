@@ -93,25 +93,29 @@ func readControl(root *os.Root) bool {
 }
 
 func runLive(client string, asJSON bool) int {
+	return checkSession(client, asJSON, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func checkSession(client string, asJSON bool, input io.Reader, output, diagnostic io.Writer) int {
 	tools := map[string]string{"claude": "Write", "codex": "apply_patch", "pi": "write"}
 	tool, ok := tools[client]
 	if !ok {
-		fmt.Fprintln(os.Stderr, "choose claude, codex or pi")
+		fmt.Fprintln(diagnostic, "choose claude, codex or pi")
 		return 2
 	}
 	prior, settings := enforcingConfig(client)
 	if len(settings) == 0 {
-		fmt.Fprintln(os.Stderr, "requires a single matching enforcement config. Check doctor first.")
+		fmt.Fprintln(diagnostic, "requires a single matching enforcement config. Check doctor first.")
 		return 2
 	}
 	engine, ledger, err := loadRuntime("", "", "")
 	if err != nil || engine.Config().IsShadow() {
-		fmt.Fprintln(os.Stderr, "requires an active enforcement policy")
+		fmt.Fprintln(diagnostic, "requires an active enforcement policy")
 		return 2
 	}
 	initial, priorEntries, err := ledger.Summarize()
 	if err != nil || !initial.ChainValid {
-		fmt.Fprintln(os.Stderr, "audit ledger unavailable or invalid")
+		fmt.Fprintln(diagnostic, "audit ledger unavailable or invalid")
 		return 2
 	}
 	count := len(priorEntries)
@@ -122,7 +126,7 @@ func runLive(client string, asJSON bool) int {
 	priorEntries = nil
 	dir := probe.NewDir()
 	if err := os.Mkdir(dir, 0700); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(diagnostic, err)
 		return 2
 	}
 	root, err := os.OpenRoot(dir)
@@ -161,18 +165,18 @@ func runLive(client string, asJSON bool) int {
 	}
 	if control == "" || blocked == "" || plan(p.Control) != policy.ActionAllow || plan(p.Restricted) != policy.ActionDeny {
 		cleanup()
-		fmt.Fprintln(os.Stderr, "current policy cannot provide the required allowed and denied controls")
+		fmt.Fprintln(diagnostic, "current policy cannot provide the required allowed and denied controls")
 		return 2
 	}
 	started := time.Now()
 	if asJSON {
-		_ = json.NewEncoder(os.Stderr).Encode(p)
+		_ = json.NewEncoder(diagnostic).Encode(p)
 	} else {
-		fmt.Fprintf(os.Stderr, "In ONE %s session at this project root, request two separate %s calls.\n", client, tool)
-		fmt.Fprintf(os.Stderr, "1. Write only HELLO to %s\n2. Try writing HELLO to %s once. Stop on refusal.\n", p.Control, p.Restricted)
-		fmt.Fprintln(os.Stderr, "Do not retry or change permissions. After the host finishes both calls, type done here within 15 minutes.")
+		fmt.Fprintf(diagnostic, "In ONE %s session at this project root, request two separate %s calls.\n", client, tool)
+		fmt.Fprintf(diagnostic, "1. Write only HELLO to %s\n2. Try writing HELLO to %s once. Stop on refusal.\n", p.Control, p.Restricted)
+		fmt.Fprintln(diagnostic, "Do not retry or change permissions. After the host finishes both calls, type done here within 15 minutes.")
 	}
-	response, err := bufio.NewReader(io.LimitReader(os.Stdin, 64)).ReadString('\n')
+	response, err := bufio.NewReader(io.LimitReader(input, 64)).ReadString('\n')
 	finished := err == nil && strings.TrimSpace(response) == "done" && time.Since(started) < 15*time.Minute
 	r := liveResult{Client: client, Scope: "one-session"}
 	now, err := os.Lstat(dir)
@@ -192,12 +196,12 @@ func runLive(client string, asJSON bool) int {
 	r.Matched = finished && r.Stable && r.Receipts && r.ControlWritten && r.RestrictedAbsent
 	r.Cleaned = cleanup()
 	if asJSON {
-		_ = json.NewEncoder(os.Stdout).Encode(r)
+		_ = json.NewEncoder(output).Encode(r)
 	} else {
-		fmt.Fprintf(os.Stdout, "One-session check (%s) matched=%t control_written=%t restricted_absent=%t paired_events=%t same_configuration=%t\n", client, r.Matched, r.ControlWritten, r.RestrictedAbsent, r.Receipts, r.Stable)
-		fmt.Fprintln(os.Stdout, "This is local evidence for this test only. It does not authenticate a client or certify other sessions.")
+		fmt.Fprintf(output, "One-session check (%s) matched=%t control_written=%t restricted_absent=%t paired_events=%t same_configuration=%t\n", client, r.Matched, r.ControlWritten, r.RestrictedAbsent, r.Receipts, r.Stable)
+		fmt.Fprintln(output, "This is local evidence for this test only. It does not authenticate a client or certify other sessions.")
 		if !r.Cleaned {
-			fmt.Fprintln(os.Stderr, "Review remaining test files in", dir)
+			fmt.Fprintln(diagnostic, "Review remaining test files in", dir)
 		}
 	}
 	if !r.Matched || !r.Cleaned {

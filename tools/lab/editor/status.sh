@@ -31,6 +31,12 @@ for lf in (folder/'test-user/logs').rglob('*.log'):
         continue
     lines=lf.read_text(errors='replace').lower().splitlines()
     specific=' '.join(l for l in lines if 'marklab' in l and len(l)<850)
+    if os.getenv('LAB_EDITOR_MODE')=='mcp':
+        terms=['keyring','encryption service','secret service','credentials service','keychain','libsecret','serviceunknown',
+               'mcp registry','mcp server','unknown method','not authenticated','logged out','mcp service',
+               'language model tools','connection factory','could not find','user interaction required']
+        state=[term for term in terms if any(term in line for line in lines)]
+        if state: print('OBSERVED editor services',state)
     if specific:
         print('OBSERVED editor MCP log',[term for term in ['enoent','connection failed','authentication',
              'not authenticated','logged in','login','error','trust','denied','permission','unsupported',

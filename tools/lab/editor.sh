@@ -18,7 +18,7 @@ if [[ "$1" == vscode-* ]]; then
     export ext=server-ext
     export LAB_FIXTURE_SERVER="$PWD/tools/lab/marker_server.py" LAB_FIXTURE_PY="$(command -v python3)"
   fi
-  export ext=ext
+  if [[ "$LAB_EDITOR_MODE" == local ]]; then export ext=ext; fi
   export inspect="$PWD/tools/lab/editor/status.sh"
   sudo apt-get install -y imagemagick tesseract-ocr
   (cd tools/lab/editor && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --skip-license --out "$RUNNER_TEMP/fixture.vsix")
@@ -49,7 +49,7 @@ lab="$PWD/tools/lab/editor"
 sudo apt-get install -y xdotool openbox
 desktop=()
 if [[ "${LAB_EDITOR_MODE:-}" == mcp ]]; then
-  sudo apt-get install -y dbus-x11
+  sudo apt-get install -y dbus-x11 gnome-keyring
   desktop=(dbus-run-session --)
 fi
 cd "$RUNNER_TEMP"
@@ -58,6 +58,11 @@ status=0
 export app lab
 xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 "${desktop[@]}" bash -c '
   set -eu
+  if [[ "${LAB_EDITOR_MODE:-}" == mcp ]]; then
+    export XDG_RUNTIME_DIR="$PWD/xdg"
+    mkdir -m 700 "$XDG_RUNTIME_DIR"
+    gnome-keyring-daemon --start --components=secrets >"$PWD/desktop-services.log" 2>&1
+  fi
   openbox >wm.log 2>&1 &
   sleep 1
   flags=()

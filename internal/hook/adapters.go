@@ -8,6 +8,7 @@ import (
 
 	"github.com/pineandpeat/fencectl/internal/audit"
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/probe"
 	"github.com/pineandpeat/fencectl/internal/state"
 	"github.com/pineandpeat/fencectl/internal/strictjson"
 )
@@ -133,7 +134,7 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 		return reject("no policy engine")
 	}
 	var dec policy.Decision
-	var cmdStr string
+	var cmdStr, probePath string
 	toolLower := strings.ToLower(toolName)
 	isShell := toolLower == "bash" || toolLower == "shell" || toolLower == "terminal" ||
 		toolLower == "run_command" || toolLower == "run_shell_command" || toolLower == "exec" || toolLower == "shell_command"
@@ -153,8 +154,19 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 		}
 	case isApplyPatch:
 		dec = evaluateApplyPatch(engine, toolName, args)
+		if dialect == "codex" && toolName == "apply_patch" {
+			if paths := extractApplyPatchPaths(extractFirstString(args, "command", "patch", "input", "diff")); len(paths) == 1 {
+				probePath = paths[0]
+			}
+		}
 	default:
 		dec = engine.EvaluateToolCall(toolName, args)
+		if dialect == "claude" && toolName == "Write" {
+			probePath, _ = args["file_path"].(string)
+		}
+		if dialect == "pi" && toolName == "write" {
+			probePath, _ = args["path"].(string)
+		}
 	}
 
 	if !shadow {
@@ -173,7 +185,8 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 		if shadow {
 			source = "hook:shadow:" + dialect + ":" + toolName
 		}
-		ledger.Record(stderr, source, dec, 0, nil, disposition)
+		tag := probe.Receipt(probePath, sessionID, engine.Config())
+		ledger.WithProbe(tag).Record(stderr, source, dec, 0, nil, disposition)
 	}
 
 	return respond(dialect, stdout, stderr, dec, disposition)

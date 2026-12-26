@@ -39,6 +39,7 @@ type Entry struct {
 	DurationMs  int64              `json:"duration_ms,omitempty"`
 	ExitCode    *int               `json:"exit_code,omitempty"`
 	Disposition policy.Disposition `json:"disposition,omitempty"`
+	Probe       string             `json:"probe,omitempty"`
 	PrevHash    string             `json:"prev_hash"`
 	Hash        string             `json:"hash"`
 }
@@ -69,6 +70,16 @@ func getPathMutex(path string) *sync.Mutex {
 type Ledger struct {
 	path           string
 	retainCommands bool
+	probe          string
+}
+
+// WithProbe adds an optional, per-challenge correlation tag to a copy.
+// Never retain the marker command, even when normal replay is enabled.
+func (l *Ledger) WithProbe(tag string) *Ledger {
+	if tag == "" {
+		return l
+	}
+	return &Ledger{path: l.path, probe: tag}
 }
 
 // DefaultPath returns ~/.fencectl/audit.jsonl.
@@ -160,6 +171,7 @@ func (l *Ledger) appendEntry(source string, dec policy.Decision, durationMs int6
 	source = sourceLabel(source)
 
 	entry := Entry{
+		Probe:       l.probe,
 		Seq:         seq + 1,
 		Timestamp:   time.Now().UTC().Format(time.RFC3339Nano),
 		Source:      source,
@@ -354,6 +366,7 @@ func (l *Ledger) tailState() (int64, string, error) {
 
 func computeHash(e Entry) (string, error) {
 	canonical := Entry{
+		Probe:       e.Probe,
 		Seq:         e.Seq,
 		Timestamp:   e.Timestamp,
 		Source:      e.Source,

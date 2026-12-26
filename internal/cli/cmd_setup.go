@@ -98,6 +98,7 @@ func runUninstall(args []string) int {
 func runDoctor(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "workspace directory to check")
+	live := fs.String("live", "", "pair two manual test writes from one claude, codex or pi session in the current project")
 	deep := fs.Bool("deep", false, "audit global home AI agent configs (~/.claude, ~/.codex, ~/.gemini, ~/.pi, ~/.t3, ~/.cursor) and compute 0-100 posture score")
 	verifyHooks := fs.Bool("verify", false, "run in-process protocol examples only for Claude Code and Codex CLI (PreToolUse Bash + apply_patch)")
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
@@ -108,6 +109,13 @@ func runDoctor(args []string) int {
 	if info, err := os.Stat(*dir); err != nil || !info.IsDir() {
 		fmt.Fprintln(os.Stderr, "doctor requires an existing workspace directory")
 		return 2
+	}
+	if *live != "" {
+		if *deep || *verifyHooks || *dir != "." || *cfgPath != "" {
+			fmt.Fprintln(os.Stderr, "run --live from the project root with its normal policy")
+			return 2
+		}
+		return runLive(*live, *asJSON)
 	}
 	if *verifyHooks {
 		if *deep {

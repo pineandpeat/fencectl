@@ -116,7 +116,10 @@ func checkWorkspaceJail(cmd ast.Command, workspaceRoot string) []Finding {
 	switch cmd.Name {
 	case "rm", "unlink", "rmdir", "truncate":
 		targets = cmd.PositionalArgs()
-	case "mv", "cp":
+	case "mv":
+		// Moving a file removes the source even when the destination is local.
+		targets = cmd.PositionalArgs()
+	case "cp":
 		pos := cmd.PositionalArgs()
 		if len(pos) >= 2 {
 			targets = append(targets, pos[len(pos)-1])
@@ -181,7 +184,7 @@ func checkProtectedRedirects(cmd ast.Command, protected []string) []Finding {
 
 func isOutsideWorkspace(target, workspaceRoot string) bool {
 	t := strings.TrimSpace(target)
-	if t == "" || t == "-" || strings.HasPrefix(t, "/dev/null") {
+	if t == "" || t == "-" || t == "/dev/null" {
 		return false
 	}
 	if strings.HasPrefix(t, "~") || strings.HasPrefix(t, "$HOME") || strings.HasPrefix(t, "${HOME}") {
@@ -198,12 +201,12 @@ func isOutsideWorkspace(target, workspaceRoot string) bool {
 		} else {
 			resolved = pathCleanSlash(cleanWS + "/" + tSlash)
 		}
-		return resolved != cleanWS && !strings.HasPrefix(resolved, cleanWS+"/")
+		return cleanWS != "/" && resolved != cleanWS && !strings.HasPrefix(resolved, cleanWS+"/")
 	}
 
 	absRoot, err := filepath.Abs(workspaceRoot)
 	if err != nil {
-		return false
+		return true
 	}
 	var resolved string
 	if filepath.IsAbs(t) || strings.HasPrefix(tSlash, "/") {

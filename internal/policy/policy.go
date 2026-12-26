@@ -112,6 +112,41 @@ func DefaultConfig() *Config {
 	}
 }
 
+// loadDocument bounds both operator policies and test suites. A decoder error
+// can contain a private scalar, so only return structural diagnostics.
+func loadDocument(path string, value any) error {
+	const maxSize = 1 << 20
+	st, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("inspect policy: %w", err)
+	}
+	if !st.Mode().IsRegular() || st.Size() > maxSize {
+		return fmt.Errorf("expected a regular policy file up to 1 MiB")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("read policy: %w", err)
+	}
+	defer f.Close()
+	current, err := f.Stat()
+	if err != nil || !os.SameFile(st, current) {
+		return fmt.Errorf("policy changed while opening")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSize+1))
+	if err != nil || len(data) > maxSize {
+		return fmt.Errorf("cannot read policy within the 1 MiB limit")
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(value); err != nil {
+		return fmt.Errorf("invalid YAML policy, check spelling, duplicate keys and value types")
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return fmt.Errorf("expected one policy document")
+	}
+	return nil
+}
+
 // LoadConfig parses a single, bounded YAML policy. Do not include policy
 // values in diagnostics as a file may contain confidential data.
 func LoadConfig(path string) (*Config, error) {
@@ -122,34 +157,11 @@ func LoadConfig(path string) (*Config, error) {
 			return cfg, nil
 		}
 	}
-	const maxSize = 1 << 20
-	st, err := os.Lstat(path)
-	if err != nil {
-		return nil, fmt.Errorf("inspect policy: %w", err)
+	if err := loadDocument(path, &cfg); err != nil {
+		return nil, err
 	}
-	if !st.Mode().IsRegular() || st.Size() > maxSize {
-		return nil, fmt.Errorf("expected a regular policy file up to 1 MiB")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("read policy: %w", err)
-	}
-	defer f.Close()
-	current, err := f.Stat()
-	if err != nil || !os.SameFile(st, current) {
-		return nil, fmt.Errorf("policy changed while opening")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxSize+1))
-	if err != nil || len(data) > maxSize {
-		return nil, fmt.Errorf("cannot read policy within the 1 MiB limit")
-	}
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(cfg); err != nil {
-		return nil, fmt.Errorf("invalid YAML policy, check spelling, duplicate keys and value types")
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return nil, fmt.Errorf("expected one policy document")
+	if cfg == nil {
+		return nil, fmt.Errorf("expected a policy mapping")
 	}
 	if cfg.DefaultAction == "" {
 		cfg.DefaultAction = ActionAllow

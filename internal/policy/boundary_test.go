@@ -11,6 +11,12 @@ import (
 
 func TestPolicySuiteRequiresUnambiguousAssertions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "checks.yaml")
+	if err := os.WriteFile(path, []byte("null"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfig(path); err == nil {
+		t.Fatal("null policy inherited default permissions")
+	}
 	for _, doc := range []string{
 		"{", "tests: []", "tests: [{expect: allow}]", "tests: [{comand: echo, expect: allow}]",
 		"tests: [{command: 'git status', expect: allow, expected_rule: wrong}]",

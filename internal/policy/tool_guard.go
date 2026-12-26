@@ -3,10 +3,12 @@ package policy
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -631,8 +633,8 @@ func extractStrings(v any) []string {
 		return x
 	case map[string]any:
 		var out []string
-		for _, item := range x {
-			out = append(out, extractStrings(item)...)
+		for _, key := range slices.Sorted(maps.Keys(x)) {
+			out = append(out, extractStrings(x[key])...)
 		}
 		return out
 	default:

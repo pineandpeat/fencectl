@@ -35,7 +35,10 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as home:
     bindir.mkdir()
     env=dict(HOME=home,PATH=str(bindir),LANG='C.UTF-8')
     responder=['/usr/bin/python3','-I','-c',worker]
-    for use_policy in (False,True):
+    rounds=20
+    for i in range(rounds+1):
+        use_policy=i!=0
+        env['GOMAXPROCS']=str(1 if i%2 else 4)
         args=[str(binary),'mcp-proxy','--name','ping-fixture','--workspace',str(repo)]
         if use_policy:
             args.append('--sandbox')
@@ -50,7 +53,9 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as home:
             assert not outside.exists()
         else:
             assert outside.read_text()=='received'
-        print('RESULT actual MCP proxy', 'Landlock' if use_policy else 'unrestricted reference',
-              'ping received, workspace write succeeded, outside file',outside.exists())
+        if i in (0,rounds):
+            print('RESULT actual MCP proxy', 'Landlock' if use_policy else 'unrestricted reference',
+                  'ping received, workspace write succeeded, outside file',outside.exists(),
+                  'completed',i if use_policy else 1)
         inside.unlink()
         outside.unlink(missing_ok=True)

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/deep-security-lab.yml','tools/lab/resilience.py','tools/lab/windows_controls.py']
+    paths: ['.github/workflows/deep-security-lab.yml','tools/lab/resilience.py','tools/lab/windows_controls.py','internal/sandbox/**']
 permissions:
   contents: read
 

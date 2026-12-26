@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -21,19 +22,19 @@ const (
 	landlockRulePathBeneath = 1
 	prSetNoNewPrivs         = 38
 
-	landlockAccessFSExecute     = 1 << 0
-	landlockAccessFSWriteFile   = 1 << 1
-	landlockAccessFSReadFile    = 1 << 2
-	landlockAccessFSReadDir     = 1 << 3
-	landlockAccessFSRemoveDir   = 1 << 4
-	landlockAccessFSRemoveFile  = 1 << 5
-	landlockAccessFSMakeChar    = 1 << 6
-	landlockAccessFSMakeDir     = 1 << 7
-	landlockAccessFSMakeReg     = 1 << 8
-	landlockAccessFSMakeSock    = 1 << 9
-	landlockAccessFSMakeFifo    = 1 << 10
-	landlockAccessFSMakeBlock   = 1 << 11
-	landlockAccessFSMakeSym     = 1 << 12
+	landlockAccessFSExecute    = 1 << 0
+	landlockAccessFSWriteFile  = 1 << 1
+	landlockAccessFSReadFile   = 1 << 2
+	landlockAccessFSReadDir    = 1 << 3
+	landlockAccessFSRemoveDir  = 1 << 4
+	landlockAccessFSRemoveFile = 1 << 5
+	landlockAccessFSMakeChar   = 1 << 6
+	landlockAccessFSMakeDir    = 1 << 7
+	landlockAccessFSMakeReg    = 1 << 8
+	landlockAccessFSMakeSock   = 1 << 9
+	landlockAccessFSMakeFifo   = 1 << 10
+	landlockAccessFSMakeBlock  = 1 << 11
+	landlockAccessFSMakeSym    = 1 << 12
 
 	landlockAccessFSReadOnly = landlockAccessFSExecute | landlockAccessFSReadFile | landlockAccessFSReadDir
 	landlockAccessFSAllV1    = (1 << 13) - 1
@@ -167,12 +168,16 @@ func preparePlatform(ctx context.Context, opts Options, argv []string) (*Prepare
 	}, nil
 }
 
-// ApplyLandlockAndExec restricts the current process to read-only system paths + read-write
-// workspace and isolated tempDir via Landlock LSM syscalls, then execs `argv`.
+// ApplyLandlockAndExec is only for the disposable child. It restricts the
+// calling thread, then replaces the process with argv. Exit on any error.
 func ApplyLandlockAndExec(workspaceRoot, tempDir string, argv []string) error {
 	if len(argv) == 0 {
 		return fmt.Errorf("missing command")
 	}
+	// Keep no_new_privs, Landlock, seccomp and exec on the same OS thread.
+	// These restrictions persist. Never return the thread to the scheduler
+	// if setup fails after a partial change. The child exits in that case.
+	runtime.LockOSThread()
 	if _, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0); errno != 0 {
 		return fmt.Errorf("prctl(PR_SET_NO_NEW_PRIVS): %w", errno)
 	}

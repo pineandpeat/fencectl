@@ -8,7 +8,8 @@ import sys
 import tempfile
 import time
 
-if os.getenv('GITHUB_ACTIONS')!='true' or sys.flags.optimize:
+if (os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('RUNNER_ENVIRONMENT')!='github-hosted'
+        or sys.flags.optimize):
     raise SystemExit('Use an isolated hosted runner with assertions enabled')
 
 bin_path=str(Path(sys.argv[1]).resolve())

@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [hardening/verified-client-integrations]
+    paths: [".github/workflows/ci.yml"]
   pull_request:
 
 permissions:

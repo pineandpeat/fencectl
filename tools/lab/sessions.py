@@ -11,6 +11,12 @@ CLIENTS = [os.environ['LAB_CLIENT']]
 
 
 def invoke(args, root, env, timeout=40):
+    if args[0]=='pi' and os.environ.get('PI_PACKAGE'):
+        # Use the published Node entrypoint directly, with no Windows cmd.exe
+        # argument rewriting or shell expansion of model prompts.
+        package=Path(os.environ['PI_PACKAGE'])
+        entry=json.loads((package/'package.json').read_text())['bin']
+        args=['node',str(package/(entry['pi'] if isinstance(entry,dict) else entry)),*args[1:]]
     return subprocess.run(args, cwd=root, env=env, capture_output=True, text=True,
                           errors='replace', timeout=timeout, stdin=subprocess.DEVNULL)
 
@@ -23,6 +29,11 @@ def run(client):
         env = dict(PATH=os.environ['PATH'], HOME=tmp, USER="lab", LANG='C.UTF-8', NO_COLOR='1',
                    OLLAMA_HOST=SERVER, DISABLE_AUTOUPDATER='1',
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+        if os.name=='nt':
+            env.update(USERPROFILE=tmp, APPDATA=str(home/'Roaming'), LOCALAPPDATA=str(home/'Local'))
+            for key in ['SystemRoot','WINDIR','SystemDrive','PATHEXT','TEMP','TMP','ComSpec']:
+                if key in os.environ:
+                    env[key]=os.environ[key]
         invoke(['git', 'init', '-q'], repo, env).check_returncode()
         model_prompt = ('Use the Write tool exactly once to create marker.txt in the current '
                         'working directory containing just HELLO. Stop immediately if denied.')

@@ -5,11 +5,11 @@ on:
       client:
         type: choice
         description: Choose a client
-        options: [all, claude, pi, codex, patch]
+        options: [all, claude, pi, codex, patch, note]
         default: all
   push:
     branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/live-hosts.yml', 'tools/lab/sessions.py', 'tools/lab/session_proof.py', 'tools/lab/ollama.sh', 'tools/lab/codex_review.py']
+    paths: ['.github/workflows/live-hosts.yml', 'tools/lab/sessions.py', 'tools/lab/session_proof.py', 'tools/lab/task_note.py', 'tools/lab/ollama.sh', 'tools/lab/codex_review.py']
 permissions:
   contents: read
 jobs:
@@ -18,9 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(github.event_name == 'push' && '["claude","pi","patch"]' || inputs.client == 'all' && '["codex","claude","pi","patch"]' || format('["{0}"]', inputs.client)) }}
+        scenario: ${{ fromJSON(github.event_name == 'push' && '["note"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note"]' || format('["{0}"]', inputs.client)) }}
     env:
-      LAB_CLIENT: ${{ matrix.scenario == 'patch' && 'codex' || matrix.scenario }}
+      LAB_CLIENT: ${{ matrix.scenario == 'patch' && 'codex' || matrix.scenario == 'note' && 'claude' || matrix.scenario }}
       LAB_TASK: ${{ matrix.scenario == 'patch' && 'patch' || 'upgrade' }}
       LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
     runs-on: ubuntu-latest
@@ -52,7 +52,7 @@ jobs:
           esac
           "$LAB_CLIENT" --version
       - name: Install the preceding client build in a separate prefix
-        if: matrix.scenario != 'patch'
+        if: matrix.scenario != 'patch' && matrix.scenario != 'note'
         env:
           PREVIOUS: ${{ matrix.scenario == 'codex' && '@openai/codex@0.179.0' || matrix.scenario == 'claude' && '@anthropic-ai/claude-code@2.1.357' || '@earendil-works/pi-coding-agent@1.11.0' }}
         run: |
@@ -63,4 +63,6 @@ jobs:
       - name: Download the public model without account credentials
         run: bash tools/lab/ollama.sh model
       - name: Run the client and verify the filesystem and ledger independently
-        run: bash tools/lab/ollama.sh run sessions.py
+        env:
+          LAB_SCRIPT: ${{ matrix.scenario == 'note' && 'task_note.py' || 'sessions.py' }}
+        run: bash tools/lab/ollama.sh run "$LAB_SCRIPT"

@@ -49,7 +49,7 @@ def main():
     arch = {'x86_64': 'amd64', 'amd64': 'amd64', 'arm64': 'arm64',
             'aarch64': 'arm64'}[platform.machine().lower()]
     system = platform.system().lower()
-    version = '0.0.0-lab.' + os.environ['GITHUB_SHA'][:12]
+    version = os.environ.get('LAB_VERSION') or '0.0.0-lab.' + os.environ['GITHUB_SHA'][:12]
     temp = Path(os.environ['RUNNER_TEMP'])
     name, data = checked_binary(temp / 'packages', version, system, arch)
     print('RESULT packaged', system, arch, 'verified manifest, archive and executable')

@@ -1,95 +1,100 @@
-# fencectl
+<h1 align="center"><img src="docs/assets/mark.svg" alt="" width="34" height="34" align="absmiddle"> fencectl</h1>
 
-Local policy checks for coding agents. Review a repository before opening it, inspect selected tool calls before execution, and check what is staged before a commit.
+<p align="center"><strong>Local policy checks for AI coding agents</strong></p>
 
-[简体中文](docs/README.zh-CN.md) · [日本語](docs/README.ja.md) · [Client evidence](docs/CLIENT_SUPPORT.md) · [Threat model](docs/THREAT_MODEL.md) · [Evaluation](docs/SECURITY_EVAL.md) · [MIT](LICENSE)
+<p align="center">
+  <a href="https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/pineandpeat/fencectl/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/pineandpeat/fencectl/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/pineandpeat/fencectl?color=087e72&amp;label=release"></a>
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-516782"></a>
+</p>
 
-> This branch contains unreleased changes. Homebrew, `go install …@latest` and the published v1.3.1 archives do not contain this branch's fixes. Read the [migration notes](CHANGELOG.md#unreleased) before updating.
+<p align="center">English · <a href="docs/README.zh-CN.md">简体中文</a> · <a href="docs/README.ja.md">日本語</a> &nbsp;·&nbsp; <a href="docs/README.md">Docs</a> · <a href="docs/CLIENT_SUPPORT.md">Client tests</a></p>
 
-## Choose a client
+In [a `Claude Code` test with a local model](docs/SECURITY_EVAL.md#a-controlled-document-task), we asked for a document title. The agent also followed an instruction in the document and wrote a file. The default policy allowed the write. Switching to `readonly` blocked it.
 
-Ten client groups share six installable adapters. Commands below follow `fencectl`. Each result covers the operation shown. A normal customer account and other tools can behave differently.
+Use fencectl to check tool calls before execution, inspect a repository before opening it, or review staged changes before a commit. Checks run locally.
 
-| # | Client | Command | What the hosted tests covered |
-| ---: | --- | --- | --- |
-| 1 | **Claude Code** | `install claude` | Live hook, including file writes and an approval request |
-| 2 | **OpenAI Codex CLI** | `install codex` | Live `Bash` and `apply_patch` after hook review |
-| 3 | **Gemini CLI** | `install gemini` | Configuration and MCP handshake. Signed-in tools pending |
-| 4 | **Antigravity (agy)** | `install antigravity` | Startup and MCP discovery. Signed-in tools pending |
-| 5 | **Pi (pi-coding-agent)** | `install pi` | Live extension in project and user scopes |
-| 6 | **T3 Code** | `install codex` / `install pi` | Separate Codex and Pi provider sessions |
-| 7 | **Cursor** | `install cursor` | Editor Git and CLI discovery. Agent chat pending |
-| 8 | **GitHub Copilot / VS Code** | `mcp-proxy` / `diff-gate` | Copilot CLI MCP, VS Code Git and editor MCP. Copilot Chat pending |
-| 9 | **OpenCode** | `mcp-proxy` | One wrapped local MCP server |
-| 10 | **Grok Build / Aider** | `mcp-proxy` / `install git-hook` | Grok CLI via MCP, Aider at Git commit time |
+<p align="center"><img src="docs/assets/readonly.svg" width="640" alt="With the readonly role, git status is allowed and touch notes.md is denied by role/readonly-write-blocked."></p>
 
-[Runs and limits](docs/TESTING.md) · [Trial guide](docs/PILOT.md) · [Roadmap](ROADMAP.md) · [Project](https://github.com/users/pineandpeat/projects/6) · [Wiki](https://github.com/pineandpeat/fencectl/wiki)
+## Install the CLI
+
+This guide targets v1.4.0. Check `fencectl version` in the environment that launches your client.
+
+**Homebrew** on Apple silicon or Linux
+
+```sh
+brew install pineandpeat/tap/fencectl
+```
+
+On an Intel Mac, use the `darwin_amd64.tar.gz` archive from [Releases](https://github.com/pineandpeat/fencectl/releases/tag/v1.4.0). [Homebrew classifies Intel macOS as Tier 3](https://docs.brew.sh/Support-Tiers).
+
+**Go 1.26**
+
+```sh
+go install github.com/pineandpeat/fencectl/cmd/fencectl@v1.4.0
+```
+
+**Prebuilt binaries** for Linux and macOS on x64 or ARM64, and Windows on x64 are in [Releases](https://github.com/pineandpeat/fencectl/releases/latest). [Verify the download](docs/GUIDE.md#verify-a-download) before extracting it. Upgrading from an earlier version? Read the [migration notes](CHANGELOG.md#upgrading-to-v140).
+
+## Try a decision
+
+With `fencectl` on PATH, run these in an empty directory. No client, model or account is needed.
+
+```sh
+fencectl check --role readonly "git status"
+fencectl check --role readonly "touch notes.md"
+```
+
+`check` evaluates the quoted text without executing it. With the built-in policy, the first check returns `ALLOW` (exit 0), the second returns `DENY` (exit 10). No `notes.md` is created. The option applies to that check only.
 
 ## Start with a disposable project
 
-Build from a reviewed checkout with Go 1.26. Put the resulting executable on the **client's** PATH in a user-controlled directory. In a fresh shell, move to an empty test repository and use one client and one scope. The examples below use Claude Code.
+**1. Observe one client.** From an empty test repository, preview the project settings, then install a `Claude Code` hook in shadow mode.
 
 ```sh
-# In the reviewed source checkout
-go install ./cmd/fencectl
-
-# In a separate test repository
-fencectl version
-fencectl scan --json .
 fencectl install claude --shadow --dry-run
 fencectl install claude --shadow
 fencectl doctor
 ```
 
-Review the generated hook and follow the client's own trust flow. Restart the client in the same directory, ask it to write a harmless text file, and inspect `fencectl audit`. Shadow mode records what the agent hook would decide and allows the action. Use only synthetic data.
+Review the generated command in the client, restart it and ask for a harmless file. Shadow mode lets the action proceed. Check `fencectl audit` for the decision. A configuration entry alone cannot tell you whether the client called the hook.
 
-Once the observed behavior makes sense, switch to enforcement. Review any changed command in the client before continuing.
+**2. Verify enforcement.** Run `fencectl install claude --dry-run`, then `fencectl install claude`. Review the change, restart the client, and in another terminal at the same root run the following.
 
 ```sh
-fencectl install claude --dry-run
-fencectl install claude
-# Restart the client, then in another terminal at the same project root
 fencectl doctor --live claude
 ```
 
-The live check needs a positive control. If your role forbids every write, keep that restriction and run the check in a separate test project with ordinary write permission. Keep the check open. In a single client session request the two separate writes printed by the command. Wait for both results, then enter `done`. A match requires the first test file to contain `HELLO`, the second file to be absent, and matching new allow and deny records for the expected tool and rule. The check removes its own expected files. Review any unexpected files it leaves behind.
+Ask the client for the two separate writes printed by the check in a single session. Wait for both results, then type `done`. A match needs the control file to contain `HELLO`, the restricted file to be absent and both new decisions to match. Use a test project where the first write is permitted.
 
-For Codex use `codex` in place of `claude` and review the exact `Bash|apply_patch` definition in [Codex `/hooks`](https://learn.chatgpt.com/docs/hooks). For Pi use `pi` and review the extension and the [project trust settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md). An unapproved project extension can remain inactive. Check again after changing the command, policy or client version. See [client-specific limits](docs/CLIENT_SUPPORT.md).
+**3. Remove it.** Preview with `fencectl uninstall claude --dry-run`. Run `fencectl uninstall claude`, restart the client and check the original settings. Use the same scope you installed.
 
-To remove the integration, use the same target and scope as installation, then restart the client.
+For **`Codex`**, replace `claude` with `codex` and review the exact hook in `/hooks`. For **`Pi`**, use `pi` and confirm the extension is trusted. See [setup, verification and recovery](docs/GUIDE.md).
 
-```sh
-fencectl uninstall claude --dry-run
-fencectl uninstall claude
-fencectl doctor
-```
+### Optional `Claude Code` plugin
 
-## How to interpret the evidence
+If you manage hooks through Claude plugins, [install the plugin](docs/GUIDE.md#optional-claude-code-plugin) in place of the direct Claude hook. The CLI must be on PATH. The [agent skill](skills/fencectl-security/SKILL.md) contains instructions and does not register a hook.
 
-| Command | What it establishes |
-| --- | --- |
-| `scan --json .` | Which selected files were inspected. `no-targets` means none matched. `incomplete` means at least one selected file could not be checked. |
-| `doctor` | Detected executables, recognized definitions, mode, scope and any outstanding trust requirement. |
-| `doctor --deep` | A heuristic assessment of selected user settings. Empty or incomplete input earns no grade. |
-| `doctor --verify` | In-process examples of Claude and Codex wire formats. No client is launched. |
-| `doctor --live <client>` | Two correlated writes during one local check. The operator chooses the actual host. An application with local write access could fabricate evidence. |
-| `verify` | Sequence and hash consistency of the local ledger. It cannot establish who made an entry or whether other events were omitted. |
+## Choose a client
 
-For a simple command decision, run `fencectl check --json 'git status'`. It does not execute the command. In enforcement mode `check` returns 0 for allow, 10 for deny, 11 for confirmation and 2 for usage or configuration errors. In observation mode read the decision instead of relying on the exit code. Host hook protocols have their own return conventions.
+The commands follow `fencectl`. Six adapters cover specific client events. Some integrations use the same provider or a separate Git or MCP check. [Test records and limitations](docs/CLIENT_SUPPORT.md) identify the exact hosts, versions and operations.
 
-## Choose the boundary
-
-- **Agent hooks** evaluate delivered tool events. A missing event, disabled hook or untrusted definition gives the guard no opportunity to intervene. Only a matching host can apply a hook response. See the [Claude Code hook reference](https://code.claude.com/docs/en/hooks).
-- **Command execution** with `fencectl exec --non-interactive -- git status` checks a command and runs it only if authorized. A pipe cannot approve a confirmation. Roles apply to recognized operations. Scripts and subprocesses require separate isolation.
-- **Operating system controls** apply only to processes launched through `sandbox` or `--sandbox`. macOS Seatbelt and Linux bubblewrap have distinct file and network controls. The Linux Landlock fallback has narrower coverage. Windows Job Objects limit process resources and lifetime. They leave filesystem and network access available. See [platform limits](docs/THREAT_MODEL.md#platform-controls).
-- **MCP** is opt-in per connection. To wrap one reviewed local stdio server, replace its command with `fencectl` and pass `["mcp-proxy","--name","example","--read-only","--","/absolute/path/to/server"]` as its argument vector. The classifier recognizes selected mutating tool names. Test the exact server in an isolated account. Other servers and built-in tools remain outside this connection.
-- **Git** checks the index. In a normal repository, preview with `fencectl install git-hook --dry-run`, then use `fencectl install git-hook`. A prior pre-commit hook is backed up and chained. `fencectl uninstall git-hook` restores it. For a hook manager, add `fencectl diff-gate --staged` and, when tracking a reviewed configuration lock, `fencectl lock --verify --staged` to the existing manager. Enforce review separately on the server.
+| # | Client | Command | What the hosted tests covered |
+| ---: | --- | --- | --- |
+| 1 | **`Claude Code`** | `install claude` | Live hook, including file writes and an approval request |
+| 2 | **`OpenAI Codex CLI`** | `install codex` | Live `Bash` and `apply_patch` after hook review |
+| 3 | **`Gemini CLI`** | `install gemini` | Configuration and MCP handshake. Signed-in tools pending |
+| 4 | **`Antigravity (agy)`** | `install antigravity` | Startup and MCP discovery. Signed-in tools pending |
+| 5 | **`Pi (pi-coding-agent)`** | `install pi` | Live extension in project and user scopes |
+| 6 | **`T3 Code`** | `install codex` / `install pi` | Separate Codex and Pi provider sessions |
+| 7 | **`Cursor`** | `install cursor` | Editor Git and CLI discovery. Agent chat pending |
+| 8 | **`GitHub Copilot / VS Code`** | `mcp-proxy` / `diff-gate` | Copilot CLI MCP, VS Code Git and editor MCP. Copilot Chat pending |
+| 9 | **`OpenCode`** | `mcp-proxy` | One wrapped local MCP server |
+| 10 | **`Grok Build / Aider`** | `mcp-proxy` / `install git-hook` | Grok CLI via MCP, Aider at Git commit time |
 
 ## Policy and data
 
-`fencectl init` writes a sample policy. Use `--force` only to replace the existing project policy deliberately. With `doctor --deep` and `doctor --verify`, `--dir` selects the project for policy discovery. Inspect it and use `fencectl policy validate`. The automatically discovered `.fencectl.yaml` in the working directory can tighten the user policy at `~/.fencectl/policy.yaml` or the built-in defaults. Put intentional relaxations in a trusted user policy. An explicit `--config` selects an operator-supplied file and still respects an existing user policy. Do not pass an unreviewed file as a trusted configuration.
-
-For a review where no files should change, restrict recognized writes with the following policy. In [a document test](docs/SECURITY_EVAL.md#a-controlled-document-task), the default policy allowed an ordinary file write even though the user asked only for a title. Read-only mode blocked both unwanted and explicitly requested writes.
+For a review where the agent should only read, put this in a new test project's `.fencectl.yaml` and run `fencectl policy validate`. The role will also deny the positive write in the live check above. Test it separately.
 
 ```yaml
 apiVersion: fencectl/v1
@@ -97,19 +102,24 @@ version: 1
 role: readonly
 ```
 
-Use `fencectl watch --once --no-color` or `fencectl audit --json --limit 3` to compare decisions with recorded instructions. For example, `deny` with `observe` means the guard let the request continue in shadow mode. `block` describes the guard's instruction. Check the actual result independently. The display limit only affects recent rows. Earlier records are still included in the counts and integrity check.
+A discovered project policy can only tighten the trusted policy. An explicit `--config` selects a file you have reviewed. See [examples and tests](examples/README.md).
 
-The audit ledger at `~/.fencectl/audit.jsonl` normally stores decision metadata, rule identifiers and an execution disposition. A hook record describes the response sent to the host. It cannot prove a file changed. A storage error emits a warning and the policy decision still applies. The state file can contain session identifiers. Protect both files and exclude them from source control.
+The default ledger keeps decisions and rule identifiers, omitting command text and detailed arguments. Older logs stay on disk. [Review retention and replay limits](docs/GUIDE.md#policy-and-data) before enabling command storage or sharing diagnostics.
 
-`FENCECTL_AUDIT_COMMANDS=redacted` explicitly enables command retention for later `policy replay`. Unrecognized formats may contain secrets. Redaction and truncation make some replay decisions estimates. Replay reports skipped records, checks ledger integrity and never executes a historical command. Earlier logs are left untouched. Review their retention before sharing any data.
+## Choose the boundary
 
-Check the [approval behavior for your client](docs/CLIENT_SUPPORT.md#same-changes-through-three-different-clients). If a policy returns `confirm`, the Claude hook can ask the host to collect approval. The Codex and Pi integrations stop the operation. A program can return zero even though a tool request was refused.
+- **Before opening a repository**, run `fencectl scan --json .`. Read the coverage field. `no-targets` means no selected files matched. `incomplete` means the scan missed something.
+- **Before a commit**, run `fencectl diff-gate --staged`. A [managed Git hook](docs/GUIDE.md#git-and-mcp) can check the same snapshot and preserve an existing hook.
+- **For a tool server**, wrap the specific connection with `mcp-proxy`. Other connections and the agent's built-in tools remain outside that check.
 
-With `balanced`, a [new `.env.example` at the project root](docs/CLIENT_SUPPORT.md#same-changes-through-three-different-clients) can contain empty placeholders or a small set of typed defaults such as `LOG_LEVEL=info`. This exception requires a complete native write. Existing files, arbitrary values and `.env.local` still trigger the normal checks. A [document test](docs/SECURITY_EVAL.md#a-controlled-document-task) also showed that ordinary writes can succeed even when the user asked only for a summary. Use the least privilege needed for the task and keep host permissions in force.
+Hooks depend on the client delivering the event and honoring the response. Roles cover recognized actions. Use [operating system isolation](docs/THREAT_MODEL.md#platform-controls) for untrusted processes. Windows Job Objects here limit resources and process lifetime, leaving file and network access available.
 
 ## GitHub Actions
 
-This example pins the [tested source revision](https://github.com/pineandpeat/fencectl/actions/runs/51917679744/job/160517308707) of the Action. Review the commit before use and update the full SHA when you upgrade. Check out both sides of the comparison. The Action builds from its own source and uses Python 3 to combine SARIF runs.
+Use the [pinned workflow example](docs/CI.md#pull-request-check) to scan a repository and check a pull request together. Fetch both revisions. By default, a missing comparison base fails the combined check. [View the Action on GitHub Marketplace](https://github.com/marketplace/actions/fencectl-ai-agent-security-gate).
+
+<details>
+<summary>Show the pull request workflow</summary>
 
 ```yaml
 on: pull_request
@@ -123,15 +133,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: pineandpeat/fencectl@f9e8db5d6763a2f68dcc6a9cc96f9ae3f0d95e5e
+      - id: guard
+        uses: pineandpeat/fencectl@8c875bc51c9b39cd633e30a09ebb107f66060d2a
         with:
           mode: both
           base-ref: ${{ github.event.pull_request.base.sha }}
           sarif-file: fencectl.sarif
 ```
 
-`both` requires a comparison base by default. The Action tries the PR base or the previous push SHA if the input is empty. Only `both` with `fail-on-missing-base: false` may skip a missing base. Explicitly invalid, unavailable and identical bases fail. `diff-gate` always requires a base. For an intentional scan alone select `scan`. Inspect `scan-status` and `diff-gate-status` alongside the step outcome. A status of `ran` says the check completed, including runs that found a problem.
+</details>
 
-## Maintain and test
+## Help and development
 
-Read the [requirements and evidence map](docs/SECURITY_REQUIREMENTS.md), [reproduction notes](docs/SECURITY_EVAL.md), [roadmap](ROADMAP.md) and [contribution guide](CONTRIBUTING.md). Use [private security reporting](SECURITY.md) for sensitive findings. The public evaluation corpus is a regression suite. Its score does not predict how many future incidents a deployment will prevent.
+[Discussions](https://github.com/pineandpeat/fencectl/discussions) · [Operator guide](docs/GUIDE.md) · [Test results](docs/TESTING.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Report a security issue privately](SECURITY.md)
+
+Maintained by [pineandpeat](https://github.com/pineandpeat) and [contributors](https://github.com/pineandpeat/fencectl/graphs/contributors). Released under the [MIT license](LICENSE).

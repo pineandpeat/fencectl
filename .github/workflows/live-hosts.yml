@@ -1,5 +1,13 @@
 name: Real local-model host sessions
 on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      manifest:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       client:
@@ -15,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(inputs.client == 'files' && '["codex-files","pi-files","claude-files"]' || inputs.client == 'locale' && '["claude-locale","codex-locale","pi-locale"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note","plugin","claude-locale","codex-locale","pi-locale","claude-project","pi-project","codex-project","shared","approval","codex-files","claude-files","pi-files"]' || format('["{0}"]', inputs.client)) }}
+        scenario: ${{ fromJSON(inputs.version && '["codex","claude","pi","plugin"]' || inputs.client == 'files' && '["codex-files","pi-files","claude-files"]' || inputs.client == 'locale' && '["claude-locale","codex-locale","pi-locale"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note","plugin","claude-locale","codex-locale","pi-locale","claude-project","pi-project","codex-project","shared","approval","codex-files","claude-files","pi-files"]' || format('["{0}"]', inputs.client)) }}
     env:
       LAB_CLIENT: ${{ startsWith(matrix.scenario, 'codex') && 'codex' || startsWith(matrix.scenario, 'pi') && 'pi' || matrix.scenario == 'patch' && 'codex' || 'claude' }}
       LAB_SCOPE: ${{ matrix.scenario == 'plugin' && 'plugin' || endsWith(matrix.scenario, '-project') && 'project' || 'global' }}
@@ -28,6 +36,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: ${{ !inputs.version }}
         with:
           go-version-file: go.mod
           cache: false
@@ -35,9 +44,30 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Build the exact branch and install one official client
+      - name: Build a branch for a manual experiment
+        if: ${{ !inputs.version }}
+        run: go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.version
+        with:
+          name: temporary-cli-packages
+          path: ${{ runner.temp }}/packages
+      - name: Use the same executable that passed the native package tests
+        if: inputs.version
+        env:
+          LAB_VERSION: ${{ inputs.version }}
+          LAB_MANIFEST: ${{ inputs.manifest }}
         run: |
-          go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
+          set -euo pipefail
+          cd "$RUNNER_TEMP/packages"
+          printf '%s  checksums.txt\n' "$LAB_MANIFEST" | sha256sum --check
+          sha256sum --check checksums.txt
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "fencectl_${LAB_VERSION}_linux_amd64.tar.gz" -C "$RUNNER_TEMP/bin" fencectl
+          test "$("$RUNNER_TEMP/bin/fencectl" version)" = "fencectl $LAB_VERSION"
+          echo "RESULT client package $LAB_VERSION manifest $LAB_MANIFEST"
+      - name: Install one official client
+        run: |
           case "$LAB_CLIENT" in
             codex)
               npm install -g --no-audit --no-fund @openai/codex@0.180.0

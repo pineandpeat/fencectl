@@ -37,5 +37,15 @@ jobs:
         run: python3 -I tools/lab/check_sources.py bin/fencectl
       - name: Dry run the same build and archive checks used for tags
         run: bash tools/build-archives.sh "0.0.0-lab.${GITHUB_SHA:0:12}" "$RUNNER_TEMP/packages"
-      - name: Validate workflow syntax and embedded shell scripts
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: Validate workflow syntax, embedded shell scripts and the documented consumer
+        run: |
+          set -euo pipefail
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          actionlint
+          python3 - <<'PY'
+          import os, pathlib, re
+          docs = pathlib.Path('docs/CI.md').read_text()
+          example, = re.findall(r'```yaml\n(.*?)```',docs,flags=re.S)
+          (pathlib.Path(os.environ['RUNNER_TEMP']) / 'consumer.yml').write_text(example)
+          PY
+          actionlint "$RUNNER_TEMP/consumer.yml"

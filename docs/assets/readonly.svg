@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="186" viewBox="0 0 640 186" role="img" aria-labelledby="title desc">
+  <title id="title">fencectl check --role readonly</title>
+  <desc id="desc">git status is allowed with exit code 0. touch notes.md is denied with exit code 10 by role/readonly-write-blocked. Neither command runs.</desc>
+  <rect x=".5" y=".5" width="639" height="185" rx="14" fill="#0d1b2a" stroke="#375269"/>
+  <g font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace">
+    <g font-size="19" font-weight="600">
+      <path d="m24 21 7 7-7 7m11 0h9" fill="none" stroke="#72e5c3" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="57" y="35" fill="#f0f7ff">fencectl check <tspan fill="#a7c4dd">--role</tspan> <tspan fill="#80e8cb">readonly</tspan></text>
+    </g>
+    <path d="M1 54h638" stroke="#29425a"/>
+    <path d="M33 55v63m0-37h15m-15 44q0 6 6 6h9M33 118v8" stroke="#557287" stroke-width="1.6" fill="none"/>
+    <g fill="#f3f7fb" font-size="20">
+      <text x="57" y="88">git status</text>
+      <text x="57" y="138">touch notes.md</text>
+    </g>
+    <g font-size="16" font-weight="700">
+      <rect x="371" y="65" width="114" height="32" rx="7" fill="#133f3c"/>
+      <path d="m385 81 4 4 8-9" stroke="#82efd2" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="407" y="87" fill="#82efd2">ALLOW</text>
+      <rect x="371" y="115" width="114" height="32" rx="7" fill="#492a38"/>
+      <path d="m386 126 10 10m0-10-10 10" stroke="#ffacb4" stroke-width="2.5" stroke-linecap="round"/>
+      <text x="407" y="137" fill="#ffacb4">DENY</text>
+    </g>
+    <g font-size="17" fill="#b6c9dc">
+      <text x="519" y="87">exit 0</text>
+      <text x="519" y="137">exit 10</text>
+    </g>
+    <text x="57" y="164" font-size="15" fill="#fcadb8">role/readonly-write-blocked</text>
+  </g>
+</svg>

@@ -1,0 +1,8 @@
+tests:
+  - name: inspect the working tree
+    command: git status
+    expect: allow
+  - name: deny creating a scratch file
+    command: touch notes.md
+    expect: deny
+    expect_rule: role/readonly-write-blocked

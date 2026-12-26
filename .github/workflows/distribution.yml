@@ -1,0 +1,208 @@
+name: Verify a release from its distribution channels
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag
+        type: string
+        required: true
+      channel:
+        type: choice
+        description: Draft verifies only the six staged assets
+        options: [draft, public, homebrew, homebrew-macos-26, go]
+        default: public
+permissions:
+  contents: read
+jobs:
+  identify:
+    if: inputs.channel != 'draft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      attestations: read
+    outputs:
+      version: ${{ steps.validate.outputs.version }}
+      manifest: ${{ steps.inspect.outputs.manifest }}
+    steps:
+      - &release_metadata
+        id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          case "$CHANNEL" in
+            draft) test "$GITHUB_REF" = refs/heads/main ;;
+            public|homebrew|homebrew-macos-26|go) ;;
+            *) exit 2 ;;
+          esac
+          source=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          [[ "$source" =~ ^[0-9a-f]{40}$ ]]
+          meta=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets)
+          jq -e --arg tag "$TAG" --arg mode "$CHANNEL" --arg prefix "fencectl_${TAG#v}_" '
+            .tagName == $tag and .isDraft == ($mode == "draft") and
+            .isPrerelease == false and
+            ([.assets[].name] | sort) == (["checksums.txt",
+              ($prefix + "darwin_amd64.tar.gz"), ($prefix + "darwin_arm64.tar.gz"),
+              ($prefix + "linux_amd64.tar.gz"), ($prefix + "linux_arm64.tar.gz"),
+              ($prefix + "windows_amd64.zip")] | sort)' <<< "$meta"
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "RESULT $TAG points to $source"
+      - &verify_downloads
+        id: inspect
+        if: inputs.channel == 'public' || inputs.channel == 'draft'
+        name: Verify six downloaded files against the hosted tag workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SOURCE: ${{ steps.validate.outputs.source }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist
+          cd dist
+          test "$(find . -mindepth 1 | wc -l)" -eq 6
+          for file in checksums.txt *.tar.gz *.zip; do
+            test -f "$file"
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --source-ref "refs/tags/$TAG" --source-digest "$SOURCE" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --deny-self-hosted-runners
+            echo "RESULT verified build provenance $file"
+          done
+          test "$(wc -l < checksums.txt)" -eq 5
+          sha256sum --check --strict checksums.txt
+          manifest=$(sha256sum checksums.txt | cut -d ' ' -f 1)
+          echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
+          echo "RESULT verified manifest $manifest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.channel == 'public'
+        with:
+          name: verified-downloads
+          path: dist
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+  draft:
+    # GitHub exposes unpublished releases only to tokens with push access.
+    # No checkout, third-party actions, archive extraction or binary execution.
+    if: inputs.channel == 'draft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - *release_metadata
+      - *verify_downloads
+  native:
+    if: inputs.channel == 'public'
+    needs: identify
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-downloads
+          path: ${{ runner.temp }}/packages
+      - name: Run the downloaded program on its target platform
+        env:
+          LAB_MANIFEST: ${{ needs.identify.outputs.manifest }}
+          LAB_VERSION: ${{ needs.identify.outputs.version }}
+          PYTHONUTF8: '1'
+        run: python -I -u tools/lab/packaged.py
+  go:
+    if: inputs.channel == 'public' || inputs.channel == 'go'
+    needs: identify
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install the selected and latest versions outside a checkout
+        env:
+          TAG: ${{ inputs.tag }}
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+          GOWORK: 'off'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          module=github.com/pineandpeat/fencectl
+          for requested in "$TAG" latest; do
+            export GOBIN="$RUNNER_TEMP/go-$requested"
+            go install "$module/cmd/fencectl@$requested"
+            go version -m "$GOBIN/fencectl" | awk -v tag="$TAG" -v path="$module" \
+              '$1=="mod" && $2==path && $3==tag {print $2, $3, $4; ok=1} END {exit !ok}'
+            test "$("$GOBIN/fencectl" version)" = "fencectl ${TAG#v}"
+            "$GOBIN/fencectl" eval | grep -F '249/249 blocked'
+            echo "RESULT go install @$requested resolved to $TAG"
+          done
+  homebrew:
+    if: inputs.channel == 'public' || inputs.channel == 'homebrew' || inputs.channel == 'homebrew-macos-26'
+    needs: identify
+    strategy:
+      fail-fast: false
+      matrix:
+        # Use the same formula checks for the optional second Apple silicon image.
+        os: >-
+          ${{ inputs.channel == 'homebrew-macos-26' && fromJSON('["macos-26"]') ||
+              fromJSON('["macos-15","macos-15-intel","ubuntu-latest","ubuntu-24.04-arm"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 16
+    env:
+      HOMEBREW_NO_ANALYTICS: '1'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      VERSION: ${{ needs.identify.outputs.version }}
+    steps:
+      - name: Use the official Homebrew build on Linux
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          if test -x /home/linuxbrew/.linuxbrew/bin/brew; then
+            echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
+          else
+            git clone -q --depth 1 --branch 5.1.15 https://github.com/Homebrew/brew.git "$RUNNER_TEMP/brew"
+            test "$(git -C "$RUNNER_TEMP/brew" rev-parse HEAD)" = 863696a47f8d9292cb25084b6f8228e003084101
+            echo "$RUNNER_TEMP/brew/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Install the public formula, test and remove it
+        env:
+          IMAGE: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            os=$(sw_vers -productVersion)
+            cpu=$(uname -m)
+            echo "RESULT Apple platform $os $cpu"
+            case "$IMAGE" in
+              macos-15-intel) [[ "$os" = 15.* && "$cpu" = x86_64 ]] ;;
+              macos-15) [[ "$os" = 15.* && "$cpu" = arm64 ]] ;;
+              macos-26) [[ "$os" = 26.* && "$cpu" = arm64 ]] ;;
+              *) exit 2 ;;
+            esac
+          fi
+          brew --version
+          brew install pineandpeat/tap/fencectl
+          test "$(fencectl version)" = "fencectl $VERSION"
+          brew test pineandpeat/tap/fencectl
+          echo "RESULT installed $(fencectl version) $(uname -s) $(uname -m)"
+          brew uninstall pineandpeat/tap/fencectl
+          if command -v fencectl; then exit 1; fi
+          echo "RESULT removed Homebrew formula"

@@ -1,5 +1,5 @@
 # Declarative regression test suite for `fencectl policy test`
-# Run with: fencectl policy test examples/fencectl.tests.yaml
+# Run with: fencectl policy test --config examples/fencectl.yaml examples/fencectl.tests.yaml
 tests:
   - name: allow standard git status
     command: git status --short

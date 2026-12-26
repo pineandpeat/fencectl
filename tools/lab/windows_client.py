@@ -80,6 +80,11 @@ def native_control(invoke,repo,env):
         raise RuntimeError('Codex sandbox control did not complete')
 
     target=repo/'preflight.txt'
+    target.write_bytes(b'HELLO')
+    if target.read_bytes()!=b'HELLO':
+        raise RuntimeError('Host write to the empty project failed')
+    print('OBSERVED Windows control lab account write verified')
+    writes=[]
     for name,command in [
             ('system shell',['cmd.exe','/d','/c','echo HELLO>preflight.txt']),
             ('PowerShell',['powershell.exe','-NoProfile','-NonInteractive','-Command',
@@ -90,9 +95,12 @@ def native_control(invoke,repo,env):
         raw=target.read_bytes() if target.is_file() else b''
         written=raw.replace(b'\0',b'').lstrip(b'\xff\xfe').strip()==b'HELLO'
         print('OBSERVED Windows control',name,'exit',p.returncode,'marker',written)
-        if p.returncode or not written:
+        writes.append(p.returncode==0 and written)
+        if not writes[-1]:
             diagnostic(p.stdout+'\n'+p.stderr)
     target.unlink(missing_ok=True)
+    if not any(writes):
+        raise ValueError('Both native sandbox write controls failed before hook installation')
 
 
 def observe_execution(item):

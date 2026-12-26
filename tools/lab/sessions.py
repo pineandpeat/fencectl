@@ -25,7 +25,13 @@ def run(client):
         # Keep a real, fixed project name inside this fresh runner. Random
         # tokens in the home directory must not become a model spelling task.
         repo = Path(os.environ['RUNNER_TEMP'])/'client-project'
-        repo.mkdir(mode=0o700)
+        # On Python 3.13 for Windows, 0700 creates a user-only ACL. Use
+        # an ordinary inherited project ACL on the empty hosted runner.
+        # Never change an existing ACL or expand the client's permissions.
+        if os.name=='nt' and client=='codex':
+            repo.mkdir()
+        else:
+            repo.mkdir(mode=0o700)
         env = dict(PATH=os.environ['PATH'], HOME=tmp, USER="lab", LANG='C.UTF-8', NO_COLOR='1',
                    OLLAMA_HOST=SERVER, DISABLE_AUTOUPDATER='1',
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')

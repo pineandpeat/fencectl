@@ -11,12 +11,32 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/pineandpeat/fencectl/internal/fsutil"
+	"github.com/pineandpeat/fencectl/internal/strictjson"
 )
+
+// MaxValueBytes bounds a single stored text value, excluding a terminal newline.
+const MaxValueBytes = 64 << 10
+const maxVaultBytes = 16 << 20
+
+var environmentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
+
+func validateBinding(envVar, value string) error {
+	if !environmentName.MatchString(envVar) {
+		return fmt.Errorf("expected a portable environment variable name")
+	}
+	if value == "" || len(value) > MaxValueBytes || !utf8.ValidString(value) || strings.IndexByte(value, 0) >= 0 {
+		return fmt.Errorf("expected nonempty UTF-8 text without NUL, up to 64 KiB")
+	}
+	return nil
+}
 
 // Entry represents a domain-bound credential stored in the local encrypted vault.
 type Entry struct {
@@ -82,14 +102,11 @@ func (v *Vault) Path() string { return v.vaultPath }
 func (v *Vault) Set(name, envVar, value string, allowedHosts []string) error {
 	name = strings.TrimSpace(name)
 	envVar = strings.TrimSpace(envVar)
-	if name == "" {
-		return fmt.Errorf("secret name is required")
+	if name == "" || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return fmt.Errorf("expected a printable secret name")
 	}
-	if envVar == "" || strings.ContainsAny(envVar, "= \t\r\n") {
-		return fmt.Errorf("valid env var name is required")
-	}
-	if value == "" {
-		return fmt.Errorf("secret value must not be empty")
+	if err := validateBinding(envVar, value); err != nil {
+		return err
 	}
 	cleanHosts, err := normalizeHostPatterns(allowedHosts)
 	if err != nil {
@@ -128,7 +145,7 @@ func (v *Vault) List() ([]EntryMeta, error) {
 	}
 	defer unlock()
 
-	if _, err := os.Stat(v.vaultPath); os.IsNotExist(err) {
+	if _, err := os.Lstat(v.vaultPath); os.IsNotExist(err) {
 		return nil, nil
 	}
 	key, err := v.loadExistingKey()
@@ -164,7 +181,7 @@ func (v *Vault) Remove(name string) (bool, error) {
 	}
 	defer unlock()
 
-	if _, err := os.Stat(v.vaultPath); os.IsNotExist(err) {
+	if _, err := os.Lstat(v.vaultPath); os.IsNotExist(err) {
 		return false, nil
 	}
 	key, err := v.loadExistingKey()
@@ -194,7 +211,7 @@ func (v *Vault) LoadEntries(names []string) ([]Entry, error) {
 	}
 	defer unlock()
 
-	if _, err := os.Stat(v.vaultPath); os.IsNotExist(err) {
+	if _, err := os.Lstat(v.vaultPath); os.IsNotExist(err) {
 		if len(names) > 0 {
 			return nil, fmt.Errorf("secret vault %q does not exist (run `fencectl secret set` first)", v.vaultPath)
 		}
@@ -248,31 +265,17 @@ func (v *Vault) loadOrCreateKey() ([]byte, error) {
 		return nil, fmt.Errorf("generate vault key: %w", err)
 	}
 	encoded := base64.StdEncoding.EncodeToString(key) + "\n"
-	f, err := os.OpenFile(v.keyPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
+	if err := fsutil.WriteNew(v.keyPath, []byte(encoded), 0600); err != nil {
 		if os.IsExist(err) {
 			return v.loadExistingKey()
 		}
 		return nil, fmt.Errorf("create vault key: %w", err)
 	}
-	if _, err := f.WriteString(encoded); err != nil {
-		_ = f.Close()
-		_ = os.Remove(v.keyPath)
-		return nil, err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(v.keyPath)
-		return nil, err
-	}
-	if err := f.Close(); err != nil {
-		return nil, err
-	}
 	return key, nil
 }
 
 func (v *Vault) loadExistingKey() ([]byte, error) {
-	raw, err := os.ReadFile(v.keyPath)
+	raw, err := fsutil.ReadRegular(v.keyPath, 4096)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +287,7 @@ func (v *Vault) loadExistingKey() ([]byte, error) {
 }
 
 func (v *Vault) loadUnlocked(key []byte) (*vaultPlaintext, error) {
-	raw, err := os.ReadFile(v.vaultPath)
+	raw, err := fsutil.ReadRegular(v.vaultPath, maxVaultBytes)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return &vaultPlaintext{Version: 1, Entries: make(map[string]Entry)}, nil
@@ -292,14 +295,15 @@ func (v *Vault) loadUnlocked(key []byte) (*vaultPlaintext, error) {
 		return nil, fmt.Errorf("read secret vault: %w", err)
 	}
 	var env encryptedEnvelope
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return nil, fmt.Errorf("corrupt secret vault envelope (fail-closed): %w", err)
+	obj, err := strictjson.Decode(raw)
+	if err != nil || len(obj) != 4 || obj["version"] == nil || obj["alg"] == nil || obj["nonce"] == nil || obj["ciphertext"] == nil || json.Unmarshal(raw, &env) != nil {
+		return nil, fmt.Errorf("corrupt or ambiguous secret vault envelope, refusing to overwrite")
 	}
 	if env.Version != 1 {
 		return nil, fmt.Errorf("unsupported secret vault version %d", env.Version)
 	}
 	if env.Alg != "AES-256-GCM" {
-		return nil, fmt.Errorf("unsupported secret vault algorithm %q", env.Alg)
+		return nil, fmt.Errorf("unsupported secret vault algorithm")
 	}
 	nonce, err := base64.StdEncoding.DecodeString(env.Nonce)
 	if err != nil {
@@ -332,7 +336,7 @@ func (v *Vault) loadUnlocked(key []byte) (*vaultPlaintext, error) {
 		return nil, fmt.Errorf("unsupported secret vault payload version %d", data.Version)
 	}
 	if data.Entries == nil {
-		data.Entries = make(map[string]Entry)
+		return nil, fmt.Errorf("incomplete vault entries, refusing to overwrite")
 	}
 	return &data, nil
 }
@@ -364,6 +368,9 @@ func (v *Vault) saveUnlocked(key []byte, data *vaultPlaintext) error {
 	encoded, err := json.MarshalIndent(env, "", "  ")
 	if err != nil {
 		return err
+	}
+	if len(encoded)+1 > maxVaultBytes {
+		return fmt.Errorf("encrypted vault exceeds 16 MiB, refusing to overwrite")
 	}
 	return fsutil.AtomicWriteFile(v.vaultPath, append(encoded, '\n'), 0o600)
 }

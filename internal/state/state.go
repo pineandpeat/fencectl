@@ -34,6 +34,8 @@ type SessionState struct {
 	RecentWrites []time.Time `json:"recent_writes,omitempty"`
 }
 
+const maxStateBytes = 32 << 20
+
 // StoreData is the JSON schema persisted in ~/.fencectl/state.json.
 type StoreData struct {
 	Version  int                      `json:"version"`
@@ -304,7 +306,7 @@ func (s *Store) ActiveAlerts(now time.Time) ([]SessionState, error) {
 }
 
 func (s *Store) loadUnlocked() (*StoreData, error) {
-	raw, err := os.ReadFile(s.path)
+	raw, err := fsutil.ReadRegular(s.path, maxStateBytes)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return &StoreData{Version: 1, Sessions: make(map[string]*SessionState)}, nil
@@ -315,18 +317,21 @@ func (s *Store) loadUnlocked() (*StoreData, error) {
 	// complete supported state, including unambiguous keys and session IDs.
 	obj, err := strictjson.Decode(raw)
 	var data StoreData
-	if err != nil || len(obj) != 2 || obj["version"] == nil || obj["sessions"] == nil ||
+	sessions, ok := obj["sessions"].(map[string]any)
+	if err != nil || len(obj) != 2 || obj["version"] == nil || !ok ||
 		json.Unmarshal(raw, &data) != nil || data.Version != 1 || data.Sessions == nil {
 		return nil, fmt.Errorf("invalid or unsupported session state at %q; refusing to overwrite", s.path)
 	}
-	sessions := obj["sessions"].(map[string]any) // the typed decode has established a non-null object
 	for id, session := range data.Sessions {
-		if session == nil || strings.TrimSpace(id) == "" || id != session.SessionID {
+		fields, ok := sessions[id].(map[string]any)
+		if session == nil || !ok || fields["locked"] == nil || strings.TrimSpace(id) == "" || id != session.SessionID {
 			return nil, fmt.Errorf("inconsistent session identity at %q; refusing to overwrite", s.path)
 		}
 		// encoding/json also accepts upper-case aliases for lower-case tags.
-		for key := range sessions[id].(map[string]any) {
-			if strings.ToLower(key) != key {
+		for key := range fields {
+			switch key {
+			case "session_id", "locked", "locked_at", "lock_reason", "recent_denies", "tainted_until", "tainted_by", "recent_writes":
+			default:
 				return nil, fmt.Errorf("noncanonical session field at %q; refusing to overwrite", s.path)
 			}
 		}
@@ -342,6 +347,9 @@ func (s *Store) saveUnlocked(data *StoreData) error {
 	b, err := json.Marshal(data)
 	if err != nil {
 		return err
+	}
+	if len(b)+1 > maxStateBytes {
+		return fmt.Errorf("session state exceeds 32 MiB, refusing to overwrite")
 	}
 	return fsutil.AtomicWriteFile(s.path, append(b, '\n'), 0o600)
 }

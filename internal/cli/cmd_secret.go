@@ -44,10 +44,15 @@ func runSecret(args []string) int {
 		}
 		val := *value
 		if *valueStdin || val == "" {
-			raw, err := io.ReadAll(os.Stdin)
+			// Permit a text value followed by CRLF without buffering an unbounded stream.
+			raw, err := io.ReadAll(io.LimitReader(os.Stdin, secretbroker.MaxValueBytes+3))
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "read secret from stdin: %v\n", err)
 				return 2
+			}
+			if len(raw) > secretbroker.MaxValueBytes+2 {
+				fmt.Fprintln(os.Stderr, "secret input exceeds 64 KiB plus newline")
+				return 1
 			}
 			val = strings.TrimRight(string(raw), "\r\n")
 		}

@@ -35,8 +35,8 @@ func NewSession(entries []Entry) (*Session, error) {
 	var replacements []replacement
 	for _, e := range entries {
 		key := strings.ToUpper(strings.TrimSpace(e.EnvVar))
-		if key == "" || e.Value == "" {
-			return nil, fmt.Errorf("missing broker environment name or value")
+		if err := validateBinding(e.EnvVar, e.Value); err != nil {
+			return nil, err
 		}
 		if seen[key] {
 			return nil, fmt.Errorf("multiple selected secrets use the same environment variable %q", e.EnvVar)

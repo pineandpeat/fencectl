@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -181,5 +182,48 @@ func TestRejectRepeatedProxyStart(t *testing.T) {
 	}
 	if ep.listener.Addr().String() != addr {
 		t.Error("lost existing listener")
+	}
+}
+
+func TestConnectTLSClientAndClosedLifecycle(t *testing.T) {
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "tls "+r.URL.Path)
+	}))
+	defer origin.Close()
+	ep := &EgressProxy{AllowedHosts: []string{"127.0.0.1"}, AllowPrivate: true}
+	addr, err := ep.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ep.Close()
+	tr := origin.Client().Transport.(*http.Transport).Clone()
+	tr.Proxy = http.ProxyURL(&url.URL{Scheme: "http", Host: addr})
+	defer tr.CloseIdleConnections()
+	cli := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+	resp, err := cli.Get(origin.URL + "/ready")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != 200 || string(body) != "tls /ready" {
+		t.Fatalf("%s %q %v", resp.Status, body, err)
+	}
+	if err := ep.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ep.Start(); err == nil {
+		t.Fatal("unexpected restart")
+	}
+	c, d := net.Pipe()
+	defer c.Close()
+	defer d.Close()
+	if ep.registerTunnel(c, d) {
+		t.Fatal("registered after close")
+	}
+	w := httptest.NewRecorder()
+	ep.ServeHTTP(w, httptest.NewRequest("GET", origin.URL, nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("closed status %d", w.Code)
 	}
 }

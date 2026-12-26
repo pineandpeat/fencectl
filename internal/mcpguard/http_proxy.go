@@ -191,7 +191,12 @@ func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var reqBody []byte
 	if r.Body != nil {
 		var err error
-		reqBody, err = io.ReadAll(io.LimitReader(r.Body, 16*1024*1024))
+		const maxRequestBytes = 16 << 20
+		reqBody, err = io.ReadAll(io.LimitReader(r.Body, maxRequestBytes+1))
+		if len(reqBody) > maxRequestBytes {
+			http.Error(w, "fencectl: request exceeds MCP limit", http.StatusRequestEntityTooLarge)
+			return
+		}
 		if err != nil {
 			http.Error(w, "fencectl: failed reading request body", http.StatusBadRequest)
 			return
@@ -238,13 +243,15 @@ func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Fail closed if upstream still returned an opaque non-identity Content-Encoding (e.g. br/zstd)
 	// that Go's Transport did not decompress, preventing compressed bypass of response inspection.
-	if ce := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))); ce != "" && ce != "identity" {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","error":{"code":-32008,"message":"fencectl blocked compressed MCP response with unsupported Content-Encoding"}}`))
-		return
-	}
+	for _, encoding := range resp.Header.Values("Content-Encoding") {
+		if ce := strings.ToLower(strings.TrimSpace(encoding)); ce != "" && ce != "identity" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","error":{"code":-32008,"message":"fencectl blocked compressed MCP response with unsupported Content-Encoding"}}`))
+			return
+		}
 
+	}
 	// 3. Inspect OAuth WWW-Authenticate & Location headers for CVE-2025-6514 / CVE-2026-51994
 	for _, hdr := range []string{"WWW-Authenticate", "Location"} {
 		for _, val := range resp.Header.Values(hdr) {
@@ -305,6 +312,13 @@ func (hp *HTTPProxy) streamSSE(w http.ResponseWriter, resp *http.Response) {
 
 	flusher, _ := w.(http.Flusher)
 	sc := bufio.NewScanner(resp.Body)
+	// Bound the assembled event, including metadata and line separators.
+	// An overlong event terminates the stream after the last complete event.
+	maxBytes := hp.Proxy.MaxResponseBytes
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxResponseBytes
+	}
+	eventBytes := 0
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	sc.Split(scanSSELines)
 
@@ -351,12 +365,17 @@ func (hp *HTTPProxy) streamSSE(w http.ResponseWriter, resp *http.Response) {
 		line := sc.Text()
 		if line == "" {
 			flushEvent()
+			eventBytes = 0
 			continue
 		}
 		if strings.HasPrefix(line, ":") {
 			// SSE comment / keepalive
 			continue
 		}
+		if len(line) >= maxBytes-eventBytes {
+			return
+		}
+		eventBytes += len(line) + 1
 		if strings.HasPrefix(line, "data:") {
 			val := strings.TrimPrefix(line, "data:")
 			if strings.HasPrefix(val, " ") {
@@ -367,7 +386,7 @@ func (hp *HTTPProxy) streamSSE(w http.ResponseWriter, resp *http.Response) {
 		}
 		eventMeta = append(eventMeta, line)
 	}
-	flushEvent()
+	// WHATWG SSE discards pending data on EOF, including read errors.
 }
 
 // scanSSELines splits on CRLF, LF, or bare CR per the WHATWG Server-Sent Events specification.

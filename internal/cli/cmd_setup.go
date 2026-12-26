@@ -102,10 +102,13 @@ func runDoctor(args []string) int {
 	verifyHooks := fs.Bool("verify", false, "run in-process protocol examples only for Claude Code and Codex CLI (PreToolUse Bash + apply_patch)")
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	asJSON := fs.Bool("json", false, "emit JSON output")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return 2
 	}
-
+	if info, err := os.Stat(*dir); err != nil || !info.IsDir() {
+		fmt.Fprintln(os.Stderr, "doctor requires an existing workspace directory")
+		return 2
+	}
 	if *verifyHooks {
 		if *deep {
 			fmt.Fprintln(os.Stderr, "choose either --deep or --verify")
@@ -140,7 +143,10 @@ func runDoctor(args []string) int {
 		}
 
 		fmt.Printf("fencectl Deep Host Security Audit\n")
-		fmt.Printf("  File heuristic : %d/100 (Grade %s)\n", rep.Score, rep.Grade)
+		fmt.Printf("  Profile files  : %s (%d inspected)\n", rep.Coverage, rep.ConfigsAudited)
+		if rep.Coverage == "complete" {
+			fmt.Printf("  File heuristic : %d/100 (Grade %s)\n", rep.Score, rep.Grade)
+		}
 		fmt.Printf("  Agents         : %d on PATH, %d configured (runtime unverified)\n", rep.DetectedCount, rep.ConfiguredCount)
 		fmt.Printf("  Skipped        : %d\n", len(rep.Skipped))
 		fmt.Printf("  Global Configs : %d audited\n", rep.ConfigsAudited)

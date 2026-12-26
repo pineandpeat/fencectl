@@ -47,11 +47,13 @@ var hijackEnvKeys = map[string]bool{
 //   - API BaseURL / Proxy / LD_PRELOAD env hijacking
 //   - Unpinned `npx -y` MCP servers or untrusted remote MCP endpoints
 func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.Finding {
-	findings, _ := scanJSONConfig(file, content, engine)
+	findings, _ := InspectJSONConfig(file, content, engine)
 	return findings
 }
 
-func scanJSONConfig(file, content string, engine *policy.Engine) ([]policy.Finding, bool) {
+// InspectJSONConfig reports whether the input could be structurally inspected.
+// Text heuristics can still return useful findings on an incomplete file.
+func InspectJSONConfig(file, content string, engine *policy.Engine) ([]policy.Finding, bool) {
 	var findings []policy.Finding
 	input := content
 	if strings.HasSuffix(file, ".jsonc") || strings.HasSuffix(file, ".code-workspace") || strings.HasPrefix(file, ".vscode/") || strings.HasPrefix(file, ".cursor/") {
@@ -124,7 +126,7 @@ func scanJSONConfig(file, content string, engine *policy.Engine) ([]policy.Findi
 
 	// 2. Inspect `hooks` blocks across Claude / Codex / Gemini / Cursor / Antigravity
 	var hookGroups []map[string]any
-	if file == ".agents/hooks.json" || file == ".gemini/config/hooks.json" {
+	if strings.TrimPrefix(file, "~/") == ".agents/hooks.json" || strings.TrimPrefix(file, "~/") == ".gemini/config/hooks.json" {
 		for _, k := range sortedMapKeys(root) {
 			if group, ok := root[k].(map[string]any); ok {
 				hookGroups = append(hookGroups, group)

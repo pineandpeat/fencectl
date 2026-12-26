@@ -9,6 +9,7 @@ import (
 	"github.com/pineandpeat/fencectl/internal/audit"
 	"github.com/pineandpeat/fencectl/internal/policy"
 	"github.com/pineandpeat/fencectl/internal/state"
+	"github.com/pineandpeat/fencectl/internal/strictjson"
 )
 
 // GenericEvent accepts the union of JSON hook schemas emitted by Claude Code,
@@ -105,6 +106,10 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 	raw, err := io.ReadAll(io.LimitReader(r, maxPayload+1))
 	if err != nil || len(raw) > maxPayload {
 		return reject("event unreadable or larger than 8 MiB")
+	}
+	// Do not let the JSON decoder silently select the last of two commands.
+	if _, err := strictjson.Decode(raw); err != nil {
+		return reject("ambiguous or invalid JSON event")
 	}
 	var ev GenericEvent
 	if json.Unmarshal(raw, &ev) != nil {

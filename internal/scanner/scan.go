@@ -165,7 +165,7 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 			report.Findings = append(report.Findings, ScanPromptInjection(relSlash, text)...)
 			report.Findings = append(report.Findings, ScanAgentFileSecrets(relSlash, text)...)
 		case targetJSONConfig:
-			findings, ok := scanJSONConfig(relSlash, text, engine)
+			findings, ok := InspectJSONConfig(relSlash, text, engine)
 			complete = ok
 			report.Findings = append(report.Findings, findings...)
 			report.Findings = append(report.Findings, ScanPromptInjection(relSlash, text)...)

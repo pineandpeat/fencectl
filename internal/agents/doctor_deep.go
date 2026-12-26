@@ -11,8 +11,9 @@ import (
 	"github.com/pineandpeat/fencectl/internal/scanner"
 )
 
-// DeepAuditReport summarizes the host-wide AI coding agent security posture.
+// DeepAuditReport records inspection of selected files in the user profile.
 type DeepAuditReport struct {
+	Coverage        string           `json:"coverage"`
 	HomeDir         string           `json:"home_dir"`
 	ProjectDir      string           `json:"project_dir"`
 	Agents          []AgentInfo      `json:"agents"`
@@ -27,8 +28,8 @@ type DeepAuditReport struct {
 	Recommendations []string         `json:"recommendations,omitempty"`
 }
 
-// RunDeepAudit inspects both the workspace and user-home global AI agent configurations
-// across all 12 ecosystems, scoring the overall security posture from 0 to 100.
+// RunDeepAudit inventories project and global hook configuration. Only the
+// selected user profile files are scanned and contribute to its file score.
 func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditReport {
 	if homeDir == "" {
 		homeDir, _ = os.UserHomeDir()
@@ -77,36 +78,23 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 		{".config/opencode/opencode.json", "json"},
 		{".t3/userdata/settings.json", "json"},
 		{".grok/settings.json", "json"},
+		{".grok/config.toml", "toml"},
+		{".pi/agent/settings.json", "json"},
 		{".pi/agent/extensions", "tsdir"},
 	}
 
 	for _, tgt := range globalTargets {
-		full := filepath.Join(homeDir, tgt.rel)
-		for _, s := range catalog {
-			if s.project == "" {
-				continue
-			}
-			relative := s.project
-			if s.global != "" {
-				relative = s.global
-			}
-			if tgt.kind == "tsdir" {
-				relative = filepath.ToSlash(filepath.Dir(relative))
-			}
-			if relative == tgt.rel {
-				effective, e := s.path(homeDir, true)
-				if e != nil {
-					full = ""
-				} else if tgt.kind == "tsdir" {
-					full = filepath.Dir(effective)
-				} else {
-					full = effective
-				}
-				break
-			}
+		full, pathErr := globalFile(homeDir, tgt.rel)
+		label := tgt.rel
+		if pathErr == nil && full != filepath.Join(homeDir, filepath.FromSlash(tgt.rel)) {
+			label = filepath.ToSlash(full)
 		}
-		skipped := func() { rep.Skipped = append(rep.Skipped, tgt.rel) }
-		if full == "" {
+		display := "~/" + tgt.rel
+		if label != tgt.rel {
+			display = label
+		}
+		skipped := func() { rep.Skipped = append(rep.Skipped, label) }
+		if pathErr != nil || homeDir == "" {
 			skipped()
 			continue
 		}
@@ -130,7 +118,7 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 					continue
 				}
 				rep.ConfigsAudited++
-				display := "~/" + filepath.ToSlash(filepath.Join(tgt.rel, ent.Name()))
+				display := display + "/" + ent.Name()
 				// Skip fencectl's own thin guard extension
 				if ent.Name() == "fencectl-guard.ts" && ownedPi(raw) != "" {
 					continue
@@ -155,7 +143,6 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 		rawBytes := f.data
 		rep.ConfigsAudited++
 		text := string(rawBytes)
-		display := "~/" + tgt.rel
 
 		// 1. Plaintext secret check in global agent configs (never prints the secret itself)
 		if res := redact.Text(text); res.Total > 0 {
@@ -179,13 +166,18 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 
 		// 3. Config-specific security checks (BASE_URL hijacks, approval bypass, unpinned npx MCP, external MCP)
 		if tgt.kind == "json" {
-			rep.Findings = append(rep.Findings, scanner.ScanAgentJSONConfig(display, text, engine)...)
+			findings, complete := scanner.InspectJSONConfig(display, text, engine)
+			rep.Findings = append(rep.Findings, findings...)
+			if !complete {
+				rep.ConfigsAudited--
+				skipped()
+			}
 		} else {
 			rep.Findings = append(rep.Findings, scanner.ScanRawTOMLOrYAMLConfig(display, text)...)
 		}
 	}
 
-	// Calculate 0-100 posture score
+	// Omit a letter grade for an empty or incomplete inspection.
 	score := 100
 	if len(rep.Skipped) > 0 {
 		rep.Recommendations = append(rep.Recommendations, "Incomplete inspection. Resolve skipped paths before relying on the results.")
@@ -207,8 +199,18 @@ func RunDeepAudit(homeDir, projectDir string, engine *policy.Engine) *DeepAuditR
 	}
 
 	rep.Findings = policy.PublicFindings(rep.Findings)
-	rep.Score = score
-	rep.Grade = scoreToGrade(score)
+	rep.Grade = "unrated"
+	switch {
+	case len(rep.Skipped) != 0:
+		rep.Coverage = "incomplete"
+	case rep.ConfigsAudited == 0:
+		rep.Coverage = "no-targets"
+		rep.Recommendations = append(rep.Recommendations, "No supported global config files found. Check the selected profile.")
+	default:
+		rep.Coverage = "complete"
+		rep.Score = score
+		rep.Grade = scoreToGrade(score)
+	}
 
 	if len(rep.Findings) > 0 {
 		rep.Recommendations = append(rep.Recommendations, "Review findings above and wrap third-party MCP servers with `fencectl mcp-proxy --redact`.")

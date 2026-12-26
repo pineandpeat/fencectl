@@ -404,7 +404,13 @@ func runHook(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: fencectl hook <claude|codex|gemini|antigravity|cursor|pi|opencode|generic> [--profile strict] [--workspace dir] [--stateless]")
 		return 2
 	}
-	agent := args[0]
+	agent := strings.ToLower(strings.TrimSpace(args[0]))
+	switch agent {
+	case "claude", "codex", "gemini", "antigravity", "cursor", "pi", "opencode", "generic":
+	default:
+		fmt.Fprintln(os.Stderr, "unknown hook format")
+		return 2
+	}
 	fs := flag.NewFlagSet("hook", flag.ContinueOnError)
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
@@ -413,8 +419,8 @@ func runHook(args []string) int {
 	statePath := fs.String("state", "", "override path to stateful defense store")
 	stateless := fs.Bool("stateless", false, "disable cross-step circuit-breaker and secret taint tracking")
 	shadow := fs.Bool("shadow", false, "observe-only shadow mode (audit findings to ledger without blocking tool execution)")
-	if err := fs.Parse(args[1:]); err != nil {
-		return 2
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+		return hook.ConfigurationError(agent, os.Stdout, os.Stderr, *shadow)
 	}
 	engine, ledger, err := loadRuntimeWithRole(*cfgPath, *workspace, *profile, *role)
 	if err != nil {

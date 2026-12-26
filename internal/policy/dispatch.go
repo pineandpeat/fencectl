@@ -30,7 +30,8 @@ func Resolve(action Action, canAsk, shadow bool) Disposition {
 
 // ForOutput returns a copy, keeping the original decision available to policy code.
 func (d Decision) ForOutput() Decision {
-	d.Command = redact.Text(d.Command).Text
+	// A redactor cannot recognize every token format. Do not echo the input.
+	d.Command = ""
 	d.Findings = PublicFindings(d.Findings)
 	return d
 }

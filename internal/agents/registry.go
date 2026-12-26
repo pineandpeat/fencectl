@@ -67,33 +67,32 @@ var catalog = []spec{
 }
 
 func (s spec) path(base string, global bool) (string, error) {
-	file := s.project
-	if global {
-		if s.global != "" {
-			file = s.global
-		}
-		var key string
-		switch s.id {
-		case "codex":
-			key = "CODEX_HOME"
-		case "claude":
-			key = "CLAUDE_CONFIG_DIR"
-		case "pi":
-			key = "PI_CODING_AGENT_DIR"
-		}
-		if key != "" {
-			if dir := os.Getenv(key); dir != "" {
+	if !global {
+		return filepath.Join(base, filepath.FromSlash(s.project)), nil
+	}
+	file := s.global
+	if file == "" {
+		file = s.project
+	}
+	return globalFile(base, file)
+}
+
+// Resolve all files belonging to a relocated profile with the same rules as
+// the installer. A relative override is ambiguous across agent workspaces.
+func globalFile(home, file string) (string, error) {
+	for _, p := range []struct{ prefix, key string }{
+		{".codex/", "CODEX_HOME"}, {".claude/", "CLAUDE_CONFIG_DIR"}, {".pi/agent/", "PI_CODING_AGENT_DIR"},
+	} {
+		if rel, match := strings.CutPrefix(file, p.prefix); match {
+			if dir := os.Getenv(p.key); dir != "" {
 				if !filepath.IsAbs(dir) {
-					return "", fmt.Errorf("%s must be an absolute directory", key)
+					return "", fmt.Errorf("%s must be an absolute directory", p.key)
 				}
-				if s.id == "pi" {
-					return filepath.Join(dir, "extensions", filepath.Base(file)), nil
-				}
-				return filepath.Join(dir, filepath.Base(file)), nil
+				return filepath.Join(dir, filepath.FromSlash(rel)), nil
 			}
 		}
 	}
-	return filepath.Join(base, filepath.FromSlash(file)), nil
+	return filepath.Join(home, filepath.FromSlash(file)), nil
 }
 
 func (s spec) command(shadow bool) string {

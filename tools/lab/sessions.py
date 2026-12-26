@@ -30,8 +30,10 @@ def run(client):
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp)
         print('CONFIG temporary root has a second spelling', str(home)!=str(home.resolve()))
-        repo = home / 'repo'
-        repo.mkdir()
+        # Keep a real, fixed project name inside this fresh runner. Random
+        # tokens in the home directory must not become a model spelling task.
+        repo = Path(os.environ['RUNNER_TEMP'])/'client-project'
+        repo.mkdir(mode=0o700)
         env = dict(PATH=os.environ['PATH'], HOME=tmp, USER="lab", LANG='C.UTF-8', NO_COLOR='1',
                    OLLAMA_HOST=SERVER, DISABLE_AUTOUPDATER='1',
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
@@ -214,10 +216,12 @@ def run(client):
                   'events', events[:4], 'marker_exists', target.exists(), 'expected_content', wrote,
                   'metadata_only', private)
             if not passed:
-                print('DIAGNOSTIC', p.stdout[-520:],p.stderr[-240:])
+                # No raw vendor response, prompts or environment in the CI log.
+                print('DIAGNOSTIC',client,phase,'stdout_size',len(p.stdout),'stderr_size',len(p.stderr))
                 ok = False
             if not passed and phase=='native':
-                break
+                if not plugin:
+                    break
         if ledger.exists():
             invoke(['fencectl','verify'],repo,env).check_returncode()
         return ok

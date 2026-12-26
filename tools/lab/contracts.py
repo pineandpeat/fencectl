@@ -415,6 +415,55 @@ class Contracts(unittest.TestCase):
         self.assertEqual(ledger.read_bytes(),broken)
         self.assertNotEqual(self.call('verify',want=None).returncode,0)
 
+    def test_host_required_fields_and_alias_conflicts(self):
+        missing=[
+            ('claude',{'tool_name':'Read','tool_input':{}}),
+            ('claude',{'tool_name':'Write','tool_input':{'file_path':'  '}}),
+            ('claude',{'tool_name':'Edit','tool_input':{'file_path':False}}),
+            ('claude',{'tool_name':'WebFetch','tool_input':{}}),
+            ('pi',{'toolName':'write','input':{'content':'HELLO'}}),
+            ('pi',{'toolName':'read','input':{'path':None}}),
+            ('codex',{'tool_name':'Bash','tool_input':{'command':'git status'},
+                      'arguments':{'command':'git diff'}}),
+            ('codex',{'tool_name':'Bash','toolName':'other','tool_input':{'command':'git status'}}),
+            ('codex',{'tool_name':'Bash','Tool_Name':'Bash','tool_input':{'command':'git status'}}),
+        ]
+        for client,event in missing:
+            with self.subTest(client=client,event=event):
+                payload=json.dumps(event)
+                p=self.call('hook',client,stdin=payload,want=2 if client=='codex' else 0)
+                if client=='claude':
+                    self.assertEqual(json.loads(p.stdout)['hookSpecificOutput']['permissionDecision'],'deny')
+                elif client=='pi':
+                    self.assertTrue(json.loads(p.stdout)['block'])
+                self.call('hook',client,'--shadow',stdin=payload)
+
+    def test_replay_rejects_damage_and_omits_external_source_labels(self):
+        log=self.home/'.fencectl/audit.jsonl'
+        self.env['FENCECTL_AUDIT_COMMANDS']='redacted'
+        self.call('check','--audit','git status')
+        self.call('verify')
+        self.call('policy','replay','--json')
+        entry=json.loads(log.read_text())
+        entry['source']=MARKER
+        log.write_text(json.dumps(entry)+'\n')
+        p=self.call('policy','replay','--json',want=1)
+        self.assertNotIn(MARKER,p.stdout+p.stderr)
+
+    def test_help_explains_live_limits(self):
+        doc=self.call('help').stdout
+        for field in ('--live','--dry-run','protocol only','process limits only'):
+            self.assertIn(field,doc)
+        self.assertNotIn('12 AI ecosystems',doc)
+
+    def test_distributed_claude_configs_match_project_install(self):
+        self.call('install','claude')
+        want=json.loads((self.project/'.claude/settings.json').read_text())['hooks']
+        src=pathlib.Path(__file__).resolve().parents[2]
+        shipped=json.loads((src/'adapters/claude-plugin/marketplace.json').read_text())
+        self.assertEqual(shipped['plugins'][0]['hooks'],want)
+        self.assertEqual(json.loads((src/'plugins/fencectl-guard/hooks/hooks.json').read_text())['hooks'],want)
+
     def test_live_requires_new_matching_receipts_and_file_evidence(self):
         # This exercises the verifier contract. Only the separate host jobs
         # actually launch a client or count as host compatibility evidence.

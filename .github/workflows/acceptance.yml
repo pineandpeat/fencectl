@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/acceptance.yml'
       - 'internal/**'
+      - 'adapters/**'
+      - 'plugins/**'
       - 'cmd/**'
       - 'go.*'
       - 'action.yml'
@@ -17,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest]
+        os: [ubuntu-latest, macos-15, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 14
     steps:

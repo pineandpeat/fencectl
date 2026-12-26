@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/public-clients.yml','tools/lab/vendor_release.py','tools/lab/baseline.py','tools/lab/aider_live.py']
+    paths: ['.github/workflows/public-clients.yml','tools/lab/vendor_release.py','tools/lab/baseline.py','tools/lab/real_comparison.py','tools/lab/aider_live.py']
 permissions:
   contents: read
 jobs:
@@ -32,7 +32,9 @@ jobs:
           code --user-data-dir "$PWD/legacy-user" --extensions-dir "$PWD/legacy-ext" --list-extensions --show-versions | grep -i roo
   controls:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 48
+    env:
+      LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,13 +43,28 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Build fencectl and verify the official release binaries
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/checkout@v4
+        with:
+          ref: a61de9032f288643b5616f08941aca66bf066f9a
+          path: .baseline
+          persist-credentials: false
+      - name: Build both revisions and verify the official release binaries
         run: |
           go build -o "$RUNNER_TEMP/fencectl" ./cmd/fencectl
+          (cd .baseline && go build -o "$RUNNER_TEMP/v131" ./cmd/fencectl)
           python3 -u tools/lab/vendor_release.py dcg
           python3 -u tools/lab/vendor_release.py openmoat
       - name: Same host and identical stdin, without executing fixture commands
         run: python3 -u tools/lab/baseline.py
+      - name: Compare real Claude Code Write calls in independent profiles
+        run: |
+          npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.358
+          bash tools/lab/ollama.sh install
+          bash tools/lab/ollama.sh model
+          bash tools/lab/ollama.sh run real_comparison.py
   aider:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[aider]')
     runs-on: ubuntu-latest

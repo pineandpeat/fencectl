@@ -62,7 +62,7 @@ elif zipfile.is_zipfile(out):
 else:
     out.rename(exe)
 exe.chmod(0o700)
-docs = ['guard','init','check'] if project=='openmoat' else ['test','install']
+docs = ['guard','init','uninstall'] if project=='openmoat' else ['install','uninstall']
 for arg in [['--version'], *[[entry,'--help'] for entry in docs]]:
     result=subprocess.run([str(exe),*arg],cwd=dest,text=True,input='',capture_output=True,timeout=25)
     print('PROBE',project,arg,result.returncode,(result.stdout+result.stderr)[:2200])

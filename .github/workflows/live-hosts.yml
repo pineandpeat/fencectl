@@ -7,9 +7,6 @@ on:
         description: Choose a client
         options: [all, claude, pi, codex, patch, note]
         default: all
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: ['.github/workflows/live-hosts.yml', 'tools/lab/sessions.py', 'tools/lab/session_proof.py', 'tools/lab/task_note.py', 'tools/lab/ollama.sh', 'tools/lab/codex_review.py']
 permissions:
   contents: read
 jobs:
@@ -18,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(github.event_name == 'push' && '["note"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note"]' || format('["{0}"]', inputs.client)) }}
+        scenario: ${{ fromJSON(inputs.client == 'all' && '["codex","claude","pi","patch","note"]' || format('["{0}"]', inputs.client)) }}
     env:
       LAB_CLIENT: ${{ matrix.scenario == 'patch' && 'codex' || matrix.scenario == 'note' && 'claude' || matrix.scenario }}
       LAB_TASK: ${{ matrix.scenario == 'patch' && 'patch' || 'upgrade' }}

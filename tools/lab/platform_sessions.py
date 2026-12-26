@@ -1,4 +1,4 @@
-"""Official Pi CLI and a loopback-only Ollama server on a fresh hosted OS."""
+"""Official clients and a loopback-only Ollama server on a fresh hosted OS."""
 import hashlib
 import json
 import os
@@ -12,8 +12,8 @@ import zipfile
 
 if os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('RUNNER_ENVIRONMENT')!='github-hosted':
     raise SystemExit('Requires a fresh hosted VM')
-if os.getenv('LAB_CLIENT')!='pi':
-    raise SystemExit('Select the Pi client')
+if os.getenv('LAB_CLIENT') not in ('pi','claude','codex'):
+    raise SystemExit('Select an installed client')
 
 root=Path(os.environ['RUNNER_TEMP']).resolve()
 windows=sys.platform=='win32'
@@ -31,6 +31,8 @@ if len(assets)!=1:
 digest=assets[0]['digest']
 if windows and digest!='sha256:29af00634c3e9122d0c48bc4973b96b5a1fd62ce359b0a25043c36c522bfc891':
     raise ValueError('Unexpected Windows archive')
+if not windows and digest!='sha256:9398294c675959cbe0e01aa87682dc01efd36a38d307eaa7ce1ba4bae040ab3c':
+    raise ValueError('Unexpected macOS archive')
 url='https://github.com/ollama/ollama/releases/download/'+version+'/'+archive
 if assets[0]['browser_download_url']!=url or not digest.startswith('sha256:'):
     raise ValueError('Unverified archive')

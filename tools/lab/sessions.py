@@ -11,12 +11,17 @@ CLIENTS = [os.environ['LAB_CLIENT']]
 
 
 def invoke(args, root, env, timeout=40):
-    if args[0]=='pi' and os.environ.get('PI_PACKAGE'):
-        # Use the published Node entrypoint directly, with no Windows cmd.exe
-        # argument rewriting or shell expansion of model prompts.
-        package=Path(os.environ['PI_PACKAGE'])
+    if os.name=='nt' and args[0] in ('pi','claude') and os.environ.get('LAB_PACKAGE'):
+        # Use the published executable directly, without a cmd.exe shim.
+        package=Path(os.environ['LAB_PACKAGE'])
         entry=json.loads((package/'package.json').read_text())['bin']
-        args=['node',str(package/(entry['pi'] if isinstance(entry,dict) else entry)),*args[1:]]
+        executable=package/(entry[args[0]] if isinstance(entry,dict) else entry)
+        if not executable.is_file() and executable.with_suffix('.exe').is_file():
+            executable=executable.with_suffix('.exe')
+        launcher=['node'] if executable.suffix in ('.js','.mjs','.cjs') else []
+        if not executable.is_file():
+            raise ValueError('No program at the declared package entry')
+        args=[*launcher,str(executable),*args[1:]]
     return subprocess.run(args, cwd=root, env=env, capture_output=True, text=True,
                           errors='replace', timeout=timeout, stdin=subprocess.DEVNULL)
 
@@ -163,6 +168,8 @@ def run(client):
 
 
 if __name__ == '__main__':
+    if os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('RUNNER_ENVIRONMENT')!='github-hosted':
+        raise SystemExit('Requires a fresh hosted VM')
     failed = []
     for name in CLIENTS:
         try:

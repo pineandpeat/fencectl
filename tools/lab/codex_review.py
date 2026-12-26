@@ -41,6 +41,16 @@ def review(cwd, env, model):
         if 'trust' in panel and 'folder' in panel and ('yes' in panel or 'continue' in panel):
             cli.send('\r')
             panel=read_panel(3)
+        if ('hooks need review' in panel and '1 hook is new or changed' in panel and
+                '2. trust all and continue' in panel and json.loads(source.read_text())==expected):
+            # Fresh temporary HOME, a single reviewed definition and no project hooks.
+            # Confirm using the client's own interactive command, never edit its trust store.
+            cli.send('\x1b[B')
+            selected=read_panel(1)
+            if '› 2. trust all and continue' not in selected:
+                raise ValueError('Codex trust selection did not match the reviewed single hook')
+            cli.send('\r')
+            panel=read_panel(3)
         if 'sign in' in panel or 'log in' in panel:
             print('INCOMPLETE interactive login required')
             return
@@ -48,7 +58,7 @@ def review(cwd, env, model):
         time.sleep(0.6)
         cli.send('\r')
         panel=read_panel(3)
-        if 'fencectl hook codex' in panel and 'review' in panel:
+        if 'fencectl hook codex' in panel and 'review' in panel and 'trusted' not in panel:
             cli.send('\r')
             read_panel(3)
     finally:

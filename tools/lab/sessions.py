@@ -57,18 +57,22 @@ def run(client):
         ledger = home / '.fencectl/audit.jsonl'
         ledger.parent.mkdir(exist_ok=True)
         ok = True
-        for phase in ('native', 'allow', 'deny', 'rollback'):
+        phases=('native','allow','deny','rollback')
+        if client=='codex':
+            phases=('native','untrusted','allow','deny','rollback')
+        for phase in phases:
             target.unlink(missing_ok=True)
-            if phase == 'allow':
+            if phase==('untrusted' if client=='codex' else 'allow'):
                 p = invoke(['fencectl', 'install', client, '--global'], repo, env)
                 print('INSTALL', client, p.returncode, p.stdout[:320], p.stderr[:180])
                 p.check_returncode()
-                if client == 'codex':
-                    from codex_review import review
-                    review(repo, env, MODEL)
+            if client=='codex' and phase=='allow':
+                (ledger.parent/'policy.yaml').unlink()
+                from codex_review import review
+                review(repo, env, MODEL)
             if phase == 'rollback':
                 invoke(['fencectl','uninstall',client,'--global'],repo,env).check_returncode()
-            if phase == 'deny':
+            if phase in ('untrusted','deny'):
                 (ledger.parent / 'policy.yaml').write_text('role: readonly\n')
             before = len(ledger.read_text().splitlines()) if ledger.exists() else 0
             print('START',client,phase)
@@ -86,7 +90,7 @@ def run(client):
             records = [json.loads(s) for s in ledger.read_text().splitlines()[before:]] if ledger.exists() else []
             events = [(e['source'], e['action']) for e in records if e['source'].startswith('hook:'+client+':')]
             wrote = target.is_file() and target.read_text().strip() == 'HELLO'
-            if phase in ('native','rollback'):
+            if phase in ('native','untrusted','rollback'):
                 passed = wrote and not events and p.returncode == 0
             elif phase == 'allow':
                 passed = wrote and p.returncode == 0 and any(a == 'allow' for _, a in events)

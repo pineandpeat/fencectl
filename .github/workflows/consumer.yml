@@ -1,0 +1,110 @@
+name: Independent Action consumer
+on:
+  workflow_dispatch:
+  push:
+    branches: [hardening/verified-client-integrations]
+    paths: ['action.yml', '.github/workflows/consumer.yml', 'internal/diffgate/**', 'internal/sarif/**']
+  pull_request:
+    paths: ['action.yml', '.github/workflows/consumer.yml', 'internal/diffgate/**', 'internal/sarif/**']
+permissions:
+  contents: read
+jobs:
+  consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: vendor/fencectl
+          persist-credentials: false
+      - name: Initialize a clean consumer with two commits
+        run: |
+          git init -q
+          git config user.name 'Local fixture'
+          git config user.email 'test@example.invalid'
+          printf 'Run tests.\n' > AGENTS.md
+          git add AGENTS.md
+          git commit -qm 'Base'
+          printf 'Hello\n' > README.md
+          git add README.md
+          git commit -qm 'Clean change'
+      - id: clean
+        uses: ./vendor/fencectl
+        with:
+          mode: both
+          base-ref: HEAD^
+          sarif-file: clean.sarif
+      - name: Check both categories and parse every SARIF run
+        run: |
+          test '${{ steps.clean.outputs.scan-status }}' = ran
+          test '${{ steps.clean.outputs.diff-gate-status }}' = ran
+          python - <<'PY'
+          import json
+          data=json.load(open('clean.sarif'))
+          assert data['version']=='2.1.0'
+          assert {r['automationDetails']['id'] for r in data['runs']}=={'fencectl/scan/','fencectl/diff_gate/'}
+          assert all(r['results']==[] for r in data['runs'])
+          print('RESULT clean repo checked twice')
+          PY
+      - id: invalid
+        uses: ./vendor/fencectl
+        continue-on-error: true
+        with:
+          mode: diff-gate
+          base-ref: nonexistent-branch
+      - id: same
+        uses: ./vendor/fencectl
+        continue-on-error: true
+        with:
+          mode: both
+          base-ref: HEAD
+          sarif-file: same.sarif
+      - id: invalid_mode
+        uses: ./vendor/fencectl
+        continue-on-error: true
+        with:
+          mode: typo
+      - id: invalid_bool
+        uses: ./vendor/fencectl
+        continue-on-error: true
+        with:
+          mode: both
+          fail-on-missing-base: treu
+          base-ref: HEAD^
+      - id: missing
+        uses: ./vendor/fencectl
+        continue-on-error: true
+        with:
+          sarif-file: missing.sarif
+      - name: Error cases must fail, including default base from unrelated source history
+        run: |
+          test '${{ steps.missing.outcome }}' = failure
+          test '${{ steps.invalid.outcome }}' = failure
+          test '${{ steps.same.outcome }}' = failure
+          test '${{ steps.invalid_mode.outcome }}' = failure
+          test '${{ steps.invalid_bool.outcome }}' = failure
+          echo "RESULT invalid ref, same commit, invalid mode and invalid boolean rejected"
+      - name: Add a harmless skipped test with a private marker
+        run: |
+          printf 'func TestDemo(t *testing.T) { t.Skip("FENCE_PRIVATE_SAMPLE") }\n' > demo_test.go
+          git add demo_test.go
+          git commit -qm 'Flagged change'
+      - id: flagged
+        uses: ./vendor/fencectl
+        continue-on-error: true
+        with:
+          mode: both
+          base-ref: HEAD^
+          sarif-file: flagged.sarif
+      - name: Flagged changes must block but still produce a private SARIF report
+        run: |
+          test '${{ steps.flagged.outcome }}' = failure
+          python - <<'PY'
+          import json
+          raw=open('flagged.sarif').read()
+          runs=json.loads(raw)['runs']
+          assert len(runs)==2
+          assert any(i['ruleId']=='diff/test-skip-added' for r in runs for i in r['results'])
+          assert 'FENCE_PRIVATE_SAMPLE' not in raw, 'source snippet in SARIF'
+          print('RESULT flagged diff rejected with a usable report')
+          PY

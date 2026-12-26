@@ -206,6 +206,37 @@ class Contracts(unittest.TestCase):
                 self.call('hook','codex',stdin=payload,want=2)
                 self.call('hook','codex','--shadow',stdin=payload,want=0)
 
+    def test_export_omits_old_retained_commands(self):
+        self.env['FENCECTL_AUDIT_COMMANDS']='redacted'
+        self.call('check','--audit','echo',MARKER)
+        ledger=self.home/'.fencectl/audit.jsonl'
+        self.assertIn(MARKER,ledger.read_text())
+        self.env.pop('FENCECTL_AUDIT_COMMANDS')
+        self.assertNotIn(MARKER,self.call('audit','--json').stdout)
+        self.assertNotIn(MARKER,self.call('audit').stdout)
+        self.assertNotIn(MARKER,self.call('watch','--once').stdout)
+        (self.project/'.fencectl.yaml').write_text('default_action: confirm\n')
+        report=self.call('policy','replay','--json').stdout
+        self.assertEqual(json.loads(report)['total_replayed'],1)
+        self.assertNotIn(MARKER,report)
+
+    def test_diff_output_omits_content(self):
+        line='+++ b/fixture_test.go\n@@ -0,0 +1 @@\n+t.Skip("'+MARKER+'")\n'
+        for fmt in [[],['--json'],['--sarif']]:
+            with self.subTest(fmt=fmt):
+                p=self.call('diff-gate','--stdin',*fmt,stdin=line,want=None)
+                self.assertIn(p.returncode,[10,11])
+                self.assertIn('diff/test-skip-added',p.stdout)
+                self.assertNotIn(MARKER,p.stdout+p.stderr)
+
+    def test_unsupported_checks_cannot_report_success(self):
+        for args in [('supply-chain','--verify-registry','cargo','serde'),
+                     ('supply-chain','unknown-ecosystem','demo'),
+                     ('diff-gate','--stdin','--staged'),
+                     ('scan','.', 'extra')]:
+            with self.subTest(args=args):
+                self.call(*args,want=2)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

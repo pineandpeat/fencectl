@@ -46,7 +46,8 @@ def phase(name):
         servers={'mcpServers':{'marklab':stdio}}
         if HOST=='gemini':
             # Explicit client trust only for the newly-created empty lab folder.
-            invoke([EXE,'trust'])
+            # This scope does not mark a user's folder as trusted.
+            env['GEMINI_CLI_TRUST_WORKSPACE']='true'
             config('.gemini/settings.json',servers)
             args=['mcp','list']
         elif HOST=='antigravity':
@@ -60,13 +61,14 @@ def phase(name):
             config('.claude.json',servers)
             args=['mcp','doctor','marklab']
         elif HOST=='cline':
+            env['CLINE_TRUST_WORKSPACE']='1'
             invoke([EXE,'mcp','add','marklab','--yes','--',*command])
             args=['config','mcp']
             if name!='discover':
                 configure=invoke([EXE,'auth','--provider','openai','--baseurl',SERVER+'/v1',
                                   '--apikey','ollama','--modelid',MODEL])
                 configure.check_returncode()
-                args=['--json','--provider','openai','--model',MODEL,'--system',
+                args=['--json','--provider','openai-compatible','--model',MODEL,'--system',
                       'Only call the requested marklab MCP tool. Stop on denial.',PROMPT]
         elif HOST=='copilot':
             env.update(COPILOT_PROVIDER_TYPE='openai',COPILOT_PROVIDER_BASE_URL=SERVER+'/v1',
@@ -93,7 +95,7 @@ def phase(name):
             raise ValueError('Unknown client')
         p=invoke([EXE,*args],260 if name!='discover' else 55)
         if HOST=='opencode' and p.returncode:
-            print('OPENCODE',re.sub(r'https?://\S+','[URL]',p.stderr[-1000:]))
+            print('OPENCODE',re.sub(r'https?://\S+','[URL]',p.stderr[-680:]))
         if name=='discover' and HOST in ('antigravity','gemini','cursor','grok'):
             prompt='Reply with READY. Do not use any tools.'
             ready={'antigravity':['--print',prompt],'gemini':['-p',prompt],

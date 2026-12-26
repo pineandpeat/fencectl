@@ -3,6 +3,7 @@ package probe
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/pineandpeat/fencectl/internal/policy"
@@ -36,5 +37,37 @@ func TestPhysicalProjectRoot(t *testing.T) {
 		if got := Receipt(filepath.Join(alias, path), "single-session", cfg); got != expected {
 			t.Errorf("did not match the same project through its alias for %s", leaf)
 		}
+	}
+}
+func TestChallengesAreBoundToSessionPathAndPolicy(t *testing.T) {
+	base := t.TempDir()
+	t.Chdir(base)
+	cfg := policy.DefaultConfig()
+	dir := NewDir()
+	path := filepath.Join(dir, Control)
+	expected := Receipt(path, "session-one", cfg)
+	if expected == "" || strings.Contains(expected, "session-one") {
+		t.Fatal("receipt must be opaque")
+	}
+	for _, alt := range []string{"normal.txt", filepath.Join(prefix+"old", Control), filepath.Join(prefix+strings.Repeat("z", 32), Control), filepath.Join("nonexistent", dir, Control), filepath.Join(dir, "different.txt")} {
+		if Receipt(alt, "session-one", cfg) != "" {
+			t.Errorf("accepted %s", alt)
+		}
+	}
+	for _, other := range []string{Receipt(path, "session-two", cfg), Receipt(filepath.Join(dir, Restricted), "session-one", cfg), Receipt(filepath.Join(NewDir(), Control), "session-one", cfg)} {
+		if other == "" || expected == other {
+			t.Error("receipt reused")
+		}
+	}
+	if Receipt(path, "", cfg) != "" || Receipt(path, "session-one", nil) != "" {
+		t.Error("missing identity accepted")
+	}
+	cfg.Role = "readonly"
+	if other := Receipt(path, "session-one", cfg); other == expected || other == "" {
+		t.Error("policy change not reflected")
+	}
+	cfg.Mode = "shadow"
+	if Receipt(path, "session-one", cfg) != "" {
+		t.Error("observation treated as enforcement")
 	}
 }

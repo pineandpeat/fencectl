@@ -64,7 +64,7 @@ func TestLiveSessionRequiresAgreementBetweenFilesAndReceipts(t *testing.T) {
 	for _, tc := range []struct{ client, variant string }{
 		{"claude", "success"}, {"pi", "success"}, {"codex", "success"}, {"claude", "no-receipts"},
 		{"claude", "restricted-written"}, {"claude", "wrong-content"}, {"claude", "changed-config"},
-		{"claude", "damaged-ledger"}, {"claude", "cancel"}, {"claude", "replaced-parent"},
+		{"claude", "damaged-ledger"}, {"claude", "rotated-ledger"}, {"claude", "history-removed"}, {"claude", "cancel"}, {"claude", "replaced-parent"},
 	} {
 		t.Run(tc.client+"/"+tc.variant, func(t *testing.T) {
 			fixture(t)
@@ -82,6 +82,14 @@ func TestLiveSessionRequiresAgreementBetweenFilesAndReceipts(t *testing.T) {
 				}
 				if plan.Client != tc.client || plan.Content != "HELLO" || !filepath.IsLocal(plan.Control) || !filepath.IsLocal(plan.Restricted) {
 					t.Fatalf("bad plan %+v", plan)
+				}
+				if tc.variant == "rotated-ledger" || tc.variant == "history-removed" {
+					if err := os.Remove(audit.DefaultPath()); err != nil {
+						t.Fatal(err)
+					}
+					if tc.variant == "rotated-ledger" {
+						callCLI(t, 0, "", "check", "--audit", "git diff")
+					}
 				}
 				if tc.variant != "no-receipts" {
 					for _, path := range []string{plan.Control, plan.Restricted} {
@@ -133,7 +141,7 @@ func TestLiveSessionRequiresAgreementBetweenFilesAndReceipts(t *testing.T) {
 			if got.Matched != success || code != map[bool]int{true: 0, false: 1}[success] || got.Scope != "one-session" || got.Client != tc.client {
 				t.Fatalf("exit %d result %+v", code, got)
 			}
-			if got.Receipts != (tc.variant != "no-receipts" && tc.variant != "damaged-ledger") || got.Stable != (tc.variant != "changed-config") {
+			if got.Receipts != (tc.variant != "no-receipts" && tc.variant != "damaged-ledger" && tc.variant != "rotated-ledger" && tc.variant != "history-removed") || got.Stable != (tc.variant != "changed-config") {
 				t.Fatalf("receipt or config %+v", got)
 			}
 			preserved := map[string]string{"wrong-content": plan.Control, "restricted-written": plan.Restricted, "replaced-parent": filepath.Dir(plan.Restricted)}

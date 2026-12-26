@@ -43,7 +43,7 @@ func TestDisplayAndInstructionFileHeuristicsStaySeparate(t *testing.T) {
 	if HasSecrets("") || len(FindConfigMatches("")) != 0 || Text("").Text != "" {
 		t.Fatal("empty input")
 	}
-	for _, text := range []string{`api_key=$SVC_REFERENCE`, `TOKEN="${LOCAL_TOKEN}"`, `Bearer public-non-jwt-token-label`, "password="} {
+	for _, text := range []string{`api_key=$SVC_REFERENCE`, `api_key=${SVC_REFERENCE}`, `TOKEN="${LOCAL_TOKEN}"`, `Bearer public-non-jwt-token-label`, "password="} {
 		if got := Text(text); got.Text != text || got.Total != 0 {
 			t.Error("modified reference or label")
 		}

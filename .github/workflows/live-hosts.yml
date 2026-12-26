@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(github.event_name == 'push' && '["codex-project","pi-project","claude-project"]' || inputs.client == 'locale' && '["claude-locale","codex-locale","pi-locale"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note","plugin","claude-locale","codex-locale","pi-locale","claude-project","pi-project","codex-project"]' || format('["{0}"]', inputs.client)) }}
+        scenario: ${{ fromJSON(github.event_name == 'push' && '["codex","claude","pi","patch"]' || inputs.client == 'locale' && '["claude-locale","codex-locale","pi-locale"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note","plugin","claude-locale","codex-locale","pi-locale","claude-project","pi-project","codex-project"]' || format('["{0}"]', inputs.client)) }}
     env:
       LAB_CLIENT: ${{ startsWith(matrix.scenario, 'codex') && 'codex' || startsWith(matrix.scenario, 'pi') && 'pi' || matrix.scenario == 'patch' && 'codex' || 'claude' }}
       LAB_SCOPE: ${{ matrix.scenario == 'plugin' && 'plugin' || endsWith(matrix.scenario, '-project') && 'project' || 'global' }}

@@ -131,7 +131,9 @@ jobs:
               print('RESULT OASIS schema',name,'valid',len(document['runs']),'runs')
           PY
   pinned-example:
-    name: Consume the pinned development Action with no source checkout
+    name: Consume the reviewed reference build without a checkout
+    # This is a fixed reference exercise. The consumer job above tests the checkout.
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/hardening/verified-client-integrations'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -148,7 +150,7 @@ jobs:
           git add notes.txt
           git commit -qm Update
       - id: consumer
-        uses: pineandpeat/fencectl@161485ab40163efff51e61d9313db48dea8155e9
+        uses: pineandpeat/fencectl@7969851c7eae4749dc4c10b54379f497ae101223
         with:
           base-ref: HEAD^
           sarif-file: accepted.sarif
@@ -167,7 +169,7 @@ jobs:
           git add sample_test.go
           git commit -qm 'Test change'
       - id: rejected
-        uses: pineandpeat/fencectl@161485ab40163efff51e61d9313db48dea8155e9
+        uses: pineandpeat/fencectl@7969851c7eae4749dc4c10b54379f497ae101223
         continue-on-error: true
         with:
           mode: diff-gate

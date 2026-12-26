@@ -32,7 +32,7 @@ ollama list
 status=0
 if [[ "$2" == vscode-local ]]; then
   bash tools/lab/editor.sh vscode-local || status=$?
-  grep -E '\[GIN\].* 200 .*POST.*"/v1/chat/completions"' "$RUNNER_TEMP/server.log" >/dev/null || status=1
+  grep -E '\[GIN\].* 200 .*POST.*"/(api/chat|v1/chat/completions)"' "$RUNNER_TEMP/server.log" >/dev/null || status=1
 else
   python -u "tools/lab/$2" || status=$?
 fi

@@ -17,6 +17,7 @@ if [[ "$1" == vscode-local ]]; then
   sudo apt-get install -y imagemagick tesseract-ocr
   (cd tools/lab/editor && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --skip-license --out "$RUNNER_TEMP/fixture.vsix")
   code --extensions-dir "$RUNNER_TEMP/ext" --user-data-dir "$RUNNER_TEMP/test-user" --install-extension "$RUNNER_TEMP/fixture.vsix"
+  code --extensions-dir "$RUNNER_TEMP/ext" --user-data-dir "$RUNNER_TEMP/test-user" --install-extension ollama.ollama
   mkdir -p "$RUNNER_TEMP/test-user/User"
   python3 - <<'PY'
 import json, os
@@ -24,12 +25,8 @@ from pathlib import Path
 folder=Path(os.environ['RUNNER_TEMP'])/'test-user'/'User'
 model=os.environ['LAB_MODEL']
 assert model=='qwen3:4b-instruct-2507-q4_K_M'
-endpoint={'vendor':'customendpoint','name':'Fixture','apiKey':'ollama','apiType':'chat-completions',
-          'models':[{'id':model,'name':'Fixture Qwen','url':'http://127.0.0.1:11434/v1/chat/completions',
-                     'toolCalling':True,'vision':False,'maxInputTokens':16384,'maxOutputTokens':512}]}
-(folder/'chatLanguageModels.json').write_text(json.dumps([endpoint]))
 (folder/'settings.json').write_text(json.dumps({'telemetry.telemetryLevel':'off','extensions.autoUpdate':False,
-        'chat.agentHost.byokModels.enabled':True,'chat.disableAIFeatures':False,'git.autofetch':False}))
+        'extensions.autoCheckUpdates':False,'chat.disableAIFeatures':False,'git.autofetch':False}))
 PY
 fi
 git init -q "$LAB_EDITOR_ROOT"
@@ -51,7 +48,7 @@ xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 bash -c '
   if [[ "${LAB_EDITOR_MODE:-}" == local ]]; then
     title="fixture.*Visual Studio Code"
     "$app" --extensions-dir "$PWD/ext" --user-data-dir "$PWD/test-user" \
-        --list-extensions --show-versions | grep -Ei "fencectl-lab|saoudrizwan.claude-dev"
+        --list-extensions --show-versions | grep -Ei "fencectl-lab|saoudrizwan.claude-dev|ollama.ollama"
   else
     flags+=(--extensionDevelopmentPath="$lab" --extensionTestsPath="$lab/runner.js")
   fi

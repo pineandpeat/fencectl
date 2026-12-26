@@ -19,8 +19,9 @@ exports.request = async record => {
   assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted')
   assert.equal(vscode.workspace.isTrusted, true)
   record('editor AI features disabled=' + vscode.workspace.getConfiguration('chat').get('disableAIFeatures'))
-  record('chat extension IDs ' + vscode.extensions.all.map(x=>x.id).filter(id=>/copilot|cline|claude-dev/i.test(id)).join(' '))
-  for (const id of ['saoudrizwan.claude-dev','GitHub.copilot-chat']) {
+  record('chat extension IDs ' + vscode.extensions.all.map(x=>x.id).filter(id=>/copilot|cline|claude-dev|ollama/i.test(id)).join(' '))
+  let vendors = []
+  for (const id of ['saoudrizwan.claude-dev','ollama.ollama']) {
     let client
     for (let i=0; i<15 && !client; i++) {
       client = vscode.extensions.getExtension(id) || vscode.extensions.all.find(x=>x.id.toLowerCase()===id.toLowerCase())
@@ -36,19 +37,25 @@ exports.request = async record => {
     record('extension ' + id + ' ' + client.packageJSON.version + ' active=' + client.isActive +
       ' taskAPI=' + (typeof client.exports?.startNewTask === 'function'))
     assert.ok(client.isActive)
+    if (id === 'ollama.ollama') {
+      vendors = (client.packageJSON.contributes?.languageModelChatProviders || []).map(x => x.vendor)
+      record('official local providers ' + vendors.join(' '))
+    }
   }
   const expected = process.env.LAB_MODEL
-  const select = () => vscode.lm.selectChatModels({vendor:'customendpoint'})
+  assert.ok(vendors.length, 'No official provider registered')
+  assert.equal(process.env.OLLAMA_HOST,'127.0.0.1:11434')
+  const select = async () => (await Promise.all(vendors.map(vendor => vscode.lm.selectChatModels({vendor})))).flat()
   let model
   for (let i=0;i<24;i++) {
     const listed = await deadline(select(),12000)
-    model = listed.find(m => m.id===expected || (m.name==='Fixture Qwen' && m.id.endsWith(expected)))
+    model = listed.find(m => vendors.includes(m.vendor) && (m.id===expected || m.name===expected || m.id.endsWith('/'+expected)))
     if (model) break
-    if (i%8===0) record('registered custom models ' + listed.length)
+    if (i%8===0) record('registered local models ' + listed.length)
     await wait(800)
   }
   assert.ok(model,'Local model unavailable in the editor model picker')
-  record('local custom model registered ' + model.vendor + ' ' + expected)
+  record('local editor model registered ' + model.vendor + ' ' + expected)
   const cancellation = new vscode.CancellationTokenSource()
   try {
     const converse = async () => {

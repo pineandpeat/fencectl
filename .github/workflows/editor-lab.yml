@@ -39,7 +39,7 @@ jobs:
       - name: Use the editor Git API and verify commits independently
         if: matrix.editor != 'antigravity-desktop' && matrix.editor != 'vscode-local'
         run: bash tools/lab/editor.sh "${{ matrix.editor }}"
-      - name: Check workspace trust in the same ordinary VS Code window as the installed extensions
+      - name: Confirm a response via the official Ollama provider in a normal VS Code window
         if: matrix.editor == 'vscode-local'
         env:
           LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M

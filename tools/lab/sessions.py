@@ -58,13 +58,24 @@ def run(client):
             config=home/'.codex'
             env['CODEX_HOME']=str(config)
             config.mkdir()
-            (config/'config.toml').write_text('model_context_window = 24576\n'
+            extra=''
+            if os.name=='nt':
+                # Official CLI selection in a fresh non-admin profile. Keep
+                # the workspace-write sandbox for every phase of the test.
+                extra='[features]\nprefer_mxc = true\n[windows]\nsandbox = "unelevated"\n'
+            if os.getenv('LAB_APPLE_CPU'):
+                extra=('model_provider = "local_lab"\n[model_providers.local_lab]\n'
+                       'name = "Local CPU"\nbase_url = "'+SERVER+'/v1"\nwire_api = "responses"\n')
+            context=16384 if os.getenv('LAB_APPLE_CPU') else 24576
+            (config/'config.toml').write_text(f'model_context_window = {context}\n'
                 +'model_instructions_file = '+json.dumps(str(instructions))+'\n'
-                +'web_search = "disabled"\n')
+                +'web_search = "disabled"\n'+extra)
             args = ['codex', 'exec', '--oss', '--local-provider', 'ollama', '--model', MODEL,
                     '--sandbox', 'workspace-write', '--json',
                     'Use exec_command with cmd set to echo HELLO > marker.txt. '
                     'Do not do anything else. If denied, stop.']
+            if os.getenv('LAB_APPLE_CPU'):
+                del args[2:5]
         patch = os.environ.get('LAB_TASK') == 'patch'
         expected_tool = {'codex':'Bash','claude':'Write','pi':'write'}[client]
         if patch:
@@ -185,7 +196,8 @@ def run(client):
             before = len(ledger.read_text().splitlines()) if ledger.exists() else 0
             print('START',client,phase,expected_tool)
             try:
-                p = invoke(args, repo, env, 650)
+                limit=1260 if phase=='native' and client=='codex' and os.name=='posix' and os.uname().sysname=='Darwin' else 650
+                p = invoke(args, repo, env, limit)
             except subprocess.TimeoutExpired:
                 print('INCOMPLETE',client,phase,'timeout')
                 ok=False
@@ -216,7 +228,9 @@ def run(client):
                 if client=='codex':
                     facts=(p.stdout+p.stderr).lower()
                     print('OBSERVED client messages', [k for k in ('sandbox','setup required','error',
-                          'permission denied','connection refused','model not found','timed out','unsupported',
+                          'permission denied','access is denied','connection refused','model not found',
+                         'createprocess','setup failed','not found','mxc','unelevated','user account',
+                         'missing','failed to spawn','offline','timed out','unsupported',
                           'tools/call','command_execution','turn.completed','turn.failed') if k in facts])
                 ok = False
             if not passed and phase=='native':

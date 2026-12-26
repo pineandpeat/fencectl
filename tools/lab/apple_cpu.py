@@ -28,12 +28,13 @@ def run(root,model):
         raise ValueError('Expected one model layer')
     digest=layers[0]['digest']
     blob=root/'models/blobs'/digest.replace(':','-')
-    if blob.parent!=root/'models/blobs' or not digest.startswith('sha256:'):
+    if blob.parent!=root/'models/blobs' or digest!='sha256:85e4a5b7b8ef0e48af0e8658f5aaab9c2324c76c1641493f4d1e25fce54b18b9':
         raise ValueError('Invalid blob')
     with blob.open('rb') as f:
         if hashlib.file_digest(f,'sha256').hexdigest()!=digest[7:]:
             raise ValueError('Model digest mismatch')
     print('VERIFIED model layer',digest)
+    context='16384' if os.getenv('LAB_CLIENT')=='codex' else '8192'
     archive=root/ARCHIVE
     url='https://github.com/ggml-org/llama.cpp/releases/download/'+BUILD+'/'+ARCHIVE
     subprocess.run(['curl','-fsSL','--proto','=https','--retry','2','--max-time','140',
@@ -50,7 +51,7 @@ def run(root,model):
     output=root/'cpu-server.log'
     with output.open('w') as log:
         proc=subprocess.Popen([str(server),'--host','127.0.0.1','--port','11435',
-                    '--model',str(blob),'--alias',model,'--ctx-size','8192',
+                    '--model',str(blob),'--alias',model,'--ctx-size',context,
                     '--threads','3','--parallel','1','--n-gpu-layers','0','--jinja'],
                     env=env,cwd=server.parent,stdin=subprocess.DEVNULL,
                     stdout=log,stderr=subprocess.STDOUT)
@@ -67,9 +68,9 @@ def run(root,model):
                 time.sleep(1)
             else:
                 raise RuntimeError('CPU provider readiness timeout')
-            print('RESULT local CPU server ready',BUILD,model,'context',8192)
+            print('RESULT local CPU server ready',BUILD,model,'context',context)
             subprocess.run([sys.executable,'-u',str(Path(__file__).with_name('sessions.py'))],
-                           env=env,timeout=1400,check=True)
+                           env=env,timeout=2400,check=True)
         finally:
             proc.terminate()
             try:

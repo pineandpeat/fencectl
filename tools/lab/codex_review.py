@@ -25,6 +25,9 @@ def review(cwd, env, model, shadow=False, project=False):
         raise ValueError('Unexpected hook definition in disposable Codex profile')
     args=['--oss','--local-provider','ollama','--model',model,
           '--no-alt-screen','--sandbox','workspace-write']
+    if os.getenv('LAB_APPLE_CPU'):
+        # llama.cpp is a documented custom Responses provider.
+        args=args[3:]
     if os.name=='nt':
         from windows_client import Console
         cli=Console(args,cwd,env)
@@ -55,7 +58,7 @@ def review(cwd, env, model, shadow=False, project=False):
         # macOS can show the empty composer briefly before Folder access.
         # Answer only the explicit UI of this just-created CI project.
         deadline=time.monotonic()+80
-        approved_folder=approved_command=False
+        approved_folder=approved_command=opened=False
         while time.monotonic()<deadline:
             panel=read_panel(3)
             if re.search(r'\bpretooluse\s+1\s+1\b',panel):
@@ -84,8 +87,11 @@ def review(cwd, env, model, shadow=False, project=False):
                 continue
             if 'lifecycle hooks from config' in panel:
                 break
-            if 'ask codex' in panel:
+            if not opened and 'ask codex' in panel and model.lower() in panel:
+                # Wait for the initialized composer. Some clients render
+                # the empty placeholder before the review screen appears.
                 cli.send('/hooks')
+                opened=True
                 panel=read_panel(2)
             if '/hooks' in panel and 'lifecycle hooks' in panel:
                 cli.send('\r')

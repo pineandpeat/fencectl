@@ -52,8 +52,18 @@ def review(cwd, env, model, shadow=False, project=False):
                 cli.send('\x1b[1;1R')
             stream.feed(data)
         lines = [line.strip() for line in screen.display if line.strip()]
-        print('CODEX REVIEW', ' | '.join(lines[-24:])[:1500])
-        return ' '.join(lines).lower()
+        panel=' '.join(lines).lower()
+        # Keep the Unicode text for the checks. Emit only known ASCII
+        # labels so neither the console encoding nor session data leaks
+        # into the CI evidence.
+        labels=['Trust this folder?', 'Hooks need review', '1 hook is new or changed',
+                'Trust all and continue', 'Lifecycle hooks', 'Ask Codex', 'Sign in',
+                'Log in', 'Windows sandbox', 'Set up sandbox', 'Access denied']
+        signals=[label for label in labels if label.lower() in panel]
+        if re.search(r'\bpretooluse\s+1\s+1\b',panel):
+            signals.append('PreToolUse 1 1')
+        print('CODEX REVIEW', ' | '.join(signals) or 'no recognized labels')
+        return panel
     try:
         # macOS can show the empty composer briefly before Folder access.
         # Answer only the explicit UI of this just-created CI project.

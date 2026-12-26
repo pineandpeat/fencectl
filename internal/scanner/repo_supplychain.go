@@ -1,12 +1,12 @@
 package scanner
 
 import (
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/strictjson"
 )
 
 var (
@@ -42,7 +42,7 @@ func ScanGitConfig(file, content string) []policy.Finding {
 						Action:      policy.ActionConfirm,
 						Severity:    policy.SeverityHigh,
 						Title:       "External config include directive in .git/config",
-						Reason:      fmt.Sprintf("%s includes external git config %q which may smuggle execution hooks", file, incPath),
+						Reason:      "This Git configuration includes another file that can change execution settings",
 						File:        file,
 						Line:        i + 1,
 						Remediation: "Audit any [include] / [includeIf] target before running git commands in untrusted repos.",
@@ -78,7 +78,7 @@ func ScanGitConfig(file, content string) []policy.Finding {
 			Action:      policy.ActionDeny,
 			Severity:    policy.SeverityCritical,
 			Title:       "Poisoned .git/config execution directive (" + key + ")",
-			Reason:      fmt.Sprintf("%s sets %s = %q which executes arbitrary commands on routine git operations (CVE-2026-45033)", file, key, val),
+			Reason:      fmt.Sprintf("Git may run the configured %s command during ordinary operations", key),
 			File:        file,
 			Line:        i + 1,
 			Command:     val,
@@ -88,24 +88,39 @@ func ScanGitConfig(file, content string) []policy.Finding {
 	return out
 }
 
-// ScanPackageJSONLifecycle inspects package.json lifecycle scripts (preinstall, install, postinstall,
-// prepare, prepublishOnly) through the full shell AST engine to detect supply-chain backdoors
-// while maintaining zero false positives on normal build scripts.
+// ScanPackageJSONLifecycle checks selected install and preparation scripts.
 func ScanPackageJSONLifecycle(file, content string, engine *policy.Engine) []policy.Finding {
-	if engine == nil {
-		return nil
+	findings, _ := scanPackage(file, content, engine)
+	return findings
+}
+
+func scanPackage(file, content string, engine *policy.Engine) ([]policy.Finding, bool) {
+	root, err := strictjson.Decode([]byte(strings.TrimPrefix(content, "\xEF\xBB\xBF")))
+	if err != nil {
+		return nil, false
 	}
-	cleaned := strings.TrimPrefix(content, "\xEF\xBB\xBF")
-	var pkg struct {
-		Scripts map[string]string `json:"scripts"`
+	raw, has := root["scripts"]
+	if !has {
+		return nil, true
 	}
-	if err := json.Unmarshal([]byte(cleaned), &pkg); err != nil || len(pkg.Scripts) == 0 {
-		return nil
+	scripts, ok := raw.(map[string]any)
+	if !ok {
+		return nil, false
 	}
+	complete := true
 	lifecycleKeys := []string{"preinstall", "install", "postinstall", "preprepare", "prepare", "postprepare", "prepublish", "prepublishOnly"}
 	var out []policy.Finding
 	for _, k := range lifecycleKeys {
-		script := strings.TrimSpace(pkg.Scripts[k])
+		value, exists := scripts[k]
+		if !exists {
+			continue
+		}
+		text, ok := value.(string)
+		if !ok || engine == nil {
+			complete = false
+			continue
+		}
+		script := strings.TrimSpace(text)
 		if script == "" {
 			continue
 		}
@@ -116,11 +131,11 @@ func ScanPackageJSONLifecycle(file, content string, engine *policy.Engine) []pol
 			}
 			f.RuleID = "supply-chain/pkg-lifecycle-" + f.RuleID
 			f.File = file
-			f.Reason = fmt.Sprintf("package.json scripts.%s runs dangerous command (%s): %s", k, script, f.Reason)
+			f.Reason = fmt.Sprintf("The %s lifecycle script matched this policy rule", k)
 			out = append(out, f)
 		}
 	}
-	return out
+	return out, complete
 }
 
 // ScanGitHubWorkflowAI inspects .github/workflows/*.yml files for Clinejection / CVE-2026-12537
@@ -168,7 +183,7 @@ func ScanGitHubWorkflowAI(file, content string) []policy.Finding {
 				Action:      policy.ActionDeny,
 				Severity:    policy.SeverityCritical,
 				Title:       "Untrusted GitHub event expression interpolated into AI agent workflow (Clinejection)",
-				Reason:      fmt.Sprintf("workflow invokes an AI coding agent while directly interpolating untrusted input %q inside a run/prompt block (CVE-2026-12537)", strings.TrimSpace(m)),
+				Reason:      "An agent workflow interpolates untrusted event input into a command or prompt",
 				File:        file,
 				Line:        i + 1,
 				Remediation: "Pass untrusted issue/PR/comment fields via sanitized environment variables (`env:`) instead of direct `${{ ... }}` interpolation in `run:` or `prompt:`.",

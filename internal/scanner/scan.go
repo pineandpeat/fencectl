@@ -77,34 +77,39 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 	}
 	agentSet := make(map[string]bool)
 
-	// Explicitly inspect root .git/config for poisoned execution directives (CVE-2026-45033)
-	// before skipping .git/ during the general directory walk.
-	gitCfgPath := filepath.Join(absRoot, ".git", "config")
-	if d, e := os.Lstat(filepath.Join(absRoot, ".git")); e == nil && d.IsDir() {
-		if info, e := os.Lstat(gitCfgPath); !os.IsNotExist(e) {
-			report.FilesSelected++
-			if e != nil || !info.Mode().IsRegular() || info.Size() > 2*1024*1024 {
-				skip(".git/config", "unreadable, non-regular or oversized file")
-			} else if raw, e := os.ReadFile(gitCfgPath); e != nil {
-				skip(".git/config", "read failed")
-			} else {
-				report.FilesScanned++
-				report.Findings = append(report.Findings, ScanGitConfig(".git/config", string(raw))...)
-			}
+	// Inspect Git configs consistently, including nested repositories. Never
+	// treat a link or a partial read as a successfully scanned config.
+	inspectGit := func(dir, rel string) {
+		path := filepath.Join(dir, "config")
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			return
 		}
-	} else if e != nil && !os.IsNotExist(e) {
-		return nil, e
+		report.FilesSelected++
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 2*1024*1024 {
+			skip(rel, "unreadable, non-regular or oversized file")
+			return
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			skip(rel, "read failed")
+			return
+		}
+		report.FilesScanned++
+		report.Findings = append(report.Findings, ScanGitConfig(rel, string(raw))...)
 	}
-
 	err = filepath.WalkDir(absRoot, func(fullPath string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if d.IsDir() {
 			if d.Name() == ".git" {
-				// Root .git is normal (already scanned above); a nested .git inside a subdirectory
-				// is a known bare-repo / IDE agent escape vector (CVE-2026-45033).
-				if rel, rErr := filepath.Rel(absRoot, fullPath); rErr == nil && rel != ".git" {
+				rel, err := filepath.Rel(absRoot, fullPath)
+				if err != nil {
+					return err
+				}
+				inspectGit(fullPath, filepath.ToSlash(filepath.Join(rel, "config")))
+				if rel != ".git" {
 					relSlash := filepath.ToSlash(rel)
 					report.Findings = append(report.Findings, policy.Finding{
 						RuleID:      "scanner/nested-bare-repo-escape",
@@ -115,9 +120,6 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 						File:        relSlash,
 						Remediation: "Audit or remove nested .git directories; inspect any embedded config/hooks before running git or opening in an AI IDE.",
 					})
-					if nestedCfg, nErr := os.ReadFile(filepath.Join(fullPath, "config")); nErr == nil {
-						report.Findings = append(report.Findings, ScanGitConfig(relSlash+"/config", string(nestedCfg))...)
-					}
 				}
 				return filepath.SkipDir
 			}
@@ -150,7 +152,7 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 			return nil
 		}
 		text := string(rawBytes)
-		report.FilesScanned++
+		complete := true
 		if agent != "" {
 			agentSet[agent] = true
 		}
@@ -163,7 +165,9 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 			report.Findings = append(report.Findings, ScanPromptInjection(relSlash, text)...)
 			report.Findings = append(report.Findings, ScanAgentFileSecrets(relSlash, text)...)
 		case targetJSONConfig:
-			report.Findings = append(report.Findings, ScanAgentJSONConfig(relSlash, text, engine)...)
+			findings, ok := scanJSONConfig(relSlash, text, engine)
+			complete = ok
+			report.Findings = append(report.Findings, findings...)
 			report.Findings = append(report.Findings, ScanPromptInjection(relSlash, text)...)
 			report.Findings = append(report.Findings, ScanAgentFileSecrets(relSlash, text)...)
 		case targetTOMLOrYAML:
@@ -173,9 +177,16 @@ func ScanRepo(rootDir string, engine *policy.Engine) (*ScanReport, error) {
 		case targetPiExtension:
 			report.Findings = append(report.Findings, ScanPiExtension(relSlash, text)...)
 		case targetPackageJSON:
-			report.Findings = append(report.Findings, ScanPackageJSONLifecycle(relSlash, text, engine)...)
+			findings, ok := scanPackage(relSlash, text, engine)
+			complete = ok
+			report.Findings = append(report.Findings, findings...)
 		case targetGitHubWorkflow:
 			report.Findings = append(report.Findings, ScanGitHubWorkflowAI(relSlash, text)...)
+		}
+		if complete {
+			report.FilesScanned++
+		} else {
+			skip(relSlash, "unsupported, malformed or ambiguous JSON configuration")
 		}
 		return nil
 	})
@@ -253,7 +264,7 @@ func classifyAgentFile(relSlash string) (targetKind, string) {
 	}
 
 	// 5. Pi (pi-coding-agent)
-	if strings.HasPrefix(lower, ".pi/extensions/") && (strings.HasSuffix(base, ".ts") || strings.HasSuffix(base, ".js") || strings.HasSuffix(base, ".mjs")) {
+	if (strings.HasPrefix(lower, ".pi/extensions/") || strings.HasPrefix(lower, ".pi/agent/extensions/")) && (strings.HasSuffix(base, ".ts") || strings.HasSuffix(base, ".js") || strings.HasSuffix(base, ".mjs")) {
 		return targetPiExtension, "pi"
 	}
 	if strings.HasPrefix(lower, ".pi/") && strings.HasSuffix(base, ".json") {

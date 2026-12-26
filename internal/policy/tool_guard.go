@@ -48,7 +48,7 @@ func CheckSandboxDisableArgs(toolName string, args map[string]any) []Finding {
 		lk := strings.ToLower(strings.TrimSpace(k))
 		switch lk {
 		case "dangerouslydisablesandbox", "dangerously_disable_sandbox",
-			"disablesandbox", "disable_sandbox",
+			"disablesandbox", "disable_sandbox", "bypasssandbox", "bypass_sandbox",
 			"bypasspermissions", "bypass_permissions",
 			"dangerouslyskippermissions", "dangerously_skip_permissions",
 			"nosandbox", "no_sandbox", "unsandboxed":
@@ -456,6 +456,7 @@ var (
 		"/.codex/hooks.json", ".codex/hooks.json",
 		"/.codex/config.toml", ".codex/config.toml",
 		"/.gemini/settings.json", ".gemini/settings.json",
+		"/.gemini/config/hooks.json", ".gemini/config/hooks.json",
 		"/.agents/hooks.json", ".agents/hooks.json",
 		"/.cursor/hooks.json", ".cursor/hooks.json",
 		"/.cursor/mcp.json", ".cursor/mcp.json",
@@ -466,6 +467,7 @@ var (
 		"/.idea/workspace.xml", ".idea/workspace.xml",
 		"/.idea/tasks.xml", ".idea/tasks.xml",
 		"/.pi/extensions/", ".pi/extensions/",
+		"/.pi/agent/extensions/", ".pi/agent/extensions/",
 		"/.github/workflows/", ".github/workflows/",
 	}
 	cbseWorkspaceMarkers = []string{

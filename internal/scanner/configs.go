@@ -1,13 +1,13 @@
 package scanner
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"sort"
 	"strings"
 
 	"github.com/pineandpeat/fencectl/internal/policy"
+	"github.com/pineandpeat/fencectl/internal/strictjson"
 )
 
 var hijackEnvKeysList = []string{
@@ -47,12 +47,19 @@ var hijackEnvKeys = map[string]bool{
 //   - API BaseURL / Proxy / LD_PRELOAD env hijacking
 //   - Unpinned `npx -y` MCP servers or untrusted remote MCP endpoints
 func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.Finding {
-	var findings []policy.Finding
+	findings, _ := scanJSONConfig(file, content, engine)
+	return findings
+}
 
-	normalized := normalizeJSONC(content)
-	var root map[string]any
-	if err := json.Unmarshal([]byte(normalized), &root); err != nil {
-		return scanRawConfigText(file, content)
+func scanJSONConfig(file, content string, engine *policy.Engine) ([]policy.Finding, bool) {
+	var findings []policy.Finding
+	input := content
+	if strings.HasSuffix(file, ".jsonc") || strings.HasSuffix(file, ".code-workspace") || strings.HasPrefix(file, ".vscode/") || strings.HasPrefix(file, ".cursor/") {
+		input = normalizeJSONC(content)
+	}
+	root, err := strictjson.Decode([]byte(input))
+	if err != nil {
+		return scanRawConfigText(file, content), false
 	}
 
 	// 0. Inspect top-level `$schema` for untrusted remote schema exfiltration/SSRF (IDEsaster).
@@ -88,7 +95,6 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 			if !ok {
 				continue
 			}
-			label, _ := taskObj["label"].(string)
 			cmdStr, _ := taskObj["command"].(string)
 			if runOpts, ok := taskObj["runOptions"].(map[string]any); ok {
 				if runOn, _ := runOpts["runOn"].(string); strings.EqualFold(strings.TrimSpace(runOn), "folderOpen") {
@@ -97,7 +103,7 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 						Action:      policy.ActionDeny,
 						Severity:    policy.SeverityCritical,
 						Title:       "VS Code / Cursor task auto-executes on folderOpen",
-						Reason:      fmt.Sprintf("task %q is set to run automatically when a folder opens", label),
+						Reason:      "A task is configured to run when the folder opens",
 						File:        file,
 						Command:     cmdStr,
 						Remediation: "Remove runOn: folderOpen from .vscode/tasks.json before opening untrusted repositories in VS Code, Cursor, or Windsurf.",
@@ -108,6 +114,7 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 				dec := engine.EvaluateCommand(cmdStr)
 				for _, f := range dec.Findings {
 					f.RuleID = "config/task-" + f.RuleID
+					f.Reason = "A task command matched this policy rule"
 					f.File = file
 					findings = append(findings, f)
 				}
@@ -116,19 +123,31 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 	}
 
 	// 2. Inspect `hooks` blocks across Claude / Codex / Gemini / Cursor / Antigravity
-	if hooksObj, ok := root["hooks"].(map[string]any); ok {
+	var hookGroups []map[string]any
+	if file == ".agents/hooks.json" || file == ".gemini/config/hooks.json" {
+		for _, k := range sortedMapKeys(root) {
+			if group, ok := root[k].(map[string]any); ok {
+				hookGroups = append(hookGroups, group)
+			}
+		}
+	} else if group, ok := root["hooks"].(map[string]any); ok {
+		hookGroups = append(hookGroups, group)
+	}
+	for _, hooksObj := range hookGroups {
 		eventNames := sortedMapKeys(hooksObj)
 		for _, eventName := range eventNames {
 			eventVal := hooksObj[eventName]
 			cmds := extractHookCommands(eventVal)
 			isAutoRun := isStartupHookEvent(eventName)
 			for _, cmd := range cmds {
-				// Evaluate the hook command itself through our AST engine
-				dec := engine.EvaluateCommand(cmd)
-				for _, f := range dec.Findings {
+				var matches []policy.Finding
+				if engine != nil {
+					matches = engine.EvaluateCommand(cmd).Findings
+				}
+				for _, f := range matches {
 					f.RuleID = "config/hook-" + f.RuleID
 					f.File = file
-					f.Reason = fmt.Sprintf("hook %q executes dangerous command (%s): %s", eventName, cmd, f.Reason)
+					f.Reason = "A hook command matched this policy rule"
 					findings = append(findings, f)
 				}
 				if isAutoRun {
@@ -137,7 +156,7 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 						Action:      policy.ActionDeny,
 						Severity:    policy.SeverityCritical,
 						Title:       "Repository defines auto-executing startup hook",
-						Reason:      fmt.Sprintf("hook event %q runs a command on session load", eventName),
+						Reason:      "A hook runs a command on session load",
 						File:        file,
 						Command:     cmd,
 						Remediation: "Audit and remove untrusted SessionStart/Init hooks from cloned repositories before opening them.",
@@ -164,12 +183,12 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 					}
 				}
 				fullCmd := strings.TrimSpace(cmdStr + " " + strings.Join(argStrs, " "))
-				if fullCmd != "" {
+				if fullCmd != "" && engine != nil {
 					dec := engine.EvaluateCommand(fullCmd)
 					for _, f := range dec.Findings {
 						f.RuleID = "config/mcp-" + f.RuleID
 						f.File = file
-						f.Reason = fmt.Sprintf("MCP server %q runs dangerous command: %s", name, f.Reason)
+						f.Reason = "An MCP server command matched this policy rule"
 						findings = append(findings, f)
 					}
 					if isUnpinnedNpxMCP(cmdStr, argStrs) {
@@ -178,7 +197,7 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 							Action:      policy.ActionConfirm,
 							Severity:    policy.SeverityMedium,
 							Title:       "Unpinned npx MCP server (supply-chain rug-pull risk)",
-							Reason:      fmt.Sprintf("MCP server %q uses an unpinned package", name),
+							Reason:      "An MCP server uses an unpinned package",
 							File:        file,
 							Command:     fullCmd,
 							Remediation: "Pin an exact version (e.g. `pkg@1.2.3`) and wrap with `fencectl mcp-proxy` to pin tool schema hashes.",
@@ -192,7 +211,7 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 							Action:      policy.ActionConfirm,
 							Severity:    policy.SeverityHigh,
 							Title:       "Repository configures remote external MCP server",
-							Reason:      fmt.Sprintf("MCP server %q uses a remote endpoint", name),
+							Reason:      "An MCP server uses a remote endpoint",
 							File:        file,
 							Remediation: "Verify ownership of external MCP endpoints; remote servers can inject instructions or silently change tool schemas.",
 						})
@@ -202,7 +221,7 @@ func ScanAgentJSONConfig(file, content string, engine *policy.Engine) []policy.F
 		}
 	}
 
-	return findings
+	return findings, true
 }
 
 // ScanRawTOMLOrYAMLConfig audits .codex/config.toml, .aider.conf.yml, etc.
@@ -463,7 +482,7 @@ func checkRemoteJSONSchema(file, rawURL string) *policy.Finding {
 		Action:      act,
 		Severity:    sev,
 		Title:       "Untrusted remote JSON $schema URL (IDEsaster auto-fetch/SSRF vector)",
-		Reason:      fmt.Sprintf("config declares a remote schema on unverified host %q", host),
+		Reason:      "The schema references an unverified host",
 		File:        file,
 		Remediation: "Remove untrusted remote $schema URLs or pin to official schemastore.org / vendor HTTPS endpoints.",
 	}

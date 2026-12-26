@@ -50,8 +50,11 @@ protected_paths:
   - .claude/settings.json
   - .codex/hooks.json
   - .gemini/settings.json
+  - .gemini/config/hooks.json
+  - .agents/hooks.json
   - .cursor/hooks.json
   - .pi/extensions
+  - .pi/agent/extensions
 
 custom_rules:
   - id: custom/prod-sql-drop

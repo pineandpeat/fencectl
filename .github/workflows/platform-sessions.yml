@@ -1,0 +1,45 @@
+name: Pi sessions on hosted Windows and macOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [hardening/verified-client-integrations]
+    paths: ['.github/workflows/platform-sessions.yml','tools/lab/platform_sessions.py']
+permissions:
+  contents: read
+jobs:
+  session:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 42
+    env:
+      LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
+      LAB_CLIENT: pi
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Compile current guard and install the official Pi distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          suffix=""
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
+          go build -o "$RUNNER_TEMP/bin/fencectl$suffix" ./cmd/fencectl
+          npm install -g --no-audit --no-fund @earendil-works/pi-coding-agent@1.12.0
+          pi --version
+          echo "PI_PACKAGE=$(npm root -g)/@earendil-works/pi-coding-agent" >> "$GITHUB_ENV"
+      - name: Verify the official model runner and execute real sessions
+        run: python -u tools/lab/platform_sessions.py

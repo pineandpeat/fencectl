@@ -12,6 +12,7 @@ on:
       - 'action.yml'
       - 'tools/lab/contracts.py'
       - 'tools/lab/migrate.py'
+      - 'tools/lab/terminal.py'
   pull_request:
   workflow_dispatch:
 permissions:
@@ -21,9 +22,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15, macos-15-intel, windows-latest]
+        os: [ubuntu-latest, macos-26, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 14
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -45,6 +46,9 @@ jobs:
       - name: Check behavior using the compiled binary
         shell: bash
         run: python tools/lab/contracts.py "$RUNNER_TEMP/fencectl.exe"
+      - name: Check approvals with independent Git and ledger observations
+        if: runner.os != 'Windows'
+        run: python3 -u tools/lab/terminal.py "$RUNNER_TEMP/fencectl.exe"
       - name: Check upgrades from the exact published source revision
         shell: bash
         run: |

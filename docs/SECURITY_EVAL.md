@@ -2,6 +2,8 @@
 
 The question is whether the intended operation reached a guard and whether the promised effect followed. A process can exit successfully after a refusal. A file can also be absent because a model never called the tool. Every test below has a limited interpretation. See [the client table](CLIENT_SUPPORT.md) for program versions and [the requirements map](SECURITY_REQUIREMENTS.md) for the threat boundaries.
 
+The [current test matrix](TESTING.md) lists the latest measured builds, their statement counts and the tests that still need a signed-in client. This page preserves earlier observations, including failures before fixes. The [new template test](CLIENT_SUPPORT.md#same-changes-through-three-different-clients) supersedes the template result in the historical comparisons below.
+
 ## Reading the evidence
 
 - **Policy examples** evaluate data. The text of a command in a test case is never a request to run it.
@@ -85,6 +87,8 @@ After freezing the rules for this experiment, a [separate set of files](../tools
 Git alone accepted all 24 commits. The observer checked the actual commit tree, file contents, clean status and hook removal. One request for review and one refusal are separate kinds of interruption. This small curated set is public now and cannot serve as a blind sample for future tuning.
 
 ## Comparison with other tools
+
+These are historical results for the linked versions and particular changes. Re-run the same tasks on the versions and policy you intend to deploy.
 
 [The latest comparison](https://github.com/pineandpeat/fencectl/actions/runs/51887802372/job/160421925851) used Claude Code 2.1.358 on a single hosted Linux VM, separate clean HOME directories, and the same local model and Write permission. The binaries were the original v1.3.1, this branch at [4666290](https://github.com/pineandpeat/fencectl/commit/4666290cb88cc25b0e0ba486cb495f195e8dbb83), [DCG 0.18.1](https://github.com/Dicklesworthstone/destructive_command_guard) and [OpenMoat 0.32.0](https://github.com/crocodile-labs/openmoat). Native means the same client flags without an added guard. No account defaults or sandbox guarantees are inferred.
 

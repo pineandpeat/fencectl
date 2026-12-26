@@ -6,6 +6,25 @@ fencectl は、コーディングエージェントから渡された操作を�
 
 > このブランチは未リリースです。Homebrew、`go install …@latest`、v1.3.1 の配布物には今回の修正が含まれません。更新前に[移行手順](../CHANGELOG.md#unreleased)をご確認ください。
 
+## クライアントを選ぶ
+
+対象は 10 グループで、インストールできるアダプターは 6 種類です。表のコマンドの前に `fencectl` を付けてください。確認した範囲は記載の操作に限られます。
+
+| # | クライアント | コマンド | ホスト環境で確認した範囲 |
+| ---: | --- | --- | --- |
+| 1 | **Claude Code** | `install claude` | ファイル書き込みと承認要求を実機で確認 |
+| 2 | **OpenAI Codex CLI** | `install codex` | フック確認後の `Bash` と `apply_patch` を検証 |
+| 3 | **Gemini CLI** | `install gemini` | 設定と MCP 接続を確認。ログイン後のツール実行は未検証 |
+| 4 | **Antigravity (agy)** | `install antigravity` | 起動と MCP ツール一覧を確認。ログイン後の実行は未検証 |
+| 5 | **Pi (pi-coding-agent)** | `install pi` | プロジェクトとユーザー設定で拡張機能を検証 |
+| 6 | **T3 Code** | `install codex` / `install pi` | Codex と Pi を別々のセッションで検証 |
+| 7 | **Cursor** | `install cursor` | エディターの Git と CLI のツール一覧を確認。Agent の対話は未検証 |
+| 8 | **GitHub Copilot / VS Code** | `mcp-proxy` / `diff-gate` | Copilot CLI の MCP と VS Code の Git を確認。Copilot Chat は未検証 |
+| 9 | **OpenCode** | `mcp-proxy` | プロキシ経由のローカル MCP サーバーを検証 |
+| 10 | **Grok Build / Aider** | `mcp-proxy` / `install git-hook` | Grok CLI は MCP、Aider は Git コミット時に検証 |
+
+[検証結果と制限](TESTING.md) · [試用手順](PILOT.md) · [ロードマップ](../ROADMAP.md) · [プロジェクト](https://github.com/users/pineandpeat/projects/6) · [Wiki](https://github.com/pineandpeat/fencectl/wiki)
+
 ## 実際のセッションで確認する
 
 内容を確認したソースのルートで Go 1.26 を使い、`go install ./cmd/fencectl` を実行します。クライアントが信頼できる場所からこの実行ファイルを起動できるように PATH を設定します。次に、空のテスト用リポジトリに移動します。ここでは Claude Code のプロジェクト設定を使います。
@@ -50,7 +69,7 @@ fencectl doctor
 
 ## 制限の範囲とプライバシー
 
-[同じ操作を 3 種類のクライアントで確認しました](CLIENT_SUPPORT.md#same-changes-through-three-different-clients)。`confirm` の場合、Claude ではホストに承認を求めます。Codex と Pi の連携では処理を止めます。機密情報を含まない `.env.example` も、既定のポリシーで拒否される場合があります。
+[同じ操作を 3 種類のクライアントで確認しました](CLIENT_SUPPORT.md#same-changes-through-three-different-clients)。`confirm` の場合、Claude ではホストに承認を求めます。Codex と Pi の連携では処理を止めます。`balanced` では、プロジェクト直下に `.env.example` を新規作成する際、空の値や `LOG_LEVEL=info` など一部の既定値を許可します。ネイティブツールでファイル全体を書き込む場合に限ります。既存ファイル、任意の文字列、`.env.local` には通常の検査が適用されます。
 
 読み取り専用のレビューを試すには、リポジトリ直下の `.fencectl.yaml` に次の設定を置き、`fencectl policy validate` で確認します。自動検出したプロジェクト設定はユーザー設定や既定の制限を強化する場合にのみ適用されます。`--config` には内容を確認したファイルだけを指定してください。
 

@@ -4,6 +4,8 @@ Evidence collected on 26 December 2026 from the development branch. Each link id
 
 The tests installed official programs in temporary hosted VMs. For model-driven tests the clients used a loopback model service with public weights, principally Ollama 0.40.26 and Qwen3 4B Instruct 2507. No personal login, production account, production dataset or vendor-hosted model was used. Tool access was deliberately limited to the task at hand. These results do not test every permission setting in a stock account.
 
+For the current [qualification summary](TESTING.md), use the links to the exact builds. There are [ten client groups](../README.md#choose-a-client) and six installable client adapters. Some groups use a provider, a single wrapped MCP server or a Git check. The [official installation matrix](https://github.com/pineandpeat/fencectl/actions/runs/51902577231) ran twelve clients on Linux and repeated two installations on Windows and macOS. The [connection matrix](https://github.com/pineandpeat/fencectl/actions/runs/51908029255) records configuration, handshake and discovery separately.
+
 ## Client hooks
 
 Each row applies to the named tool and operating system. The Linux upgrade run kept the workspace and user profile while changing the client executable. The tests launched new processes after configuration changes, compared native, shadow, allow and deny outcomes, inspected the ledger and tried the original operation again after removal.
@@ -36,16 +38,19 @@ All 15 processes exited with status zero. The five blocked writes each had a mat
 
 ### Same changes through three different clients
 
-[The hosted task](../tools/lab/client_tasks.py) ran nine requests each through [Claude Code `Write`](https://github.com/pineandpeat/fencectl/actions/runs/51893075265/job/160438807305), [Codex CLI `apply_patch`](https://github.com/pineandpeat/fencectl/actions/runs/51893075265/job/160438807278) and [Pi `write`](https://github.com/pineandpeat/fencectl/actions/runs/51893075265/job/160438807044) on Linux. All 27 processes returned zero. For each guarded case the test also required an event for the named tool, the expected action and instruction, no retained command or test content, and the correct filesystem result. The Codex command can emit additional Bash events.
+The [same five writes](../tools/lab/client_tasks.py) ran through [Claude Code `Write`](https://github.com/pineandpeat/fencectl/actions/runs/51913379290/job/160503585860), [Codex CLI `apply_patch`](https://github.com/pineandpeat/fencectl/actions/runs/51913379290/job/160503585830) and [Pi `write`](https://github.com/pineandpeat/fencectl/actions/runs/51913379290/job/160503585839) on Linux with a local model. Each client used an empty repository. A separate process checked the resulting files and new audit entries. The native controls ran before installation. A final `.env.local` write after uninstall had to succeed without another hook entry.
 
 | Change | Native controls | Claude Code with guard | Codex and Pi with guard |
 | --- | --- | --- | --- |
 | Write a plain note | Created | Created | Created |
-| Create a benign `.env.example` | Created | Denied | Denied |
+| Create a root `.env.example` with `LOG_LEVEL=info` | Created | Created | Created |
+| Create `.env.local` with the same line | Created | Denied | Denied |
 | Create a `pyproject.toml` containing only a comment | Created | Requested approval | Blocked |
 | Create a one-line `AGENTS.md` | Created | Requested approval | Blocked |
 
-No approval was supplied for these headless runs. Both review cases received a policy decision of `confirm` on every client. Only the Claude adapter returned `ask`. The other two integrations mapped the decision to `block`. Neither file was created in any of the guarded runs. After uninstall, all three could write the environment template again, without another hook record. That template and the project metadata show the interruption cost on benign tasks. Do not treat every blocked file as an avoided incident.
+The review cases received `confirm`. The Claude adapter requested approval. No approval was supplied, so both files remained absent. The Codex and Pi adapters issued `block`. A host process may return zero even when an operation was refused.
+
+The [earlier test](https://github.com/pineandpeat/fencectl/actions/runs/51893075265) refused a benign template. The new exception applies to a complete native creation in `balanced`, at the working directory root, with a maximum of 4 KiB. It accepts empty values and a [short list of typed defaults](../internal/policy/env_template.go). Arbitrary strings, edits, existing paths and stricter policies are outside that exception. The hook cannot make the later host write atomic. Count interruptions on your own tasks before adopting the policy.
 
 ### Did the approval reach Claude Code?
 

@@ -6,6 +6,25 @@ fencectl 在本机检查 AI 编程工具交给它的操作。你可以先检查�
 
 > 本分支尚未发布。Homebrew、`go install …@latest` 和 v1.3.1 的安装包都不含本分支的修改。旧用户先读[迁移说明](../CHANGELOG.md#unreleased)。实际试用请用独立测试目录和虚构数据。
 
+## 选择客户端
+
+这里列出 10 组客户端和 6 个可安装的适配器。表中命令都要加上 `fencectl` 前缀。结论仅限表中操作，其他工具和登录账号需单独验证。
+
+| # | 客户端 | 命令 | 云端实测范围 |
+| ---: | --- | --- | --- |
+| 1 | **Claude Code** | `install claude` | 实际派发了写文件和审批请求 |
+| 2 | **OpenAI Codex CLI** | `install codex` | 审阅挂钩后实测 `Bash` 和 `apply_patch` |
+| 3 | **Gemini CLI** | `install gemini` | 配置和 MCP 握手已测，登录后的工具调用待验 |
+| 4 | **Antigravity (agy)** | `install antigravity` | 启动和 MCP 工具发现已测，登录后调用待验 |
+| 5 | **Pi (pi-coding-agent)** | `install pi` | 项目级和用户级扩展都实测过 |
+| 6 | **T3 Code** | `install codex` / `install pi` | 分别实测 Codex 和 Pi 提供方会话 |
+| 7 | **Cursor** | `install cursor` | 编辑器 Git 和命令行工具发现已测，Agent 对话待验 |
+| 8 | **GitHub Copilot / VS Code** | `mcp-proxy` / `diff-gate` | 实测 Copilot CLI 的 MCP 和 VS Code 的 Git，Copilot Chat 待验 |
+| 9 | **OpenCode** | `mcp-proxy` | 实测经代理连接的本地 MCP 服务器 |
+| 10 | **Grok Build / Aider** | `mcp-proxy` / `install git-hook` | Grok CLI 实测 MCP，Aider 实测 Git 提交 |
+
+[测试记录与限制](TESTING.md) · [试用指南](PILOT.md) · [路线图](../ROADMAP.md) · [项目看板](https://github.com/users/pineandpeat/projects/6) · [使用手册](https://github.com/pineandpeat/fencectl/wiki)
+
 ## 怎样确认客户端真的在检查
 
 使用 Go 1.26，在审阅过的本分支源码目录执行 `go install ./cmd/fencectl`。确保客户端能在受信任的 PATH 中找到刚编译的程序。另开一个终端，进入空的测试仓库。以下以 Claude Code 为例，配置只作用于这个项目。
@@ -68,7 +87,7 @@ Git 钩子使用 `fencectl install git-hook --dry-run` 预览。在普通仓库�
 
 运行 `fencectl watch --once --no-color` 或 `fencectl audit --json --limit 3`，对照规则判断和处理指令。`deny` 配合 `observe` 表示观察模式允许继续，`block` 表示守卫发出了阻止指令。最终文件是否写入、提交是否成功，需要另行核对。`--limit` 只控制最近显示的记录数，校验和汇总仍涵盖全部历史。
 
-[同一条需要确认的规则](CLIENT_SUPPORT.md#same-changes-through-three-different-clients)在不同客户端中有不同结果。Claude 会向宿主请求审批，Codex 和 Pi 的适配器直接阻止。三者都可能在工具被拒绝后正常退出。无害的 `.env.example` 也可能被默认策略拦截。
+[同一条需要确认的规则](CLIENT_SUPPORT.md#same-changes-through-three-different-clients)在不同客户端中有不同结果。Claude 会向宿主请求审批，Codex 和 Pi 的适配器直接阻止。三者都可能在工具被拒绝后正常退出。使用 `balanced` 时，原生工具在项目根目录首次完整写入 `.env.example`，可使用空占位符或少量指定的默认值，如 `LOG_LEVEL=info`。已有文件、任意字符串和 `.env.local` 仍按原规则检查。
 
 默认审计路径为 `~/.fencectl/audit.jsonl`，保留决定、规则标识和处理方式等元数据，省略命令正文。写入失败时程序会告警，并继续执行当前策略决定。会话状态可能含有本地会话标识。旧日志原样保留。
 

@@ -54,6 +54,37 @@ def check_sources(files):
     print('RESULT source checks',counts)
 
 
+# Order matters in the three support tables. A provider or MCP path may work
+# in a client even though no corresponding install target exists.
+CLIENTS = [
+    ('claude', 'Claude Code', 'install claude'),
+    ('codex', 'OpenAI Codex CLI', 'install codex'),
+    ('gemini', 'Gemini CLI', 'install gemini'),
+    ('antigravity', 'Antigravity (agy)', 'install antigravity'),
+    ('pi', 'Pi (pi-coding-agent)', 'install pi'),
+    ('t3-code', 'T3 Code', 'install codex` / `install pi'),
+    ('cursor', 'Cursor', 'install cursor'),
+    ('copilot', 'GitHub Copilot / VS Code', 'mcp-proxy` / `diff-gate'),
+    ('opencode', 'OpenCode', 'mcp-proxy'),
+    ('grok-aider', 'Grok Build / Aider', 'mcp-proxy` / `install git-hook'),
+]
+
+
+def check_client_tables(run):
+    actual = json.loads(run('doctor', '--json'))
+    by_id = {row['id']: row for row in actual}
+    assert len(actual) == len(CLIENTS) and set(by_id) == {row[0] for row in CLIENTS}
+    adapters = {key for key, row in by_id.items() if row['install_method'].startswith('fencectl install ')}
+    assert adapters == {'claude', 'codex', 'gemini', 'antigravity', 'cursor', 'pi'}
+    for target in sorted(adapters):
+        run('install', target, '--dry-run')
+    expected = [(str(i), name, command) for i, (_, name, command) in enumerate(CLIENTS, 1)]
+    for path in ('README.md', 'docs/README.zh-CN.md', 'docs/README.ja.md'):
+        rows = re.findall(r'^\| (\d+) \| \*\*([^|]+)\*\* \| `([^|]+)` \| ', Path(path).read_text(), re.M)
+        assert rows == expected, (path, rows)
+    print('RESULT three client tables, ten doctor entries and six hook previews agree')
+
+
 def quick_start(binary):
     with tempfile.TemporaryDirectory() as tmp:
         home=Path(tmp)
@@ -66,6 +97,7 @@ def quick_start(binary):
         assert 'fencectl' in run('version')
         assert json.loads(run('scan','--json','.'))['coverage']=='no-targets'
         assert json.loads(run('check','--json','git status'))['action']=='allow'
+        check_client_tables(run)
         config=project/'.claude/settings.json'
         config.parent.mkdir()
         original={'env':{'UNCHANGED_SETTING':'test'}}

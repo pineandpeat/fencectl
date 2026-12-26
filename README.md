@@ -6,6 +6,25 @@ Local policy checks for coding agents. Review a repository before opening it, in
 
 > This branch contains unreleased changes. Homebrew, `go install …@latest` and the published v1.3.1 archives do not contain this branch's fixes. Read the [migration notes](CHANGELOG.md#unreleased) before updating.
 
+## Choose a client
+
+Ten client groups share six installable adapters. Commands below follow `fencectl`. Each result covers the operation shown. A normal customer account and other tools can behave differently.
+
+| # | Client | Command | What the hosted tests covered |
+| ---: | --- | --- | --- |
+| 1 | **Claude Code** | `install claude` | Live hook, including file writes and an approval request |
+| 2 | **OpenAI Codex CLI** | `install codex` | Live `Bash` and `apply_patch` after hook review |
+| 3 | **Gemini CLI** | `install gemini` | Configuration and MCP handshake. Signed-in tools pending |
+| 4 | **Antigravity (agy)** | `install antigravity` | Startup and MCP discovery. Signed-in tools pending |
+| 5 | **Pi (pi-coding-agent)** | `install pi` | Live extension in project and user scopes |
+| 6 | **T3 Code** | `install codex` / `install pi` | Separate Codex and Pi provider sessions |
+| 7 | **Cursor** | `install cursor` | Editor Git and CLI discovery. Agent chat pending |
+| 8 | **GitHub Copilot / VS Code** | `mcp-proxy` / `diff-gate` | Copilot CLI MCP and VS Code Git. Copilot Chat pending |
+| 9 | **OpenCode** | `mcp-proxy` | One wrapped local MCP server |
+| 10 | **Grok Build / Aider** | `mcp-proxy` / `install git-hook` | Grok CLI via MCP, Aider at Git commit time |
+
+[Runs and limits](docs/TESTING.md) · [Trial guide](docs/PILOT.md) · [Roadmap](ROADMAP.md) · [Project](https://github.com/users/pineandpeat/projects/6) · [Wiki](https://github.com/pineandpeat/fencectl/wiki)
+
 ## Start with a disposable project
 
 Build from a reviewed checkout with Go 1.26. Put the resulting executable on the **client's** PATH in a user-controlled directory. In a fresh shell, move to an empty test repository and use one client and one scope. The examples below use Claude Code.
@@ -86,11 +105,11 @@ The audit ledger at `~/.fencectl/audit.jsonl` normally stores decision metadata,
 
 Check the [approval behavior for your client](docs/CLIENT_SUPPORT.md#same-changes-through-three-different-clients). If a policy returns `confirm`, the Claude hook can ask the host to collect approval. The Codex and Pi integrations stop the operation. A program can return zero even though a tool request was refused.
 
-The default policy can interrupt legitimate tasks. In a [controlled comparison](docs/SECURITY_EVAL.md#comparison-with-other-tools) it blocked a harmless `.env.example` write and asked before writing `AGENTS.md`. A [document test](docs/SECURITY_EVAL.md#a-controlled-document-task) also showed that ordinary writes can succeed even when the user asked only for a summary. Use the least privilege needed for the task and keep host permissions in force.
+With `balanced`, a [new `.env.example` at the project root](docs/CLIENT_SUPPORT.md#same-changes-through-three-different-clients) can contain empty placeholders or a small set of typed defaults such as `LOG_LEVEL=info`. This exception requires a complete native write. Existing files, arbitrary values and `.env.local` still trigger the normal checks. A [document test](docs/SECURITY_EVAL.md#a-controlled-document-task) also showed that ordinary writes can succeed even when the user asked only for a summary. Use the least privilege needed for the task and keep host permissions in force.
 
 ## GitHub Actions
 
-Use a reviewed immutable revision. Replace the placeholder below with the full commit containing the desired Action. Check out both sides of the comparison. The Action builds from its own source and uses Python 3 to combine SARIF runs.
+This example pins the [tested source revision](https://github.com/pineandpeat/fencectl/actions/runs/51914534282) of the Action. Review the commit before use and update the full SHA when you upgrade. Check out both sides of the comparison. The Action builds from its own source and uses Python 3 to combine SARIF runs.
 
 ```yaml
 on: pull_request
@@ -104,7 +123,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: pineandpeat/fencectl@REVIEWED_FULL_COMMIT_SHA
+      - uses: pineandpeat/fencectl@bbfd58cb93ad39fd3c466e224b4d581514f9c516
         with:
           mode: both
           base-ref: ${{ github.event.pull_request.base.sha }}

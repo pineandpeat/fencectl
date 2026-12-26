@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-These changes are on the development branch. Existing releases and package-manager installations retain their previous behavior.
+These changes apply to source builds. Existing releases and package-manager installations retain their previous behavior.
 
 ### Migration
 
@@ -10,7 +10,14 @@ These changes are on the development branch. Existing releases and package-manag
 - MCP proxy status omits the upstream URL and shows the effective read-only mode. New unnamed servers use an opaque lock key. A matching legacy pin migrates on the next verified catalog. A mismatch still blocks. Review old lock files and logs for sensitive values. Use a stable, public `--name` when connection arguments change.
 - Verification commands reject unused positional inputs. Use `policy validate --config path`, `policy replay --audit path`, or `verify --config path`. Keep attestation creation flags separate from `attest --verify`.
 - `supply-chain --verify-registry` accepts public names only, including scoped npm names. Omit version tags, private paths and URLs. A missing publication date, redirect or unreadable response returns exit 2. PyPI age uses [Simple Index file upload times](https://docs.pypi.org/api/index-api/) and [normalized project names](https://packaging.python.org/en/latest/specifications/name-normalization/).
-- The supported client list now has ten groups. A configuration lock can report `untracked` entries for paths that are no longer tracked. Review the difference and any controls you still need before refreshing the lock.
+- The supported client list now has ten groups. A configuration lock can report `untracked` entries for paths that are outside the new scope. Review the difference and any controls you still need before refreshing the lock.
+- `attest --out` now requires a new path. Existing keys and bundles are preserved. Verification rejects ambiguous metadata and a mismatched trusted key.
+- A complete native write of a new root `.env.example` under `balanced` may contain empty placeholders and selected typed defaults such as `LOG_LEVEL=info`. Existing templates, partial edits and arbitrary values stay subject to the ordinary checks.
+- Keep explicit arguments to `exec` separate. Policy review preserves spaces within arguments and uses assignment values at the point each command appears. The same launch and audit path now serves both sandbox entry points.
+- Corrupt state, unknown vault versions, duplicate environment assignments and unreadable inputs cause errors. Back up existing data before attempting recovery. A missing vault key does not trigger replacement of the old vault.
+- Review newly reported configuration issues in JSON, JSONC, TOML and YAML. The shared settings catalog covers local overrides and profile locations. Missing and unknown MCP endpoints can make a scan incomplete.
+- Staged checks preserve Git-quoted filenames and lines that begin with `++`. SARIF encodes spaces, Unicode and reserved URI characters so GitHub can locate the affected line.
+- A client tool with a session lock must still be permitted by the current policy. The MCP proxy checks bounded HTTP and event stream messages and terminates when the upstream process exits.
 
 - Preview one client with `install <client> --dry-run`. A global profile honors absolute `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `PI_CODING_AGENT_DIR`. Pi now uses `~/.pi/agent/extensions` by default. Antigravity uses `~/.gemini/config/hooks.json` for a global definition. Reinstall to migrate exact known legacy definitions. A customized hook needs review.
 - Codex tracks `Bash|apply_patch` for `PreToolUse`. Review changed entries in `/hooks`. Configuration alone is never sufficient for a live claim. `doctor --verify` is limited to protocol examples. `doctor --live` requires two fresh operator-directed tests.
@@ -105,7 +112,7 @@ Focused reliability release addressing all 5 findings from independent security 
 ## [v0.8.0] - 2026-12-25 — Egress Allowlist Proxy, Trail of Bits Arg-Injection & Repo/CI Supply-Chain Scanner
 - **Domain-Allowlist Egress Proxy (`fencectl sandbox --allow-host <domain>`)** ([#4](https://github.com/pineandpeat/fencectl/issues/4)): Built-in loopback HTTP/HTTPS `CONNECT` proxy with wildcard domain matching (`*.npmjs.org`), anti-SSRF dialer (rejecting DNS rebinding to loopback/RFC1918/cloud metadata IPs), Seatbelt kernel raw-socket blocking, and `--no-localhost`.
 - **Trail of Bits Allowlist Argument-Injection Pack** ([#4](https://github.com/pineandpeat/fencectl/issues/4)): Blocks `go test -exec`, `go run -exec`, `rg --pre`, `find -exec <shell/interpreter/net>`, `git -c diff.external`/`filter.*.clean`/`filter.*.smudge`/`merge.*.driver`/`sequence.editor`/`--upload-pack`, and `npm`/`pnpm`/`yarn --script-shell`.
-- **IDE Deep-Link Hijacking Defense (`CursorJack CVE-2026-149027`)**: Blocks `cursor://`, `vscode://`, `vscode-insiders://`, `windsurf://`, `antigravity://`, and `zed://` deep links across both shell commands (`open`/`xdg-open`) and agent fetch tools.
+- **IDE Deep-Link Hijacking Defense (`CursorJack CVE-2026-149027`)**: Blocks `cursor://`, `vscode://`, `vscode-insiders://`, `antigravity://`, and `zed://` deep links across both shell commands (`open`/`xdg-open`) and agent fetch tools.
 - **Repo & CI Supply-Chain Scanner** ([#5](https://github.com/pineandpeat/fencectl/issues/5)):
   - Poisoned `.git/config` execution directives (`core.fsmonitor`, `core.sshCommand`, `core.hooksPath`, `diff.external`, `filter.*`) + nested bare-repo `.git` escape detection (`CVE-2026-45033`).
   - `package.json` lifecycle script (`preinstall`/`install`/`postinstall`/`prepare`) AST analysis.

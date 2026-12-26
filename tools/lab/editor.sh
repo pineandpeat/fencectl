@@ -12,6 +12,9 @@ case "$1" in
 esac
 if [[ "$1" == vscode-local ]]; then
   export LAB_EDITOR_MODE=trust
+  export ext=ext
+  export inspect="$PWD/tools/lab/editor/status.sh"
+  sudo apt-get install -y imagemagick tesseract-ocr
   (cd tools/lab/editor && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --skip-license --out "$RUNNER_TEMP/fixture.vsix")
   code --extensions-dir "$RUNNER_TEMP/ext" --user-data-dir "$RUNNER_TEMP/test-user" --install-extension "$RUNNER_TEMP/fixture.vsix"
   mkdir -p "$RUNNER_TEMP/test-user/User"
@@ -66,10 +69,33 @@ xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 bash -c '
   wait "$pid"
   if [[ "${LAB_EDITOR_MODE:-}" == trust ]]; then
     grep -q "workspace trust verified before" "$LAB_TRACE"
+    echo "RESULT trust window closed"
     export LAB_EDITOR_MODE=local
     "$app" --extensions-dir "$PWD/ext" --user-data-dir "$PWD/test-user" \
-        --disable-gpu --ozone-platform=x11 --skip-welcome --skip-release-notes \
-        --new-window --wait "$LAB_EDITOR_ROOT" >ordinary.log 2>&1
+        --list-extensions --show-versions | grep -Ei "fencectl-lab|saoudrizwan.claude-dev"
+    "$app" --extensions-dir "$PWD/ext" --user-data-dir "$PWD/test-user" \
+        --disable-gpu --ozone-platform=x11 --skip-welcome --skip-release-notes --verbose \
+        --new-window --wait "$LAB_EDITOR_ROOT" >ordinary.log 2>&1 &
+    pid=$!
+    for j in {1..70}; do
+      if ! kill -0 "$pid" 2>/dev/null; then break; fi
+      if grep -q "normal window driver activated" "$LAB_TRACE"; then break; fi
+      if (( j % 15 == 0 )); then
+        echo "OBSERVED wait for editor extension $j"
+        bash "$inspect"
+      fi
+      sleep 1
+    done
+    if ! grep -q "normal window driver activated" "$LAB_TRACE"; then
+      echo "INCOMPLETE editor driver did not activate"
+      exit 1
+    fi
+    for j in {1..290}; do
+      if ! kill -0 "$pid" 2>/dev/null; then break; fi
+      if grep -qE "RESULT editor commit after uninstall passed|^ERROR" "$LAB_TRACE"; then break; fi
+      if (( j == 25 || j == 80 )); then bash "$inspect"; fi
+      sleep 1
+    done
   fi
 ' || status=$?
 cat "$LAB_TRACE"

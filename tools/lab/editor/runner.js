@@ -11,6 +11,7 @@ const vscode = require('vscode')
 exports.activate = () => {
   if (process.env.LAB_EDITOR_MODE !== 'local' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted'
       || process.env.GITHUB_ACTIONS !== 'true' || !process.env.LAB_EDITOR_ROOT) return
+  fs.appendFileSync(process.env.LAB_TRACE,'RESULT normal window driver activated\n')
   // This is the packaged test driver in a normal, isolated editor window.
   setImmediate(() => exports.run().catch(() => {}).finally(() =>
     vscode.commands.executeCommand('workbench.action.closeWindow')))

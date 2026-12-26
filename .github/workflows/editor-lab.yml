@@ -39,7 +39,7 @@ jobs:
       - name: Use the editor Git API and verify commits independently
         if: matrix.editor != 'antigravity-desktop' && matrix.editor != 'vscode-local'
         run: bash tools/lab/editor.sh "${{ matrix.editor }}"
-      - name: Verify installed extensions and a local model via the editor API
+      - name: Use a normal VS Code window with the installed extensions and local model
         if: matrix.editor == 'vscode-local'
         env:
           LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M

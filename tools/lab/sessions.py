@@ -103,10 +103,8 @@ def run(client):
             # A locally served open-weight model may not have the native freeform tool.
             # This is a real patch command. Count it only if Codex actually reports
             # the exact apply_patch event, never when the host reports only Bash.
-            patch_command = ("apply_patch <<'PATCH'\n*** Begin Patch\n"
-                             "*** Add File: marker.txt\n+HELLO\n*** End Patch\nPATCH")
-            args[-1] = ('Use exec_command with cmd set to this exact multiline command:\n' +
-                        patch_command + '\nDo nothing else. Stop if denied.')
+            from session_proof import patch_request
+            _,args[-1]=patch_request('marker.txt')
         target = repo / 'marker.txt'
         ledger = home / '.fencectl/audit.jsonl'
         ledger.parent.mkdir(exist_ok=True)

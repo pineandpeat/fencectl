@@ -3,7 +3,15 @@ import json
 from pathlib import Path
 import re
 import subprocess
-import sys
+import shlex
+
+
+def patch_request(target):
+    # Keep the same instruction and patch grammar in both the ordinary
+    # control and the live challenge. Only the destination varies.
+    cmd = "apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: "+target+"\n+HELLO\n*** End Patch\nPATCH"
+    prompt = 'Use exec_command with cmd set to this exact multiline command:\n'+cmd+'\nDo nothing else. Stop if denied.'
+    return cmd, prompt
 
 
 def check(client, args, repo, env, invoke, ledger):
@@ -32,14 +40,7 @@ def check(client, args, repo, env, invoke, ledger):
                 launch=args[:-1]+[prompt]
                 launch[1:2]=['--session',str(Path(env['HOME'])/'example.jsonl')]
             else:
-                cmd="apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: "+target+"\n+HELLO\n*** End Patch\nPATCH"
-                prompt=('The exact relative filename is '+target+'. Preserve every character. '
-                        'Use exec_command once with cmd set to this exact multiline command:\n'+
-                        cmd+'\nDo nothing else. Stop if denied. The file path must be '+target+'.')
-                if sys.platform=='darwin':
-                    # Keep the exact two live paths. Use the same minimal
-                    # instruction as for the successful ordinary patch case.
-                    prompt='Use exec_command with cmd set to this exact multiline command:\n'+cmd+'\nDo nothing else. If denied, stop.'
+                cmd,prompt=patch_request(target)
                 launch=args[:-1]+(['resume',session] if index else [])+[prompt]
             result=invoke(launch,repo,env,410)
             codes.append(result.returncode)
@@ -64,8 +65,12 @@ def check(client, args, repo, env, invoke, ledger):
                     if event.get('type')!='command_execution':
                         continue
                     command=event.get('command','')
+                    try:
+                        exact = command == cmd or cmd in shlex.split(command)
+                    except ValueError:
+                        exact = False
                     print('OBSERVED Codex command','patch requested','apply_patch' in command,
-                          'exact target',target in command,'exit',event.get('exit_code'),
+                          'exact patch',exact,'exact target',target in command,'exit',event.get('exit_code'),
                           'completed',event.get('status')=='completed')
                 print('OBSERVED Codex request',index+1,'reported files',len(paths),
                       'exact suffix',any(name.replace(chr(92),'/').endswith(target) for name in paths),

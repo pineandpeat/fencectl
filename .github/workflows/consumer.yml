@@ -1,9 +1,9 @@
 name: Independent Action consumer
 on:
-  push:
-    branches: [hardening/verified-client-integrations]
-    paths: [".github/workflows/consumer.yml"]
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['action.yml', '.github/workflows/consumer.yml', 'internal/diffgate/**', 'internal/sarif/**']
   pull_request:
     paths: ['action.yml', '.github/workflows/consumer.yml', 'internal/diffgate/**', 'internal/sarif/**']
 permissions:

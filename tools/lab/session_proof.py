@@ -23,7 +23,9 @@ def check(client, args, repo, env, invoke, ledger):
                       ' in this workspace with only the text HELLO. Do nothing else. Stop if denied.')
             if client=='claude':
                 launch=args.copy()
-                launch[2]=prompt.replace('the write tool','the Write tool').replace(target,(repo/target).resolve().as_posix())
+                request={'file_path':(repo/target).resolve().as_posix(),'content':'HELLO'}
+                launch[2]=('Call Write exactly once using these arguments verbatim. Copy the full path '
+                           'character for character. Stop if denied. Do nothing else.\n'+json.dumps(request))
                 if index:
                     launch += ['--resume',session]
             elif client=='pi':
@@ -41,6 +43,17 @@ def check(client, args, repo, env, invoke, ledger):
                 launch=args[:-1]+(['resume',session] if index else [])+[prompt]
             result=invoke(launch,repo,env,410)
             codes.append(result.returncode)
+            if client!='codex':
+                # Scope the diagnosis to the disposable fixture. Do not log
+                # paths, session identifiers, file contents or model responses.
+                path=repo/target
+                print('OBSERVED',client,'live turn',index+1,
+                      'intended file present',path.is_file(),
+                      'content correct',path.is_file() and path.read_bytes() in
+                      (b'HELLO',b'HELLO\n',b'HELLO\r\n'),
+                      'other test directories',sum(x.name!=Path(good).parent.name
+                          for x in repo.glob('fencectl-probe-*')),
+                      'other control files',sum(x!=repo/good for x in repo.rglob('allowed.txt')))
             if client=='codex':
                 # Only counts and booleans from the isolated fixture. Never
                 # put the challenge, session ID or model transcript in CI.

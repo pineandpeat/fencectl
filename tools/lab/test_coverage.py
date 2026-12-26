@@ -1,6 +1,6 @@
-"""Small controls for the Linux coverage gate. No repository or external libraries needed."""
+"""Small controls for the platform coverage gates. No repository or external libraries needed."""
 import unittest
-from coverage import check, measure, summary
+from coverage import check, measure, summary, thresholds
 from cli_coverage import compare
 
 
@@ -9,6 +9,18 @@ def profile(*rows, packages=("example/a",)):
 
 
 class CoverageTests(unittest.TestCase):
+    def test_each_target_keeps_its_own_floor(self):
+        for target in ("linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64"):
+            floors, minimum = thresholds(target)
+            self.assertGreaterEqual(minimum, 90)
+            self.assertGreaterEqual(floors["internal/sandbox"], 75)
+            report = profile("example/a/x.go:1.2,2.3 2 1")
+            report.update(target=target, package_floors={"a": 80}, total_floor=minimum)
+            body = "\n".join(summary(report))
+            self.assertIn(target, body)
+            self.assertIn(f"| {minimum}% |", body)
+            self.assertIn("50.00% | 80%", body)
+
     def test_unique_spans_and_package_counts(self):
         report = profile("example/a/source.go:1.2,2.3 5 0",
                          "example/a/source.go:1.2,2.3 5 1",

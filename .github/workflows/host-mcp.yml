@@ -48,6 +48,8 @@ jobs:
       - name: Run real local model against a single harmless MCP tool
         if: matrix.phase == 'live'
         env:
+          OLLAMA_NUM_PARALLEL: "1"
+          OLLAMA_KEEP_ALIVE: 2h
           LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
         run: |
           bash tools/lab/ollama.sh install

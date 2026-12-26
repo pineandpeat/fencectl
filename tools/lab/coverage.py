@@ -62,13 +62,23 @@ def check(report, go_total, floors=FLOORS, total_floor=TOTAL_FLOOR):
     return failed
 
 
+def thresholds(target):
+    # Other backends compile a different set of files. Never add their hits
+    # to the Linux profile. The main job uses the default linux/amd64 gate.
+    if target.startswith("linux/"):
+        return dict(FLOORS), TOTAL_FLOOR
+    return {**FLOORS, "internal/sandbox": 75}, 90
+
+
 def summary(report):
-    yield "## Go statement coverage on Linux"
+    yield "## Go statement coverage on " + report.get("target", "linux/amd64")
+    required = report.get("total_floor", TOTAL_FLOOR)
+    floors = report.get("package_floors", FLOORS)
     yield ""
     yield "| Package | Covered | Total | Missed | Coverage | Required |"
     yield "| --- | ---: | ---: | ---: | ---: | ---: |"
     for name, (covered, total) in [("All", report["total"]), *sorted(report["packages"].items())]:
-        minimum = TOTAL_FLOOR if name == "All" else FLOORS.get(name)
+        minimum = required if name == "All" else floors.get(name)
         gate = f"{minimum}%" if minimum else "—"
         pct = f"{100 * covered / total:.2f}%" if total else "n/a"
         yield f"| `{name}` | {covered} | {total} | {total-covered} | {pct} | {gate} |"
@@ -90,6 +100,7 @@ def main():
     parser.add_argument("functions", type=Path, help="go tool cover -func output")
     parser.add_argument("--module", required=True)
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--target", choices=("linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64"), default="linux/amd64")
     args = parser.parse_args()
     expected = set(args.packages.read_text().splitlines())
     with args.profile.open() as fp:
@@ -98,14 +109,15 @@ def main():
                       args.functions.read_text(), re.M)
     if not match:
         raise ValueError("Missing Go coverage total")
-    failed = check(report, float(match.group(1)))
-    report.update(total_floor=TOTAL_FLOOR, package_floors=FLOORS, failures=failed)
+    floors, minimum = thresholds(args.target)
+    failed = check(report, float(match.group(1)), floors, minimum)
+    report.update(target=args.target, total_floor=minimum, package_floors=floors, failures=failed)
     if args.json:
         args.json.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     md = "\n".join(summary(report)) + "\n"
     print(md)
     if path := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(path, "a") as fp:
+        with open(path, "a", encoding="utf-8") as fp:
             fp.write(md)
     if failed:
         sys.exit("Coverage below required minimum: " + ", ".join(failed))

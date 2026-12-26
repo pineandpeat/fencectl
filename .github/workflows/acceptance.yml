@@ -11,6 +11,7 @@ on:
       - 'go.*'
       - 'action.yml'
       - 'tools/lab/contracts.py'
+      - 'tools/lab/*coverage.py'
       - 'tools/lab/migrate.py'
       - 'tools/lab/terminal.py'
       - 'tools/lab/landlock.py'
@@ -44,8 +45,22 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/pineandpeat/fencectl/internal/cli.Version=$version" -o "$RUNNER_TEMP/fencectl.exe" ./cmd/fencectl
           "$RUNNER_TEMP/fencectl.exe" version
           go vet ./...
-          go test -count=1 ./...
+          dir="$RUNNER_TEMP/coverage"
+          mkdir -p "$dir"
+          go list ./... > "$dir/packages.txt"
+          go test -count=1 -covermode=set -coverpkg=./... -coverprofile="$dir/cover.out" ./...
+          go tool cover -func="$dir/cover.out" > "$dir/functions.txt"
+          python -I -X utf8 tools/lab/coverage.py "$dir/cover.out" "$dir/packages.txt" "$dir/functions.txt" \
+            --module "$(go list -m)" --target "$(go env GOOS)/$(go env GOARCH)" --json "$dir/statements.json"
           "$RUNNER_TEMP/fencectl.exe" eval
+      - name: Save the target's profile separately
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-coverage-${{ matrix.os }}
+          path: ${{ runner.temp }}/coverage/
+          retention-days: 14
+          if-no-files-found: error
       - name: Check behavior using the compiled binary
         shell: bash
         run: python tools/lab/contracts.py "$RUNNER_TEMP/fencectl.exe"

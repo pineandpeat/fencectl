@@ -86,8 +86,8 @@ jobs:
           echo "RESULT invalid ref, same commit, invalid mode and invalid boolean rejected"
       - name: Add a harmless skipped test with a private marker
         run: |
-          printf 'func TestDemo(t *testing.T) { t.Skip("FENCE_PRIVATE_SAMPLE") }\n' > demo_test.go
-          git add demo_test.go
+          printf 'func TestDemo(t *testing.T) { t.Skip("FENCE_PRIVATE_SAMPLE") }\n' > '测试 notes #12%_test.go'
+          git add -- '测试 notes #12%_test.go'
           git commit -qm 'Flagged change'
       - id: flagged
         uses: ./vendor/fencectl
@@ -104,7 +104,12 @@ jobs:
           raw=open('flagged.sarif').read()
           runs=json.loads(raw)['runs']
           assert len(runs)==2
-          assert any(i['ruleId']=='diff/test-skip-added' for r in runs for i in r['results'])
+          from urllib.parse import quote
+          flagged=[i for r in runs for i in r['results'] if i['ruleId']=='diff/test-skip-added']
+          assert len(flagged)==1
+          loc=flagged[0]['locations'][0]['physicalLocation']
+          assert loc['artifactLocation']['uri']==quote('测试 notes #12%_test.go')
+          assert loc['region']['startLine']==1
           assert 'FENCE_PRIVATE_SAMPLE' not in raw, 'source snippet in SARIF'
           print('RESULT flagged diff rejected with a usable report')
           PY

@@ -7,12 +7,16 @@ import os
 import re
 import sys
 
-TOTAL_FLOOR = 90
+TOTAL_FLOOR = 94
 FLOORS = {
     "adapters/pi": 100,
-    "internal/agents": 93, "internal/ast": 94, "internal/audit": 80, "internal/cli": 90,
-    "internal/hook": 95, "internal/mcpguard": 92, "internal/policy": 90,
-    "internal/sandbox": 84, "internal/scanner": 83, "internal/secretbroker": 87,
+    "internal/agents": 93, "internal/ast": 95, "internal/audit": 92, "internal/cli": 93,
+    "internal/clientfiles": 100, "internal/configlock": 92, "internal/diffgate": 95,
+    "internal/fsutil": 70, "internal/hook": 98, "internal/mcpguard": 93,
+    "internal/monitor": 98, "internal/policy": 95, "internal/probe": 80,
+    "internal/redact": 95, "internal/redteam": 90, "internal/sandbox": 85,
+    "internal/sarif": 95, "internal/scanner": 94, "internal/secretbroker": 92,
+    "internal/state": 95, "internal/strictjson": 95, "internal/supplychain": 95,
 }
 BLOCK = re.compile(r"(.+\.go):(\d+\.\d+,\d+\.\d+)\s+(\d+)\s+(\d+)")
 
@@ -65,9 +69,12 @@ def check(report, go_total, floors=FLOORS, total_floor=TOTAL_FLOOR):
 def thresholds(target):
     # Other backends compile a different set of files. Never add their hits
     # to the Linux profile. The main job uses the default linux/amd64 gate.
-    if target.startswith("linux/"):
-        return dict(FLOORS), TOTAL_FLOOR
-    return {**FLOORS, "internal/sandbox": 75}, 90
+    floors = dict(FLOORS)
+    if target.startswith("darwin/"):
+        floors["internal/sandbox"] = 92
+    elif target.startswith("windows/"):
+        floors["internal/sandbox"] = 89
+    return floors, TOTAL_FLOOR
 
 
 def summary(report):

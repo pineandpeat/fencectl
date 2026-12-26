@@ -12,8 +12,10 @@ class CoverageTests(unittest.TestCase):
     def test_each_target_keeps_its_own_floor(self):
         for target in ("linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64"):
             floors, minimum = thresholds(target)
-            self.assertGreaterEqual(minimum, 90)
-            self.assertGreaterEqual(floors["internal/sandbox"], 75)
+            self.assertGreaterEqual(minimum, 94)
+            platform = target.split("/")[0]
+            self.assertGreaterEqual(floors["internal/sandbox"], {"linux": 85, "darwin": 92, "windows": 89}[platform])
+            self.assertGreaterEqual(floors["internal/cli"], 93)
             report = profile("example/a/x.go:1.2,2.3 1 1", "example/a/x.go:3.2,4.3 1 0")
             report.update(target=target, package_floors={"a": 80}, total_floor=minimum)
             body = "\n".join(summary(report))

@@ -2,6 +2,7 @@ package sarif
 
 import (
 	"encoding/json"
+	"net/url"
 	"sort"
 
 	"github.com/pineandpeat/fencectl/internal/policy"
@@ -94,9 +95,12 @@ func FromFindings(version string, findings []policy.Finding) Log {
 			Message: Message{Text: f.Title + ": " + f.Reason},
 		}
 		if f.File != "" {
+			// Git paths are literal bytes. Escape delimiters and keep a colon
+			// in the first component from becoming a URI scheme.
+			artifact := url.URL{Path: f.File}
 			loc := Location{
 				PhysicalLocation: PhysicalLocation{
-					ArtifactLocation: ArtifactLocation{URI: f.File},
+					ArtifactLocation: ArtifactLocation{URI: artifact.String()},
 				},
 			}
 			if f.Line > 0 {

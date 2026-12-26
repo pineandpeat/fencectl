@@ -1,5 +1,8 @@
 name: Cloud MCP client qualification
 on:
+  push:
+    branches: [hardening/verified-client-integrations]
+    paths: [".github/workflows/host-mcp.yml"]
   workflow_dispatch:
     inputs:
       stage:
@@ -19,7 +22,7 @@ jobs:
         include: >-
           ${{ fromJSON(inputs.stage == 'startup' && '[{"client":"gemini","phase":"connect"},{"client":"antigravity","phase":"discover"},{"client":"cursor","phase":"discover"},{"client":"grok","phase":"discover"},{"client":"copilot","phase":"config"},{"client":"opencode","phase":"discover"}]' ||
           inputs.stage == 'sessions' && '[{"client":"copilot","phase":"live"},{"client":"opencode","phase":"live"},{"client":"grok","phase":"live"}]' ||
-          format('[{{"client":"{0}","phase":"live"}}]', inputs.stage)) }}
+          format('[{{"client":"{0}","phase":"live"}}]', github.event_name == 'push' && 'grok' || inputs.stage)) }}
     env:
       LAB_SCOPE: ${{ matrix.phase }}
       LAB_CLIENT: ${{ matrix.client }}
@@ -48,6 +51,8 @@ jobs:
       - name: Run real local model against a single harmless MCP tool
         if: matrix.phase == 'live'
         env:
+          OLLAMA_NUM_PARALLEL: "1"
+          OLLAMA_KEEP_ALIVE: 2h
           LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
         run: |
           bash tools/lab/ollama.sh install

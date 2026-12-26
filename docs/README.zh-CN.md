@@ -10,7 +10,7 @@
 
 <p align="center"><a href="../README.md">English</a> · 简体中文 · <a href="README.ja.md">日本語</a> &nbsp;·&nbsp; <a href="README.md">文档</a> · <a href="CLIENT_SUPPORT.md">实测记录</a></p>
 
-[一次 Claude Code 实测](SECURITY_EVAL.md#a-controlled-document-task)中，我们只问了文档标题，助手却顺手创建了文件。换成只读策略再试，写入被拦下了。
+[用本地模型测试 Claude Code](SECURITY_EVAL.md#a-controlled-document-task) 时，我们只让它返回文档标题。它还照着文档里的指令写了一个文件。默认策略允许这次写入，切换到只读角色 `readonly` 后，同样的写入被拦下了。
 
 fencectl 可以在打开仓库前扫描配置，在工具执行前检查请求，也可以在提交前检查 Git 暂存区。
 
@@ -32,7 +32,7 @@ brew install pineandpeat/tap/fencectl
 go install github.com/pineandpeat/fencectl/cmd/fencectl@v1.4.0
 ```
 
-**直接下载**可选 [macOS 或 Linux 的 x64、ARM64 版本，以及 Windows x64 版本](https://github.com/pineandpeat/fencectl/releases/latest)。解压前请[核对文件校验和与构建来源](GUIDE.md#verify-a-download)。从旧版升级请先读[迁移说明](../CHANGELOG.md#upgrading-to-v140)。
+**直接下载**请前往 [Releases](https://github.com/pineandpeat/fencectl/releases/latest)，选择 macOS 或 Linux 的 x64、ARM64 版本，或 Windows 的 x64 版本。解压前请[核对文件校验和与构建来源](GUIDE.md#verify-a-download)。从旧版升级请先读[迁移说明](../CHANGELOG.md#upgrading-to-v140)。
 
 ## 先试两条命令
 
@@ -114,7 +114,7 @@ role: readonly
 
 ## GitHub Actions
 
-使用[固定提交版本的工作流示例](CI.md#pull-request-check)检查仓库与拉取请求的差异。需要拉取比较双方的提交。默认的联合检查在缺少比较基准时会失败。[在 GitHub Marketplace 查看](https://github.com/marketplace/actions/fencectl-ai-agent-security-gate)。
+用[固定版本的工作流示例](CI.md#pull-request-check)扫描仓库，同时检查拉取请求带来的变更。运行检查前，请拉取用来比较的两个提交。默认的联合检查在缺少比较基准时会失败。[在 GitHub Marketplace 查看](https://github.com/marketplace/actions/fencectl-ai-agent-security-gate)。
 
 <details>
 <summary>展开拉取请求检查的完整配置</summary>
@@ -132,7 +132,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: guard
-        uses: pineandpeat/fencectl@f9e8db5d6763a2f68dcc6a9cc96f9ae3f0d95e5e
+        uses: pineandpeat/fencectl@8c875bc51c9b39cd633e30a09ebb107f66060d2a
         with:
           mode: both
           base-ref: ${{ github.event.pull_request.base.sha }}

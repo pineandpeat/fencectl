@@ -95,11 +95,23 @@ def check_documented_examples(run):
     commands = ['fencectl check --role readonly "git status"',
                 'fencectl check --role readonly "touch notes.md"']
     help_text = run('help')
+    go_doc = Path('cmd/fencectl/doc.go').read_text()
     for command in commands:
-        assert command in help_text,command
-        for filename in introduction:
-            source = Path(filename).read_text()
-            assert command in source and 'assets/readonly.svg' in source,filename
+        assert command in help_text and command in go_doc,command
+
+    # Compare examples as text. Never run arbitrary commands taken from Markdown.
+    tag = re.search(r'^## (v\d+\.\d+\.\d+)$',Path('CHANGELOG.md').read_text(),re.M)[1]
+    shell_blocks = None
+    for filename in introduction:
+        source = Path(filename).read_text()
+        blocks = re.findall(r'```sh\n(.*?)```',source,re.S)
+        if shell_blocks is None:
+            shell_blocks = blocks
+        assert blocks == shell_blocks,(filename,'shell examples differ')
+        assert f'go install github.com/pineandpeat/fencectl/cmd/fencectl@{tag}\n' in blocks,filename
+        assert 'brew install pineandpeat/tap/fencectl\n' in blocks,filename
+        assert '\n'.join(commands)+'\n' in blocks and 'assets/readonly.svg' in source,filename
+        assert 'fencectl doctor --live claude\n' in blocks,filename
     figure = Path('docs/assets/readonly.svg').read_text()
     for token in ('git status','touch notes.md','role/readonly-write-blocked','exit 0','exit 10'):
         assert token in figure,token
@@ -110,6 +122,10 @@ def check_documented_examples(run):
     consumer = Path('.github/workflows/consumer.yml').read_text()
     refs = set(re.findall(r'pineandpeat/fencectl@([a-f0-9]{40})',workflow))
     assert len(refs)==1 and refs==set(re.findall(r'pineandpeat/fencectl@([a-f0-9]{40})',consumer))
+    guide = Path('docs/GUIDE.md').read_text()
+    assert f'--source-ref refs/tags/{tag} ' in guide
+    if '--source-digest ' in guide:
+        assert f'--source-digest {next(iter(refs))} ' in guide
     example = Path('examples/readonly.yaml').resolve()
     suite = Path('examples/readonly.tests.yaml').resolve()
     run('policy','validate','--config',str(example))

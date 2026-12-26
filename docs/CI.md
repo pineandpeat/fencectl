@@ -6,7 +6,7 @@
 
 Save the following workflow in your repository under `.github/workflows/fencectl.yml`. It needs the base commit and HEAD. Use full history when the depth of the comparison is unknown. The job only needs read access to the repository.
 
-This example pins the [tested source revision](https://github.com/pineandpeat/fencectl/actions/runs/51917679744/job/160517308707) of the Action. Review the revision before upgrading. The Action builds from its own source and uses Python 3 to combine SARIF runs.
+This example pins the Action to the full commit ID of [v1.4.0](https://github.com/pineandpeat/fencectl/tree/v1.4.0). Review the revision before upgrading. The Action builds from its own source and uses Python 3 to combine SARIF runs.
 
 ```yaml
 on: pull_request
@@ -21,7 +21,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: guard
-        uses: pineandpeat/fencectl@f9e8db5d6763a2f68dcc6a9cc96f9ae3f0d95e5e
+        uses: pineandpeat/fencectl@8c875bc51c9b39cd633e30a09ebb107f66060d2a
         with:
           mode: both
           base-ref: ${{ github.event.pull_request.base.sha }}

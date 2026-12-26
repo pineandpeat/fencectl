@@ -164,7 +164,7 @@ jobs:
           git add notes.txt
           git commit -qm Update
       - id: consumer
-        uses: pineandpeat/fencectl@f9e8db5d6763a2f68dcc6a9cc96f9ae3f0d95e5e
+        uses: pineandpeat/fencectl@8c875bc51c9b39cd633e30a09ebb107f66060d2a
         with:
           base-ref: HEAD^
           sarif-file: accepted.sarif
@@ -183,7 +183,7 @@ jobs:
           git add sample_test.go
           git commit -qm 'Test change'
       - id: rejected
-        uses: pineandpeat/fencectl@f9e8db5d6763a2f68dcc6a9cc96f9ae3f0d95e5e
+        uses: pineandpeat/fencectl@8c875bc51c9b39cd633e30a09ebb107f66060d2a
         continue-on-error: true
         with:
           mode: diff-gate

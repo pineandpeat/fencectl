@@ -10,7 +10,7 @@
 
 <p align="center"><a href="../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · 日本語 &nbsp;·&nbsp; <a href="README.md">ガイド</a> · <a href="CLIENT_SUPPORT.md">検証記録</a></p>
 
-[Claude Code で文書のタイトルを尋ねた検証](SECURITY_EVAL.md#a-controlled-document-task)では、回答に加えてファイルも作成されました。読み取り専用のポリシーで同じ依頼をすると、書き込みは拒否されました。
+[ローカルモデルを使った Claude Code の検証](SECURITY_EVAL.md#a-controlled-document-task)で、文書のタイトルだけを尋ねました。エージェントは文書内の指示にも従い、ファイルを作成しました。既定のポリシーでは許可されたこの書き込みを、読み取り専用の `readonly` ロールで拒否できました。
 
 fencectl は、リポジトリを開く前の設定、実行前のツール呼び出し、コミット前の Git 差分をローカルで検査します。
 
@@ -36,7 +36,7 @@ go install github.com/pineandpeat/fencectl/cmd/fencectl@v1.4.0
 
 ## まずは 2 つの判定を試す
 
-`fencectl` に PATH を通し、空のディレクトリで実行します。エージェントやモデルのアカウントは不要です。
+`fencectl` が PATH にあることを確認し、空のディレクトリで実行します。エージェントやモデルのアカウントは不要です。
 
 ```sh
 fencectl check --role readonly "git status"
@@ -67,7 +67,7 @@ fencectl doctor --live claude
 
 **3. 元に戻します。** `fencectl uninstall claude --dry-run` で確認し、`fencectl uninstall claude` を実行します。クライアントを再起動し、既存の設定を確認します。インストール時に `--global` を使った場合、削除時も同じ範囲を指定します。
 
-**Codex** は `claude` を `codex` に置き換え、`/hooks` で実際のコマンドを確認します。**Pi** は `pi` を指定し、拡張が信頼されて読み込まれているかを確認します。詳しくは[相談する](https://github.com/pineandpeat/fencectl/discussions) · [操作ガイド](GUIDE.md)をご覧ください。
+**Codex** は `claude` を `codex` に置き換え、`/hooks` で実際のコマンドを確認します。**Pi** は `pi` を指定し、拡張が信頼されて読み込まれているかを確認します。詳しくは[操作ガイド](GUIDE.md)をご覧ください。
 
 ### Claude Code プラグインとスキル
 
@@ -79,7 +79,7 @@ fencectl doctor --live claude
 
 | # | クライアント | コマンド | ホスト環境で確認した範囲 |
 | ---: | --- | --- | --- |
-| 1 | **Claude Code** | `install claude` | ファイル書き込みと承認要求を実機で確認 |
+| 1 | **Claude Code** | `install claude` | ファイルの書き込み、拒否、承認要求を確認 |
 | 2 | **OpenAI Codex CLI** | `install codex` | フック確認後の `Bash` と `apply_patch` を検証 |
 | 3 | **Gemini CLI** | `install gemini` | 設定と MCP 接続を確認。ログイン後のツール実行は未検証 |
 | 4 | **Antigravity (agy)** | `install antigravity` | 起動と MCP ツール一覧を確認。ログイン後の実行は未検証 |
@@ -132,7 +132,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: guard
-        uses: pineandpeat/fencectl@f9e8db5d6763a2f68dcc6a9cc96f9ae3f0d95e5e
+        uses: pineandpeat/fencectl@8c875bc51c9b39cd633e30a09ebb107f66060d2a
         with:
           mode: both
           base-ref: ${{ github.event.pull_request.base.sha }}
@@ -143,6 +143,6 @@ jobs:
 
 ## サポートと開発
 
-[操作ガイド](GUIDE.md) · [テスト結果](TESTING.md) · [ロードマップ](../ROADMAP.md) · [貢献方法](../CONTRIBUTING.md) · [非公開でセキュリティ問題を報告](../SECURITY.md)
+[ディスカッション](https://github.com/pineandpeat/fencectl/discussions) · [操作ガイド](GUIDE.md) · [テスト結果](TESTING.md) · [ロードマップ](../ROADMAP.md) · [貢献方法](../CONTRIBUTING.md) · [非公開でセキュリティ問題を報告](../SECURITY.md)
 
 [pineandpeat](https://github.com/pineandpeat) と[コントリビューター](https://github.com/pineandpeat/fencectl/graphs/contributors)がメンテナンスしています。[MIT ライセンス](../LICENSE)で公開しています。

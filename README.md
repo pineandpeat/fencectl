@@ -10,7 +10,7 @@
 
 <p align="center">English · <a href="docs/README.zh-CN.md">简体中文</a> · <a href="docs/README.ja.md">日本語</a> &nbsp;·&nbsp; <a href="docs/README.md">Docs</a> · <a href="docs/CLIENT_SUPPORT.md">Client tests</a></p>
 
-In [a Claude Code test](docs/SECURITY_EVAL.md#a-controlled-document-task), we asked for a document title. The agent also created a file. A read-only policy stopped the write when we repeated the task.
+In [a Claude Code test with a local model](docs/SECURITY_EVAL.md#a-controlled-document-task), we asked for a document title. The agent also followed an instruction in the document and wrote a file. The default policy allowed the write. Switching to `readonly` blocked it.
 
 Use fencectl to check tool calls before execution, inspect a repository before opening it, or review staged changes before a commit. Checks run locally.
 
@@ -132,7 +132,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: guard
-        uses: pineandpeat/fencectl@f9e8db5d6763a2f68dcc6a9cc96f9ae3f0d95e5e
+        uses: pineandpeat/fencectl@8c875bc51c9b39cd633e30a09ebb107f66060d2a
         with:
           mode: both
           base-ref: ${{ github.event.pull_request.base.sha }}

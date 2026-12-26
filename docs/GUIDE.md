@@ -13,6 +13,7 @@ Select the archive and `checksums.txt` from the [same release](https://github.co
 ```sh
 gh attestation verify fencectl_1.4.0_linux_amd64.tar.gz \
   --repo pineandpeat/fencectl --source-ref refs/tags/v1.4.0 \
+  --source-digest 8c875bc51c9b39cd633e30a09ebb107f66060d2a \
   --signer-workflow pineandpeat/fencectl/.github/workflows/release.yml \
   --deny-self-hosted-runners
 ```

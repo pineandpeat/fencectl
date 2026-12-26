@@ -15,13 +15,18 @@ permissions:
   contents: read
 jobs:
   identify:
+    if: inputs.channel != 'draft'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      attestations: read
     outputs:
       version: ${{ steps.validate.outputs.version }}
-      source: ${{ steps.validate.outputs.source }}
+      manifest: ${{ steps.inspect.outputs.manifest }}
     steps:
-      - id: validate
+      - &release_metadata
+        id: validate
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
@@ -29,32 +34,32 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          case "$CHANNEL" in
+            draft) test "$GITHUB_REF" = refs/heads/main ;;
+            public|homebrew|go) ;;
+            *) exit 2 ;;
+          esac
           source=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
           [[ "$source" =~ ^[0-9a-f]{40}$ ]]
           meta=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets)
-          jq -e --arg tag "$TAG" --arg mode "$CHANNEL" '
+          jq -e --arg tag "$TAG" --arg mode "$CHANNEL" --arg prefix "fencectl_${TAG#v}_" '
             .tagName == $tag and .isDraft == ($mode == "draft") and
-            .isPrerelease == false and (.assets | length == 6)' <<< "$meta"
+            .isPrerelease == false and
+            ([.assets[].name] | sort) == (["checksums.txt",
+              ($prefix + "darwin_amd64.tar.gz"), ($prefix + "darwin_arm64.tar.gz"),
+              ($prefix + "linux_amd64.tar.gz"), ($prefix + "linux_arm64.tar.gz"),
+              ($prefix + "windows_amd64.zip")] | sort)' <<< "$meta"
           echo "source=$source" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
           echo "RESULT $TAG points to $source"
-  archives:
-    if: inputs.channel == 'public' || inputs.channel == 'draft'
-    needs: identify
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      attestations: read
-    outputs:
-      manifest: ${{ steps.inspect.outputs.manifest }}
-    steps:
-      - id: inspect
+      - &verify_downloads
+        id: inspect
+        if: inputs.channel == 'public' || inputs.channel == 'draft'
         name: Verify six downloaded files against the hosted tag workflow
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-          SOURCE: ${{ needs.identify.outputs.source }}
+          SOURCE: ${{ steps.validate.outputs.source }}
         run: |
           set -euo pipefail
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist
@@ -81,9 +86,21 @@ jobs:
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
+  draft:
+    # GitHub exposes unpublished releases only to tokens with push access.
+    # No checkout, third-party actions, archive extraction or binary execution.
+    if: inputs.channel == 'draft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - *release_metadata
+      - *verify_downloads
   native:
     if: inputs.channel == 'public'
-    needs: [identify, archives]
+    needs: identify
     strategy:
       fail-fast: false
       matrix:
@@ -100,7 +117,7 @@ jobs:
           path: ${{ runner.temp }}/packages
       - name: Run the downloaded program on its target platform
         env:
-          LAB_MANIFEST: ${{ needs.archives.outputs.manifest }}
+          LAB_MANIFEST: ${{ needs.identify.outputs.manifest }}
           LAB_VERSION: ${{ needs.identify.outputs.version }}
           PYTHONUTF8: '1'
         run: python -I -u tools/lab/packaged.py

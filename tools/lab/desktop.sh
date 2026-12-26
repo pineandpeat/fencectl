@@ -49,7 +49,7 @@ JS
 fi
 xvfb-run -a bash -c '
   set -eu
-  "$1" --user-data-dir "$PWD/user" --extensions-dir "$PWD/ext" --disable-gpu --new-window "$PWD/sample" >startup.log 2>&1 &
+  "$1" --user-data-dir "$PWD/user" --extensions-dir "$PWD/ext" --disable-gpu --ozone-platform=x11 --skip-welcome --skip-release-notes --wait --new-window "$PWD/sample" >startup.log 2>&1 &
   for i in {1..35}; do
     if xwininfo -root -tree | grep -Ei "(Code|Windsurf|Devin).*([4-9][0-9]{2}|[0-9]{4})x[0-9]+"; then
       echo "RESULT $2 launched real editor window"
@@ -57,6 +57,8 @@ xvfb-run -a bash -c '
     fi
     sleep 1
   done
+  xwininfo -root -tree | head -n 45
   tail -n 20 startup.log
+  find "$PWD/user/logs" -name main.log -exec tail -n 12 {} \;
   exit 1
 ' _ "$app" "$1"

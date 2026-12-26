@@ -519,7 +519,7 @@ func runMCPProxy(args []string) int {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		fmt.Fprintf(os.Stderr, "fencectl mcp-proxy (HTTP/SSE) listening on http://%s -> %s (read_only=%v)\n", hp.ListenAddr, hp.UpstreamURL, *readOnly)
+		fmt.Fprintf(os.Stderr, "fencectl mcp-proxy (HTTP/SSE) starting on %s (read_only=%v)\n", hp.ListenAddr, effectiveReadOnly)
 		if err := hp.ListenAndServe(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "fencectl mcp-proxy http error: %v\n", err)
 			return 1

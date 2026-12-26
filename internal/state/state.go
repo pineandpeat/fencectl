@@ -180,7 +180,7 @@ func (s *Store) checkSession(sess *SessionState, sessionID string, isMutating, i
 			Severity:    policy.SeverityCritical,
 			Title:       "Cross-step secret taint blocks outbound network or MCP egress",
 			Reason:      fmt.Sprintf("session %q recently accessed sensitive data (%s); outbound egress is blocked until %s", sessionID, sess.TaintedBy, sess.TaintedUntil.UTC().Format(time.RFC3339)),
-			Remediation: "Complete secret handling offline or clear session taint explicitly via `fencectl unlock` after verifying no secrets are transmitted.",
+			Remediation: "Complete secret handling offline or clear session taint explicitly via `fencectl unlock --session <id>` after verifying no secrets are transmitted.",
 		})
 	}
 

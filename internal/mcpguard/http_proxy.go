@@ -59,7 +59,7 @@ func (hp *HTTPProxy) httpClient() *http.Client {
 func ValidateUpstreamURL(rawURL string) error {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return fmt.Errorf("invalid upstream MCP URL: %w", err)
+		return fmt.Errorf("invalid upstream MCP URL")
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
@@ -231,7 +231,7 @@ func (hp *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := hp.httpClient().Do(upReq)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("fencectl: upstream MCP error: %v", err), http.StatusBadGateway)
+		http.Error(w, "fencectl: upstream MCP request failed", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
@@ -408,7 +408,7 @@ func (hp *HTTPProxy) ListenAndServe(ctx context.Context) error {
 		addr = "127.0.0.1:8787"
 	}
 	if hp.Proxy != nil && hp.Proxy.ServerKey == "" {
-		hp.Proxy.ServerKey = hp.UpstreamURL
+		hp.Proxy.setImplicitKey("http", hp.UpstreamURL, []string{hp.UpstreamURL})
 	}
 
 	srv := &http.Server{

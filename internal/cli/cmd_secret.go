@@ -63,7 +63,7 @@ func runSecret(args []string) int {
 		fs := flag.NewFlagSet("secret list", flag.ContinueOnError)
 		vaultDir := fs.String("vault-dir", "", "override encrypted vault directory (default ~/.fencectl)")
 		asJSON := fs.Bool("json", false, "emit JSON metadata (values are never printed)")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 			return 2
 		}
 		v := secretbroker.Open(*vaultDir)
@@ -94,7 +94,7 @@ func runSecret(args []string) int {
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if fs.NArg() < 1 {
+		if fs.NArg() != 1 {
 			fmt.Fprintln(os.Stderr, "usage: fencectl secret rm <name>")
 			return 2
 		}

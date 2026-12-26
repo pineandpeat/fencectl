@@ -82,6 +82,7 @@ type Proxy struct {
 	MaxResponseBytes int
 	Sandbox          *sandbox.Options
 
+	legacyKey      string // Used only to compare existing pins during migration.
 	mu             sync.Mutex
 	pendingListIDs map[string]bool
 }
@@ -99,13 +100,21 @@ var (
 	}
 )
 
+// Keep connection details and command arguments out of new lockfiles and
+// diagnostics. Callers can supply a stable public alias with --name.
+func (p *Proxy) setImplicitKey(kind, legacy string, args []string) {
+	p.legacyKey = legacy
+	encoded, _ := json.Marshal(args)
+	p.ServerKey = fmt.Sprintf("%s:%x", kind, sha256.Sum256(encoded))
+}
+
 // Run spawns the upstream MCP server and proxies JSON-RPC streams bidirectionally.
 func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer, clientErr io.Writer, upstreamCmd []string) error {
 	if len(upstreamCmd) == 0 {
 		return fmt.Errorf("upstream MCP command is required")
 	}
 	if p.ServerKey == "" {
-		p.ServerKey = strings.Join(upstreamCmd, " ")
+		p.setImplicitKey("stdio", strings.Join(upstreamCmd, " "), upstreamCmd)
 	}
 
 	var cmd *exec.Cmd
@@ -684,19 +693,13 @@ func (p *Proxy) verifyOrPinHash(currentHash string) *policy.Finding {
 	}
 
 	pinned, exists := lock.Servers[p.ServerKey]
-	if !exists {
-		lock.Servers[p.ServerKey] = currentHash
-		encoded, err := json.MarshalIndent(lock, "", "  ")
-		if err != nil {
-			return lockCorruptFinding(p.ServerKey, p.LockPath, err)
-		}
-		if err := fsutil.AtomicWriteFile(p.LockPath, append(encoded, '\n'), 0o600); err != nil {
-			return lockCorruptFinding(p.ServerKey, p.LockPath, err)
-		}
-		return nil
+	legacy, migrate := lock.Servers[p.legacyKey]
+	migrate = migrate && p.legacyKey != "" && p.legacyKey != p.ServerKey
+	if migrate && (!exists || legacy != currentHash) {
+		// An old pin must still agree, even if both forms are present.
+		pinned, exists = legacy, true
 	}
-
-	if pinned != currentHash {
+	if exists && pinned != currentHash {
 		return &policy.Finding{
 			RuleID:      "mcp/rug-pull-schema-drift",
 			Action:      policy.ActionDeny,
@@ -707,6 +710,20 @@ func (p *Proxy) verifyOrPinHash(currentHash string) *policy.Finding {
 			File:        p.LockPath,
 			Remediation: "Inspect the upstream MCP server changes; if legitimate, remove its entry from .fencectl.lock to re-pin.",
 		}
+	}
+	if exists && !migrate {
+		return nil
+	}
+	if migrate {
+		delete(lock.Servers, p.legacyKey)
+	}
+	lock.Servers[p.ServerKey] = currentHash
+	encoded, err := json.MarshalIndent(lock, "", "  ")
+	if err != nil {
+		return lockCorruptFinding(p.ServerKey, p.LockPath, err)
+	}
+	if err := fsutil.AtomicWriteFile(p.LockPath, append(encoded, '\n'), 0o600); err != nil {
+		return lockCorruptFinding(p.ServerKey, p.LockPath, err)
 	}
 	return nil
 }

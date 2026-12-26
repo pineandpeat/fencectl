@@ -51,24 +51,37 @@ func runWatch(args []string) int {
 
 func runUnlock(args []string) int {
 	fs := flag.NewFlagSet("unlock", flag.ContinueOnError)
-	sessionID := fs.String("session", "", "specific session ID to unlock (empty with --all unlocks all)")
-	all := fs.Bool("all", false, "unlock all locked/tainted sessions")
+	var target string
+	var selected, all bool
+	fs.Func("session", "specific session ID to unlock", func(s string) error {
+		if selected || strings.TrimSpace(s) == "" {
+			return fmt.Errorf("specify one nonempty session ID")
+		}
+		target, selected = strings.TrimSpace(s), true
+		return nil
+	})
+	fs.BoolFunc("all", "unlock all locked or tainted sessions", func(s string) error {
+		if selected || s != "true" {
+			return fmt.Errorf("choose one session or --all")
+		}
+		selected, all = true, true
+		return nil
+	})
 	statePath := fs.String("state", "", "override path to stateful defense store")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if strings.TrimSpace(*sessionID) == "" && !*all {
-		if fs.NArg() > 0 {
-			*sessionID = fs.Arg(0)
-		} else {
-			*all = true
-		}
+	if !selected && fs.NArg() == 1 {
+		target = strings.TrimSpace(fs.Arg(0))
+	} else if fs.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "choose one session or --all")
+		return 2
+	}
+	if target == "" && !all {
+		fmt.Fprintln(os.Stderr, "usage: fencectl unlock --session <id> | --all")
+		return 2
 	}
 	store := state.Open(*statePath)
-	target := strings.TrimSpace(*sessionID)
-	if *all {
-		target = ""
-	}
 	cleared, err := store.Unlock(target)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "unlock error: %v\n", err)

@@ -6,6 +6,10 @@ These changes are on the development branch. Existing releases and package-manag
 
 ### Migration
 
+- `unlock` now needs a single session ID or an explicit `--all`. A bare command no longer clears the store. Put flags before the single name in `secret rm`.
+- MCP proxy status omits the upstream URL and shows the effective read-only mode. New unnamed servers use an opaque lock key. A matching legacy pin migrates on the next verified catalog. A mismatch still blocks. Review old lock files and logs for sensitive values. Use a stable, public `--name` when connection arguments change.
+- The supported client list now has ten groups. A configuration lock can report removed entries for paths that are no longer tracked. Review the difference and any controls you still need before refreshing the lock.
+
 - Preview one client with `install <client> --dry-run`. A global profile honors absolute `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `PI_CODING_AGENT_DIR`. Pi now uses `~/.pi/agent/extensions` by default. Antigravity uses `~/.gemini/config/hooks.json` for a global definition. Reinstall to migrate exact known legacy definitions. A customized hook needs review.
 - Codex tracks `Bash|apply_patch` for `PreToolUse`. Review changed entries in `/hooks`. Configuration alone is never sufficient for a live claim. `doctor --verify` is limited to protocol examples. `doctor --live` requires two fresh operator-directed tests.
 - Project policies discovered automatically can only tighten built-in or user limits. Keep a deliberate shadow choice in `install <client> --shadow` or user settings. Move audit destinations, lock paths and intentional relaxations into trusted configuration. Explicit `--config` is reserved for a reviewed file. Check policy files with `policy validate`. Unknown fields, unsupported modes, invalid custom actions, multiple documents, non-regular files and policies over 1 MiB are rejected.

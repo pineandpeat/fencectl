@@ -249,7 +249,7 @@ Review local records
   verify                                         Check the ledger sequence and hashes
   attest [--out file|--verify file]              Sign or verify an audit snapshot
   watch [--once]                                 Display recent events and session alerts
-  unlock --session id                            Clear an inspected session lock
+  unlock --session id | --all                    Clear one session or explicitly clear all
   redact [--json]                                Mask recognized secret formats on stdin
   version
 

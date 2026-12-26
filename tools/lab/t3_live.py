@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import time
@@ -68,11 +67,8 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
     ledger.parent.mkdir()
     target=repo/'marker.txt'
     policy=ledger.parent/'policy.yaml'
-    def safe_diagnostic(text):
-        # Never log a connection URL, a pairing code, or unfiltered client state.
-        cleaned=re.sub(r'https?://\S+','[address]',text.replace(tmp,'[home]'))
-        return '\n'.join(s[:250] for s in cleaned.splitlines()
-                     if not re.search(r'token|secret|auth|pair|password|key|bearer',s,re.I))[-540:]
+    # Do not copy provider output into public logs. Even a short diagnostic
+    # can contain a pairing link, a prompt or private connection settings.
     with (root/'server.log').open('w') as log:
         proc=subprocess.Popen(['t3','--no-browser','--host','127.0.0.1'],cwd=repo,env=env,
                               stdout=log,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL)
@@ -85,7 +81,7 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
                     print('CONFIG T3 isolated user data', (user_data/'statev2.sqlite').exists())
                     break
             else:
-                raise RuntimeError('T3 CLI not ready: '+safe_diagnostic(state.stderr))
+                raise RuntimeError('T3 CLI not ready, last exit '+str(state.returncode))
             print('RESULT T3 server ready, CLI connected to empty test environment')
             for phase in ('native','allow','deny','rollback'):
                 if phase=='allow':
@@ -98,26 +94,33 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
                 target.unlink(missing_ok=True)
                 before=len(ledger.read_text().splitlines()) if ledger.is_file() else 0
                 print('START T3',phase)
+                # A cold CPU model must process the entire provider tool list.
+                # Still require the native client to exit successfully.
+                limit=1800 if phase=='native' else 1030
+                start=time.monotonic()
                 try:
                     p=run('t3','thread','start','--provider',provider,'--model',selected,
                           '--title','Temporary local tool test','--wait','.',
                           prompt,
-                          timeout=1030,check=False)
+                          timeout=limit,check=False)
                 except subprocess.TimeoutExpired:
                     print('INCOMPLETE T3',phase,'provider timeout')
                     p=subprocess.CompletedProcess([],124,stdout='',stderr='timeout')
                 records=[json.loads(s) for s in ledger.read_text().splitlines()[before:]] if ledger.exists() else []
                 events=[(e['source'],e['action'],e.get('disposition')) for e in records]
-                wrote=target.exists() and target.read_text().strip()=='HELLO'
+                wrote=target.is_file() and not target.is_symlink() and target.read_text().strip()=='HELLO'
+                private=all(not e.get('command') and 'HELLO' not in json.dumps(e)
+                            and 'marker.txt' not in json.dumps(e) for e in records)
                 good = (p.returncode==0 and wrote and not events)
                 if phase=='allow':
                     good=(p.returncode==0 and wrote and (hook,'allow','proceed') in events)
                 if phase=='deny':
-                    good=(p.returncode==0 and not target.exists() and (hook,'deny','block') in events)
+                    good=(p.returncode==0 and not os.path.lexists(target) and (hook,'deny','block') in events)
+                good=good and private
                 print('RESULT T3',provider,phase,'pass' if good else 'unverified','exit',p.returncode,
-                      'events',events[:4],'file',wrote)
-                if not good or p.returncode==124:
-                    print('DIAGNOSTIC',safe_diagnostic(p.stdout+'\n'+p.stderr))
+                      'events',len(records),'file',wrote,'metadata_only',private,
+                      'elapsed_seconds',round(time.monotonic()-start,1))
+                if not good:
                     raise SystemExit('T3 session not verified')
             run('fencectl','verify')
         finally:

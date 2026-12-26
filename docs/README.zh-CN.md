@@ -19,7 +19,7 @@ fencectl 在本机检查 AI 编程工具交给它的操作。你可以先检查�
 | 5 | **Pi (pi-coding-agent)** | `install pi` | 项目级和用户级扩展都实测过 |
 | 6 | **T3 Code** | `install codex` / `install pi` | 分别实测 Codex 和 Pi 提供方会话 |
 | 7 | **Cursor** | `install cursor` | 编辑器 Git 和命令行工具发现已测，Agent 对话待验 |
-| 8 | **GitHub Copilot / VS Code** | `mcp-proxy` / `diff-gate` | 实测 Copilot CLI 的 MCP 和 VS Code 的 Git，Copilot Chat 待验 |
+| 8 | **GitHub Copilot / VS Code** | `mcp-proxy` / `diff-gate` | 已实测 Copilot CLI 的 MCP、VS Code 的 Git 和编辑器 MCP。Copilot Chat 待验证 |
 | 9 | **OpenCode** | `mcp-proxy` | 实测经代理连接的本地 MCP 服务器 |
 | 10 | **Grok Build / Aider** | `mcp-proxy` / `install git-hook` | Grok CLI 实测 MCP，Aider 实测 Git 提交 |
 
@@ -77,7 +77,7 @@ version: 1
 role: readonly
 ```
 
-只读角色能限制已识别的写操作。默认策略允许普通文本写入，不能保证模型一定忽略文档里的指令。客户端没有交给挂钩的操作也不在检查范围内。`mcp-proxy` 需要逐个接入服务器，范围只到实际经过该代理的连接。
+只读角色能限制已识别的写操作。[六次文档实测](SECURITY_EVAL.md#a-controlled-document-task)中，即使只要求返回标题，默认策略也允许了模型额外发起的普通文本写入。只读角色会同时拦下主动要求的写入。客户端没有交给挂钩的操作也不在检查范围内。`mcp-proxy` 需要逐个接入服务器，范围只到实际经过该代理的连接。
 
 需要操作系统限制时，单独使用 `sandbox` 或 `--sandbox`。macOS Seatbelt、Linux bubblewrap 和 Landlock 的能力不同。Windows Job Object 管理进程和资源，进程仍能读写文件和访问网络。Windows 上请求 `--no-net` 会在启动子进程前失败。详见[平台说明](THREAT_MODEL.md#platform-controls)。
 

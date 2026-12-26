@@ -19,7 +19,7 @@ Ten client groups share six installable adapters. Commands below follow `fencect
 | 5 | **Pi (pi-coding-agent)** | `install pi` | Live extension in project and user scopes |
 | 6 | **T3 Code** | `install codex` / `install pi` | Separate Codex and Pi provider sessions |
 | 7 | **Cursor** | `install cursor` | Editor Git and CLI discovery. Agent chat pending |
-| 8 | **GitHub Copilot / VS Code** | `mcp-proxy` / `diff-gate` | Copilot CLI MCP and VS Code Git. Copilot Chat pending |
+| 8 | **GitHub Copilot / VS Code** | `mcp-proxy` / `diff-gate` | Copilot CLI MCP, VS Code Git and editor MCP. Copilot Chat pending |
 | 9 | **OpenCode** | `mcp-proxy` | One wrapped local MCP server |
 | 10 | **Grok Build / Aider** | `mcp-proxy` / `install git-hook` | Grok CLI via MCP, Aider at Git commit time |
 
@@ -89,7 +89,7 @@ For a simple command decision, run `fencectl check --json 'git status'`. It does
 
 `fencectl init` writes a sample policy. Use `--force` only to replace the existing project policy deliberately. With `doctor --deep` and `doctor --verify`, `--dir` selects the project for policy discovery. Inspect it and use `fencectl policy validate`. The automatically discovered `.fencectl.yaml` in the working directory can tighten the user policy at `~/.fencectl/policy.yaml` or the built-in defaults. Put intentional relaxations in a trusted user policy. An explicit `--config` selects an operator-supplied file and still respects an existing user policy. Do not pass an unreviewed file as a trusted configuration.
 
-For example, to restrict recognized writes in this test repository, use a single YAML document.
+For a review where no files should change, restrict recognized writes with the following policy. In [a document test](docs/SECURITY_EVAL.md#a-controlled-document-task), the default policy allowed an ordinary file write even though the user asked only for a title. Read-only mode blocked both unwanted and explicitly requested writes.
 
 ```yaml
 apiVersion: fencectl/v1
@@ -109,7 +109,7 @@ With `balanced`, a [new `.env.example` at the project root](docs/CLIENT_SUPPORT.
 
 ## GitHub Actions
 
-This example pins the [tested source revision](https://github.com/pineandpeat/fencectl/actions/runs/51914534282) of the Action. Review the commit before use and update the full SHA when you upgrade. Check out both sides of the comparison. The Action builds from its own source and uses Python 3 to combine SARIF runs.
+This example pins the [tested source revision](https://github.com/pineandpeat/fencectl/actions/runs/51917679744/job/160517308707) of the Action. Review the commit before use and update the full SHA when you upgrade. Check out both sides of the comparison. The Action builds from its own source and uses Python 3 to combine SARIF runs.
 
 ```yaml
 on: pull_request
@@ -123,7 +123,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: pineandpeat/fencectl@bbfd58cb93ad39fd3c466e224b4d581514f9c516
+      - uses: pineandpeat/fencectl@f9e8db5d6763a2f68dcc6a9cc96f9ae3f0d95e5e
         with:
           mode: both
           base-ref: ${{ github.event.pull_request.base.sha }}

@@ -46,6 +46,7 @@ async function runTest() {
     assert.ok(vscode.workspace.isTrusted,'Temporary test folder not trusted by editor')
     record('temporary empty fixture trusted by editor')
   }
+  if (process.env.LAB_EDITOR_MODE === 'mcp') return require('./mcp').check(root, record)
   const local = process.env.LAB_EDITOR_MODE === 'local'
   const label = local ? await require('./local').request(record) : 'Changed project instructions.'
   let extension
@@ -88,6 +89,13 @@ async function runTest() {
   invoke('fencectl', 'lock')
   await repo.add([lock])
   await repo.commit('Record the reviewed lock')
+  // A pre-existing hook must survive both install and rollback. Verify actual
+  // invocations without relying on the editor's messages or the guard's exit.
+  const hook = path.join(root, '.git/hooks/pre-commit')
+  const prior = '#!/bin/sh\necho checked >> .git/fixture-commits\n'
+  const hits = path.join(root, '.git/fixture-commits')
+  fs.writeFileSync(hook, prior, {flag:'wx', mode:0o755})
+  const priorMode = fs.statSync(hook).mode
   invoke('fencectl', 'install', 'git-hook')
   const base = head()
   await edit(label + '\n')
@@ -101,18 +109,52 @@ async function runTest() {
   }
   assert.ok(rejected)
   assert.equal(head(), base)
+  assert.ok(!fs.existsSync(hits))
   record('editor commit rejected for lock drift, HEAD unchanged')
   invoke('fencectl','lock')
   await repo.add([lock])
   await repo.commit('Reviewed update')
   const accepted = head()
   assert.notEqual(accepted, base)
+  assert.equal(fs.readFileSync(hits, 'utf8'), 'checked\n')
   record('editor commit with reviewed lock passed')
+
+  // Only the staged blob contains the suppression. Its diff line begins
+  // with +++, like a file header. The editor must commit the correct blob.
+  const name = '验证 #12%.ts'
+  const file = path.join(root, name)
+  const staged = 'let count = 0\n++count // @ts-ignore\n'
+  const clean = 'let count = 0\n++count\n'
+  await vscode.workspace.fs.writeFile(vscode.Uri.file(file), Buffer.from(staged))
+  await repo.add([file])
+  await vscode.workspace.fs.writeFile(vscode.Uri.file(file), Buffer.from(clean))
+  await repo.status()
+  assert.equal(invoke('git', 'show', ':' + name), staged.trim())
+  assert.equal(fs.readFileSync(file, 'utf8'), clean)
+  await assert.rejects(repo.commit('Staged suppression'), err => {
+    const output = [err.message, err.stdout, err.stderr].join(' ')
+    return /Type\/lint suppression directive/i.test(output) && output.includes(name + ':2')
+  })
+  assert.equal(head(), accepted)
+  assert.equal(invoke('git', 'show', ':' + name), staged.trim())
+  assert.equal(fs.readFileSync(hits, 'utf8'), 'checked\n')
+  record('editor rejected staged suppression at Unicode path line 2, HEAD and previous hook unchanged')
+  await repo.add([file])
+  await repo.commit('Stage the corrected content')
+  assert.equal(invoke('git', 'show', 'HEAD:' + name), clean.trim())
+  assert.equal(fs.readFileSync(hits, 'utf8'), 'checked\nchecked\n')
+  const corrected = head()
+  assert.notEqual(corrected, accepted)
+  record('editor accepted corrected index, preserved hook ran once per accepted commit')
+
   invoke('fencectl', 'uninstall', 'git-hook')
-  assert.ok(!fs.existsSync(path.join(root, '.git/hooks/pre-commit')))
+  assert.equal(fs.readFileSync(hook, 'utf8'), prior)
+  assert.equal(fs.statSync(hook).mode, priorMode)
+  assert.ok(!fs.existsSync(hook + '.fencectl-backup'))
   await edit('After removal.\n')
   await repo.commit('After removal')
-  assert.notEqual(head(), accepted)
-  record('editor commit after uninstall passed')
+  assert.notEqual(head(), corrected)
+  assert.equal(fs.readFileSync(hits, 'utf8'), 'checked\nchecked\nchecked\n')
+  record('editor commit after uninstall passed with original executable hook')
   await wait(100)
 }

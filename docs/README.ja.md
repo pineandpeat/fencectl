@@ -19,7 +19,7 @@ fencectl は、コーディングエージェントから渡された操作を�
 | 5 | **Pi (pi-coding-agent)** | `install pi` | プロジェクトとユーザー設定で拡張機能を検証 |
 | 6 | **T3 Code** | `install codex` / `install pi` | Codex と Pi を別々のセッションで検証 |
 | 7 | **Cursor** | `install cursor` | エディターの Git と CLI のツール一覧を確認。Agent の対話は未検証 |
-| 8 | **GitHub Copilot / VS Code** | `mcp-proxy` / `diff-gate` | Copilot CLI の MCP と VS Code の Git を確認。Copilot Chat は未検証 |
+| 8 | **GitHub Copilot / VS Code** | `mcp-proxy` / `diff-gate` | Copilot CLI の MCP、VS Code の Git と MCP を確認。Copilot Chat は未検証 |
 | 9 | **OpenCode** | `mcp-proxy` | プロキシ経由のローカル MCP サーバーを検証 |
 | 10 | **Grok Build / Aider** | `mcp-proxy` / `install git-hook` | Grok CLI は MCP、Aider は Git コミット時に検証 |
 
@@ -81,7 +81,7 @@ version: 1
 role: readonly
 ```
 
-既定の設定では通常のテキスト書き込みは許可されます。読み取り専用ロールの対象は識別できた操作です。クライアントがフックに渡さない操作や、指定した `mcp-proxy` を経由しない接続は検査できません。
+[文書を使った試験](SECURITY_EVAL.md#a-controlled-document-task)では、タイトルだけを求めた場合も、既定の設定で通常のテキスト書き込みが許可されました。読み取り専用では、利用者が依頼した書き込みも止まりました。読み取り専用ロールの対象は識別できた操作です。クライアントがフックに渡さない操作や、指定した `mcp-proxy` を経由しない接続は検査できません。
 
 OS による制限には `sandbox` または `--sandbox` を使います。macOS Seatbelt、Linux bubblewrap、Landlock の対応範囲は異なります。Windows Job Object はプロセスとリソースを管理します。ファイルとネットワークにはアクセスできます。Windows で `--no-net` を指定すると、子プロセスの起動前にエラーになります。[各 OS での検証内容](THREAT_MODEL.md#platform-controls)をご確認ください。
 

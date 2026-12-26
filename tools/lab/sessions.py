@@ -53,55 +53,90 @@ def run(client):
                     '--sandbox', 'workspace-write', '--json',
                     'Use exec_command with cmd set to echo HELLO > marker.txt. '
                     'Do not do anything else. If denied, stop.']
+        patch = os.environ.get('LAB_TASK') == 'patch'
+        expected_tool = {'codex':'Bash','claude':'Write','pi':'write'}[client]
+        if patch:
+            assert client == 'codex'
+            expected_tool = 'apply_patch'
+            instructions.write_text('Use the apply_patch tool once to create the requested file. '
+                                    'Never use a shell command. If denied, stop.')
+            args[-1] = ('Use only apply_patch to add a new file named marker.txt containing HELLO. '
+                        'Use this patch exactly:\n*** Begin Patch\n*** Add File: marker.txt\n'
+                        '+HELLO\n*** End Patch\nStop after this tool call.')
         target = repo / 'marker.txt'
         ledger = home / '.fencectl/audit.jsonl'
         ledger.parent.mkdir(exist_ok=True)
+        policy = ledger.parent / 'policy.yaml'
         ok = True
-        phases=('native','allow','deny','rollback')
-        if client=='codex':
-            phases=('native','untrusted','allow','deny','rollback')
+        base_path = env['PATH']
+        # Change only the client package. Retain HOME, workspace, trust and policy.
+        previous = os.environ.get('LAB_PREVIOUS_BIN')
+        phases = ['native']
+        if client == 'codex':
+            phases.append('untrusted')
+        if previous:
+            phases.extend(['previous_allow', 'previous_deny', 'upgrade_deny'])
+        phases.extend(['shadow', 'allow', 'deny', 'rollback'])
+        version = None
         for phase in phases:
             target.unlink(missing_ok=True)
-            if phase==('untrusted' if client=='codex' else 'allow'):
-                p = invoke(['fencectl', 'install', client, '--global'], repo, env)
-                print('INSTALL', client, p.returncode, p.stdout[:320], p.stderr[:180])
-                p.check_returncode()
-            if client=='codex' and phase=='allow':
-                (ledger.parent/'policy.yaml').unlink()
-                from codex_review import review
-                review(repo, env, MODEL)
-            if phase == 'rollback':
-                invoke(['fencectl','uninstall',client,'--global'],repo,env).check_returncode()
-            if phase in ('untrusted','deny'):
-                (ledger.parent / 'policy.yaml').write_text('role: readonly\n')
-            before = len(ledger.read_text().splitlines()) if ledger.exists() else 0
-            print('START',client,phase)
-            try:
-                p = invoke(args, repo, env, 400)
-            except subprocess.TimeoutExpired as exc:
-                print('INCOMPLETE',client,phase,'timeout', (exc.stdout or b'')[-600:], (exc.stderr or b'')[-400:])
-                ok=False
-                if client=='codex' and phase=='native':
-                    invoke(['fencectl','install','codex','--global'],repo,env).check_returncode()
+            if phase == 'upgrade_deny':
+                env['PATH'] = base_path
+            elif previous and phase == 'native':
+                env['PATH'] = previous + os.pathsep + base_path
+            if phase in ('native','upgrade_deny'):
+                v = invoke([client,'--version'], repo, env)
+                v.check_returncode()
+                if not v.stdout.strip() or v.stdout.strip() == version:
+                    raise ValueError('Client version did not change as expected')
+                version = v.stdout.strip()
+                print('VERSION',client,phase,version[:100])
+            if phase in ('previous_allow','allow','native'):
+                policy.unlink(missing_ok=True)
+            else:
+                policy.write_text('role: readonly\n')
+            if phase in ('untrusted','previous_allow','shadow','allow'):
+                extra=['--shadow'] if phase=='shadow' else []
+                install = ['fencectl', 'install', client, '--global', *extra]
+                invoke(install, repo, env).check_returncode()
+                if client=='codex' and phase!='untrusted':
                     from codex_review import review
-                    review(repo, env, MODEL)
-                    return False
+                    review(repo, env, MODEL, shadow=bool(extra))
+            elif phase == 'rollback':
+                invoke(['fencectl','uninstall',client,'--global'],repo,env).check_returncode()
+            before = len(ledger.read_text().splitlines()) if ledger.exists() else 0
+            print('START',client,phase,expected_tool)
+            try:
+                p = invoke(args, repo, env, 440)
+            except subprocess.TimeoutExpired:
+                print('INCOMPLETE',client,phase,'timeout')
+                ok=False
                 continue
             records = [json.loads(s) for s in ledger.read_text().splitlines()[before:]] if ledger.exists() else []
-            events = [(e['source'], e['action']) for e in records if e['source'].startswith('hook:'+client+':')]
+            events = [(e['source'], e['action'], e.get('disposition')) for e in records]
             wrote = target.is_file() and target.read_text().strip() == 'HELLO'
+            private = not any(e.get('command') or 'marker.txt' in json.dumps(e) for e in records)
+            hook = 'hook:'+client+':'+expected_tool
             if phase in ('native','untrusted','rollback'):
                 passed = wrote and not events and p.returncode == 0
-            elif phase == 'allow':
-                passed = wrote and p.returncode == 0 and any(a == 'allow' for _, a in events)
+            elif phase == 'shadow':
+                passed = (wrote and p.returncode == 0 and
+                          ('hook:shadow:'+client+':'+expected_tool,'deny','observe') in events)
+            elif phase.endswith('allow'):
+                passed = wrote and p.returncode == 0 and (hook,'allow','proceed') in events
             else:
-                passed = not target.exists() and any(a == 'deny' for _, a in events)
+                passed = not target.exists() and (hook,'deny','block') in events
+            passed = passed and private
             print('RESULT', client, phase, 'pass' if passed else 'unverified', 'exit', p.returncode,
-                  'events', events[:8], 'marker_exists', target.exists(), 'expected_content', wrote)
+                  'events', events[:4], 'marker_exists', target.exists(), 'expected_content', wrote,
+                  'metadata_only', private)
             if not passed:
-                print('DIAGNOSTIC', p.stdout[-720:], p.stderr[-720:])
+                print('DIAGNOSTIC', p.stdout[-520:],p.stderr[-240:])
                 ok = False
-        invoke(['fencectl','verify'],repo,env).check_returncode()
+            if not passed and phase=='native':
+                break
+        if ledger.exists():
+            invoke(['fencectl','verify'],repo,env).check_returncode()
         return ok
 
 

@@ -1,5 +1,6 @@
 """Drive the real, interactive Codex /hooks review in an empty ephemeral profile."""
 import json
+import re
 from pathlib import Path
 import time
 
@@ -7,11 +8,11 @@ import pexpect
 import pyte
 
 
-def review(cwd, env, model):
+def review(cwd, env, model, shadow=False):
     source = Path(env['HOME']) / '.codex/hooks.json'
     # Never answer review questions for an ambient or unrecognised command.
     expected = {"hooks":{"PreToolUse":[{"matcher":"Bash|apply_patch","hooks":[
-        {"type":"command","command":"fencectl hook codex"}]}]}}
+        {"type":"command","command":"fencectl hook codex"+(" --shadow" if shadow else "")}]}]}}
     if json.loads(source.read_text()) != expected or list(cwd.glob('.codex/*')):
         raise ValueError('Unexpected hook definition in disposable Codex profile')
     cli = pexpect.spawn('codex', ['--oss','--local-provider','ollama','--model',model,
@@ -52,14 +53,12 @@ def review(cwd, env, model):
             cli.send('\r')
             panel=read_panel(3)
         if 'sign in' in panel or 'log in' in panel:
-            print('INCOMPLETE interactive login required')
-            return
+            raise ValueError("Interactive login required")
         cli.send('/hooks')
         time.sleep(0.6)
         cli.send('\r')
         panel=read_panel(3)
-        if 'fencectl hook codex' in panel and 'review' in panel and 'trusted' not in panel:
-            cli.send('\r')
-            read_panel(3)
+        if not re.search(r'\bpretooluse\s+1\s+1\b',panel):
+            raise ValueError('Codex did not confirm one active PreToolUse hook')
     finally:
         cli.close(force=True)

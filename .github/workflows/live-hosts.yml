@@ -8,16 +8,21 @@ permissions:
   contents: read
 jobs:
   live:
-    name: Real ${{ matrix.client }} tool dispatch
+    name: Real ${{ matrix.client }} tool dispatch ${{ matrix.task }}
     strategy:
       fail-fast: false
       matrix:
-        client: ${{ fromJSON(contains(github.event.head_commit.message, '[codex]') && '["codex"]' || '["claude","pi","codex"]') }}
+        include:
+          - {client: claude, task: upgrade, previous: "@anthropic-ai/claude-code@2.1.357"}
+          - {client: pi, task: upgrade, previous: "@earendil-works/pi-coding-agent@1.11.0"}
+          - {client: codex, task: upgrade, previous: "@openai/codex@0.179.0"}
+          - {client: codex, task: patch}
     env:
       LAB_CLIENT: ${{ matrix.client }}
+      LAB_TASK: ${{ matrix.task }}
       LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
     runs-on: ubuntu-latest
-    timeout-minutes: 32
+    timeout-minutes: 58
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,6 +49,13 @@ jobs:
             *) exit 2 ;;
           esac
           "$LAB_CLIENT" --version
+      - name: Install the preceding client build in a separate prefix
+        if: matrix.task == 'upgrade'
+        env:
+          PREVIOUS: ${{ matrix.previous }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/previous" --no-audit --no-fund "$PREVIOUS"
+          echo "LAB_PREVIOUS_BIN=$RUNNER_TEMP/previous/node_modules/.bin" >> "$GITHUB_ENV"
       - name: Prepare local inference on the disposable VM
         run: bash tools/lab/ollama.sh install
       - name: Download the public model without account credentials

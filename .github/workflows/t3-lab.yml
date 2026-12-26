@@ -1,5 +1,8 @@
 name: Isolated T3 Code provider exercise
 on:
+  push:
+    branches: [hardening/verified-client-integrations]
+    paths: [".github/workflows/t3-lab.yml"]
   workflow_dispatch:
     inputs:
       provider:
@@ -10,10 +13,15 @@ permissions:
   contents: read
 jobs:
   t3:
+    name: ${{ matrix.provider }} isolated provider
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [pi, codex]
     runs-on: ubuntu-latest
     timeout-minutes: 72
     env:
-      LAB_PROVIDER: ${{ inputs.provider }}
+      LAB_PROVIDER: ${{ matrix.provider }}
       LAB_MODEL: qwen3:1.7b
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

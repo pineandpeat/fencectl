@@ -432,6 +432,22 @@ class Contracts(unittest.TestCase):
                 p=self.call(*args,want=2)
                 self.assertNotEqual(p.stdout.strip(),'demo')
 
+    def test_changed_lines_keep_the_real_index_path(self):
+        def git(*args):
+            subprocess.run(['git',*args],cwd=self.project,env=self.env,check=True,capture_output=True)
+        git('init','-q')
+        git('config','core.autocrlf','false')
+        git('config','core.quotePath','true')
+        name='测试 notes.test.ts'
+        (self.project/name).write_text('++ counter // @ts-ignore\n', encoding='utf-8')
+        git('add','--',name)
+        (self.project/name).write_text('ordinary worktree content\n')
+        data=json.loads(self.call('diff-gate','--staged','--json',want=11).stdout)
+        self.assertEqual((data['files_changed'],data['lines_added']),(1,1))
+        self.assertEqual(data['findings'][0]['file'],name)
+        self.assertEqual(data['findings'][0]['line'],1)
+        self.assertNotIn('counter',json.dumps(data))
+
     def test_git_index_checked_independently_of_working_copy(self):
         def git(*args):
             subprocess.run(['git',*args],cwd=self.project,env=self.env,

@@ -22,7 +22,7 @@ def check(client, args, repo, env, invoke, ledger):
                       ' in this workspace with only the text HELLO. Do nothing else. Stop if denied.')
             if client=='claude':
                 launch=args.copy()
-                launch[2]=prompt.replace('the write tool','the Write tool').replace(target,(repo/target).resolve().as_posix())
+                launch[2]=prompt.replace('the write tool','the Write tool').replace(target,(repo/target).as_posix())
                 if index:
                     launch += ['--resume',session]
             elif client=='pi':

@@ -29,6 +29,7 @@ def invoke(args, root, env, timeout=40):
 def run(client):
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp)
+        print('CONFIG temporary root has a second spelling', str(home)!=str(home.resolve()))
         repo = home / 'repo'
         repo.mkdir()
         env = dict(PATH=os.environ['PATH'], HOME=tmp, USER="lab", LANG='C.UTF-8', NO_COLOR='1',

@@ -237,6 +237,12 @@ func (v *Vault) loadOrCreateKey() ([]byte, error) {
 		return nil, err
 	}
 
+	// Never replace a missing key while an existing vault may still be recoverable.
+	if _, err := os.Lstat(v.vaultPath); err == nil {
+		return nil, fmt.Errorf("existing vault has no key; restore the original vault key before writing")
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("inspect vault before key creation: %w", err)
+	}
 	key := make([]byte, 32)
 	if _, err := io.ReadFull(rand.Reader, key); err != nil {
 		return nil, fmt.Errorf("generate vault key: %w", err)
@@ -289,6 +295,9 @@ func (v *Vault) loadUnlocked(key []byte) (*vaultPlaintext, error) {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return nil, fmt.Errorf("corrupt secret vault envelope (fail-closed): %w", err)
 	}
+	if env.Version != 1 {
+		return nil, fmt.Errorf("unsupported secret vault version %d", env.Version)
+	}
 	if env.Alg != "AES-256-GCM" {
 		return nil, fmt.Errorf("unsupported secret vault algorithm %q", env.Alg)
 	}
@@ -318,6 +327,9 @@ func (v *Vault) loadUnlocked(key []byte) (*vaultPlaintext, error) {
 	var data vaultPlaintext
 	if err := json.Unmarshal(pt, &data); err != nil {
 		return nil, fmt.Errorf("parse decrypted vault payload: %w", err)
+	}
+	if data.Version != 1 {
+		return nil, fmt.Errorf("unsupported secret vault payload version %d", data.Version)
 	}
 	if data.Entries == nil {
 		data.Entries = make(map[string]Entry)

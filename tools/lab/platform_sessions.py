@@ -29,6 +29,8 @@ if len(assets)!=1:
     print('RELEASE',release['tag_name'],[a['name'] for a in release['assets'] if 'darwin' in a['name'] or 'windows' in a['name']])
     raise ValueError('Missing official archive')
 digest=assets[0]['digest']
+if windows and digest!='sha256:29af00634c3e9122d0c48bc4973b96b5a1fd62ce359b0a25043c36c522bfc891':
+    raise ValueError('Unexpected Windows archive')
 url='https://github.com/ollama/ollama/releases/download/'+version+'/'+archive
 if assets[0]['browser_download_url']!=url or not digest.startswith('sha256:'):
     raise ValueError('Unverified archive')

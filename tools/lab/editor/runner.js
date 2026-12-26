@@ -46,6 +46,7 @@ async function runTest() {
     assert.ok(vscode.workspace.isTrusted,'Temporary test folder not trusted by editor')
     record('temporary empty fixture trusted by editor')
   }
+  if (process.env.LAB_EDITOR_MODE === 'mcp') return require('./mcp').check(root, record)
   const local = process.env.LAB_EDITOR_MODE === 'local'
   const label = local ? await require('./local').request(record) : 'Changed project instructions.'
   let extension

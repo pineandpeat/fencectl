@@ -6,6 +6,7 @@ export PATH="$RUNNER_TEMP/bin:$PATH"
 export ext=test-ext
 case "$1" in
   vscode|vscode-local) app=code ;;
+  vscode-mcp) app=code; export LAB_EDITOR_MODE=mcp ;;
   cursor-desktop) app=cursor ;;
   *) exit 2 ;;
 esac
@@ -87,7 +88,9 @@ xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 bash -c '
 ' || status=$?
 cat "$LAB_TRACE"
 echo "EDITOR status $status"
-if [[ "$status" != 0 ]] || ! grep -q 'RESULT editor commit after uninstall passed' "$LAB_TRACE"; then
+expected='RESULT editor commit after uninstall passed'
+if [[ "$1" == vscode-mcp ]]; then expected='RESULT VS Code MCP controls passed'; fi
+if [[ "$status" != 0 ]] || ! grep -q "$expected" "$LAB_TRACE"; then
   if [[ "$1" != vscode-local ]]; then
     grep -iE "error|failed|runner.js|workspace trust" editor.log | tail -n 18 | cut -c1-230 || true
   fi

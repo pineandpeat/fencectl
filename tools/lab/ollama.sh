@@ -30,7 +30,12 @@ fi
 [[ "$1" == run ]]
 ollama list
 status=0
-python -u "tools/lab/$2" || status=$?
+if [[ "$2" == vscode-local ]]; then
+  bash tools/lab/editor.sh vscode-local || status=$?
+  grep -E '\[GIN\].* 200 .*POST.*"/v1/chat/completions"' "$RUNNER_TEMP/server.log" >/dev/null || status=1
+else
+  python -u "tools/lab/$2" || status=$?
+fi
 echo "Local model request status"
 grep -Ei 'level=(ERROR|WARN)|msg="(truncating|.*timeout)' "$RUNNER_TEMP/server.log" | tail -n 8 | cut -c1-220 || true
 grep -E '\[GIN\].*POST.*(api/chat|/v1/|generate)' "$RUNNER_TEMP/server.log" | tail -n 25 || true

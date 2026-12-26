@@ -3,12 +3,31 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && -n "${RUNNER_TEMP:-}" ]] || exit 2
 export LAB_EDITOR_ROOT="$RUNNER_TEMP/fixture" LAB_TRACE="$RUNNER_TEMP/observer.log"
 export PATH="$RUNNER_TEMP/bin:$PATH"
+export ext=test-ext
 case "$1" in
-  vscode) app=code ;;
+  vscode|vscode-local) app=code ;;
   windsurf) app=windsurf ;;
   cursor-desktop) app=cursor ;;
   *) exit 2 ;;
 esac
+if [[ "$1" == vscode-local ]]; then
+  export LAB_EDITOR_MODE=local
+  export ext=ext
+  mkdir -p "$RUNNER_TEMP/test-user/User"
+  python3 - <<'PY'
+import json, os
+from pathlib import Path
+folder=Path(os.environ['RUNNER_TEMP'])/'test-user'/'User'
+model=os.environ['LAB_MODEL']
+assert model=='qwen3:4b-instruct-2507-q4_K_M'
+endpoint={'vendor':'customendpoint','name':'Fixture','apiKey':'ollama','apiType':'chat-completions',
+          'models':[{'id':model,'name':'Fixture Qwen','url':'http://127.0.0.1:11434/v1/chat/completions',
+                     'toolCalling':True,'vision':False,'maxInputTokens':16384,'maxOutputTokens':512}]}
+(folder/'chatLanguageModels.json').write_text(json.dumps([endpoint]))
+(folder/'settings.json').write_text(json.dumps({'telemetry.telemetryLevel':'off','extensions.autoUpdate':False,
+        'chat.agentHost.byokModels.enabled':True,'git.autofetch':False}))
+PY
+fi
 git init -q "$LAB_EDITOR_ROOT"
 git -C "$LAB_EDITOR_ROOT" config user.name "Fixture"
 git -C "$LAB_EDITOR_ROOT" config user.email "lab@example.invalid"
@@ -19,11 +38,11 @@ cd "$RUNNER_TEMP"
 touch "$LAB_TRACE"
 status=0
 export app lab
-xvfb-run -a -s "-screen 0 1600x1000x24" timeout 155 bash -c '
+xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 bash -c '
   set -eu
   openbox >wm.log 2>&1 &
   sleep 1
-  "$app" --extensions-dir "$PWD/test-ext" --user-data-dir "$PWD/test-user" \
+  "$app" --extensions-dir "$PWD/$ext" --user-data-dir "$PWD/test-user" \
       --disable-gpu --ozone-platform=x11 --skip-welcome --skip-release-notes --verbose \
       --extensionDevelopmentPath="$lab" --extensionTestsPath="$lab/runner.js" \
       --new-window --wait "$LAB_EDITOR_ROOT" >editor.log 2>&1 &
@@ -48,6 +67,8 @@ xvfb-run -a -s "-screen 0 1600x1000x24" timeout 155 bash -c '
 cat "$LAB_TRACE"
 echo "EDITOR status $status"
 if [[ "$status" != 0 ]] || ! grep -q 'RESULT editor commit after uninstall passed' "$LAB_TRACE"; then
-  grep -iE "error|failed|runner.js|workspace trust" editor.log | tail -n 18 | cut -c1-230 || true
+  if [[ "$1" != vscode-local ]]; then
+    grep -iE "error|failed|runner.js|workspace trust" editor.log | tail -n 18 | cut -c1-230 || true
+  fi
   exit 1
 fi

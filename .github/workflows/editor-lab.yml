@@ -10,11 +10,11 @@ jobs:
   editor:
     name: ${{ matrix.editor }} desktop checks
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 24
     strategy:
       fail-fast: false
       matrix:
-        editor: ${{ fromJSON(github.event_name == 'push' && '["cursor-desktop"]' || '["vscode","windsurf","cursor-desktop","antigravity-desktop"]') }}
+        editor: ${{ fromJSON(github.event_name == 'push' && '["vscode-local"]' || '["vscode","windsurf","cursor-desktop","antigravity-desktop","vscode-local"]') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -27,9 +27,18 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
           case "${{ matrix.editor }}" in
+            vscode-local) bash tools/lab/install.sh vscode ;;
             *-desktop) bash tools/lab/extra_desktops.sh "${{ matrix.editor }}" ;;
             *) bash tools/lab/install.sh "${{ matrix.editor }}" ;;
           esac
       - name: Use the editor Git API and verify commits independently
-        if: matrix.editor != 'antigravity-desktop'
+        if: matrix.editor != 'antigravity-desktop' && matrix.editor != 'vscode-local'
         run: bash tools/lab/editor.sh "${{ matrix.editor }}"
+      - name: Verify installed extensions and a local model via the editor API
+        if: matrix.editor == 'vscode-local'
+        env:
+          LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
+        run: |
+          bash tools/lab/ollama.sh install
+          bash tools/lab/ollama.sh model
+          bash tools/lab/ollama.sh run vscode-local

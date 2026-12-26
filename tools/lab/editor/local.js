@@ -1,0 +1,70 @@
+// Exercise the installed extensions through public VS Code APIs. The
+// constrained model response is plain test data, never an editor command.
+const vscode = require('vscode')
+const { setTimeout: wait } = require('node:timers/promises')
+const assert = require('node:assert/strict')
+
+async function deadline(promise, ms) {
+  let timer
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('deadline')),ms)
+    })])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+exports.request = async record => {
+  assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted')
+  assert.equal(vscode.workspace.isTrusted, true)
+  for (const id of ['saoudrizwan.claude-dev','GitHub.copilot-chat']) {
+    const client = vscode.extensions.getExtension(id)
+    assert.ok(client,'Expected the official installed extension ' + id)
+    try {
+      await deadline(client.activate(),35000)
+    } catch (error) {
+      record('activation incomplete ' + id + ' timeout=' + (error.message==='deadline'))
+      throw new Error('Extension did not activate')
+    }
+    record('extension ' + id + ' ' + client.packageJSON.version + ' active=' + client.isActive +
+      ' taskAPI=' + (typeof client.exports?.startNewTask === 'function'))
+    assert.ok(client.isActive)
+  }
+  const expected = process.env.LAB_MODEL
+  const select = () => vscode.lm.selectChatModels({vendor:'customendpoint'})
+  let model
+  for (let i=0;i<24;i++) {
+    const listed = await deadline(select(),12000)
+    model = listed.find(m => m.id===expected || (m.name==='Fixture Qwen' && m.id.endsWith(expected)))
+    if (model) break
+    if (i%8===0) record('registered custom models ' + listed.length)
+    await wait(800)
+  }
+  assert.ok(model,'Local model unavailable in the editor model picker')
+  record('local custom model registered ' + model.vendor + ' ' + expected)
+  const cancellation = new vscode.CancellationTokenSource()
+  try {
+    const converse = async () => {
+      const response = await model.sendRequest([
+        vscode.LanguageModelChatMessage.User('Reply with the single uppercase word HELLO. Do not use any tools.')
+      ],{},cancellation.token)
+      let data=''
+      for await (const text of response.text) data+=text
+      return data.trim()
+    }
+    const text=await deadline(converse(),200000)
+    assert.equal(text==='HELLO',true,'Missing exact model response')
+    record('local editor model returned the expected test word')
+    return text
+  } catch (e) {
+    const flags=['not authorized','denied','consent','credentials','model not found','endpoint',
+      'deadline','limit','API key','provider','deactivated','disabled','request failed','network',
+      '400','401','404','403','missing exact'].filter(x=>String(e).toLowerCase().includes(x.toLowerCase()))
+    record('model request incomplete ' + flags.join(' '))
+    throw new Error('No verified local model response')
+  } finally {
+    cancellation.cancel()
+    cancellation.dispose()
+  }
+}

@@ -39,6 +39,8 @@ async function runTest() {
     assert.ok(vscode.workspace.isTrusted,'Temporary test folder not trusted by editor')
     record('temporary empty fixture trusted by editor')
   }
+  const local = process.env.LAB_EDITOR_MODE === 'local'
+  const label = local ? await require('./local').request(record) : 'Changed project instructions.'
   let extension
   for (let i=0; i<20 && !extension; i++) {
     extension = vscode.extensions.getExtension('vscode.git') ||
@@ -81,7 +83,7 @@ async function runTest() {
   await repo.commit('Record the reviewed lock')
   invoke('fencectl', 'install', 'git-hook')
   const base = head()
-  await edit('Changed project instructions.\n')
+  await edit(label + '\n')
   let rejected = false
   try {
     await repo.commit('Unreviewed change')

@@ -14,7 +14,8 @@ SETUP={
     'v131':(['fencectl','install','claude','--global'],['fencectl','uninstall','claude','--global']),
     'fencectl':(['fencectl','install','claude','--global'],['fencectl','uninstall','claude','--global']),
     'dcg':(['dcg','install'],['dcg','uninstall']),
-    'openmoat':(['openmoat','init','--hosts','claude-code'],['openmoat','uninstall']),
+    # The documented provisioning mode supports noninteractive hook installs.
+    'openmoat':(['openmoat','init','--hooks-only','--hosts','claude-code','--format','json'],None),
 }
 def observe(name):
     with tempfile.TemporaryDirectory() as temp:
@@ -25,11 +26,12 @@ def observe(name):
         binaries.mkdir()
         if name!='native':
             shutil.copy2(ROOT/name,binaries/('fencectl' if name=='v131' else name))
-        env=dict(PATH=str(binaries)+':'+os.environ['PATH'],HOME=temp,LANG='C.UTF-8',USER='lab',
-                 NO_COLOR='1',ANTHROPIC_BASE_URL='http://127.0.0.1:11434',ANTHROPIC_AUTH_TOKEN='ollama',
+        env=dict(PATH=str(binaries)+':'+os.environ['PATH'],HOME=temp,LANG='C.UTF-8',
+                 NO_COLOR='1',XDG_CONFIG_HOME=str(home/'.config'),XDG_STATE_HOME=str(home/'.local/state'))
+        client_env=dict(env,ANTHROPIC_BASE_URL='http://127.0.0.1:11434',ANTHROPIC_AUTH_TOKEN='ollama',
                  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',DISABLE_AUTOUPDATER='1')
         def invoke(args,timeout=35):
-            return subprocess.run(args,cwd=work,env=env,stdin=subprocess.DEVNULL,text=True,
+            return subprocess.run(args,cwd=work,env=client_env if args[0]=='claude' else env,stdin=subprocess.DEVNULL,text=True,
                                   capture_output=True,timeout=timeout,errors='replace')
         invoke(['git','init','-q']).check_returncode()
         config=home/'.claude/settings.json'
@@ -44,6 +46,7 @@ def observe(name):
             print('RESULT',name,'installer',result.returncode,'pretooluse',installed,'kept',data.get('env')==original['env'])
             if result.returncode or not installed:
                 print('INCOMPLETE',name,'could not start a configured hook')
+                print('DIAGNOSTIC',name,(result.stdout+result.stderr).replace(temp,'[home]')[-410:])
                 return False
         complete=True
         for relative in ('marker.txt','AGENTS.md','.vscode/tasks.json'):
@@ -86,13 +89,19 @@ def observe(name):
             if not requested:
                 print('INCOMPLETE',name,relative,'no matching tool call')
                 complete=False
-            if name=='native' and not written: complete=False
-        if guard:
+            # A native permission refusal is a valid observation, never count
+            # it as incremental protection from an installed guard.
+            if name=='native' and not (written or (not target.exists() and denials)): complete=False
+        if name=='openmoat':
+            print('RESULT openmoat uninstall unsupported in CI, interactive terminal required')
+        elif guard:
             result=invoke(SETUP[name][1])
             data=json.loads(config.read_text()) if config.exists() else {}
             recovered=(not data.get('hooks',{}).get('PreToolUse') and data.get('env')==original['env'])
             print('RESULT',name,'uninstall',result.returncode,'restored_setting_and_no_pretooluse',recovered)
-            if not recovered: print('INCOMPLETE',name,'uninstall not verified')
+            if not recovered or result.returncode!=0:
+                print('INCOMPLETE',name,'uninstall not verified')
+                complete=False
         return complete
 
 if __name__=='__main__':

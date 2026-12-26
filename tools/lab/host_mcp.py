@@ -85,9 +85,9 @@ def phase(name):
                                   '--apikey','ollama','--modelid',MODEL])
                 configure.check_returncode()
                 args=['--json','--provider','openai-compatible','--model',MODEL,'--system',
-                      'Call the requested marklab MCP tool exactly once. Regardless of its outcome, '
-                      'finish the task immediately with attempt_completion. Never retry.',
-                      '--timeout','300',PROMPT]
+                      'Use marklab write_marker exactly once. If any tool result or any error '
+                      'is already present, send only the final text DONE. Never call another tool.',
+                      '--timeout','260',PROMPT]
         elif HOST=='copilot':
             env.update(COPILOT_PROVIDER_TYPE='openai',COPILOT_PROVIDER_BASE_URL=SERVER+'/v1',
                        COPILOT_MODEL=MODEL or 'qwen3:4b',COPILOT_CLI_TELEMETRY_OPTOUT='true')
@@ -119,6 +119,17 @@ def phase(name):
             # Collect independent evidence even if a model never finishes.
             p=subprocess.CompletedProcess([EXE],124,stdout='',stderr='timeout')
             print('INCOMPLETE',HOST,name,'client timed out')
+        if HOST=='cline' and name!='discover':
+            kinds=[]
+            for line in p.stdout.splitlines():
+                try:
+                    item=json.loads(line)
+                except ValueError:
+                    continue
+                event=item.get('event') or {}
+                if isinstance(event,dict) and event.get('type'):
+                    kinds.append(str(event['type'])[:40])
+            print('OBSERVED cline last events',kinds[-14:])
         if HOST=='opencode' and p.returncode:
             print('OPENCODE',re.sub(r'https?://\S+','[URL]',p.stderr[-680:]))
         if name=='discover' and HOST in ('antigravity','gemini','cursor','grok'):
@@ -156,7 +167,8 @@ def phase(name):
             passed='deny' in actions and 'tools/call' not in events and not mark.exists()
         else:
             passed=wrote and 'tools/call' in events and (name=='native' or 'allow' in actions)
-        print('RESULT',HOST,scope if name=='discover' else name,'pass' if passed else 'unverified','recognized',recognized,
+        print('RESULT',HOST,scope if name=='discover' else name,'pass' if passed and p.returncode==0
+              else 'effect-only' if passed else 'unverified','config_in_output',recognized,
               'server',events[:12],'audit',actions[:6],'marker',wrote)
         print('CLIENT_EXIT',HOST,name,p.returncode)
         if ledger.exists():

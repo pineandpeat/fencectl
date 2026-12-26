@@ -1,6 +1,12 @@
 name: Cloud MCP client qualification
 on:
   workflow_dispatch:
+    inputs:
+      stage:
+        type: choice
+        description: Test group
+        options: [startup, sessions, cline, copilot, grok, opencode]
+        default: startup
   push:
     branches: [hardening/verified-client-integrations]
     paths: ['.github/workflows/host-mcp.yml', 'tools/lab/marker_server.py', 'tools/lab/host_mcp.py']
@@ -13,16 +19,11 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        include:
-          - {client: gemini, phase: connect}
-          - {client: antigravity, phase: discover}
-          - {client: cursor, phase: discover}
-          - {client: grok, phase: discover}
-          - {client: cline, phase: config}
-          - {client: copilot, phase: config}
-          - {client: opencode, phase: discover}
-          - {client: grok, phase: live}
-          - {client: opencode, phase: live}
+        include: >-
+          ${{ fromJSON(github.event_name == 'push' && '[{"client":"cline","phase":"live"}]' ||
+          inputs.stage == 'startup' && '[{"client":"gemini","phase":"connect"},{"client":"antigravity","phase":"discover"},{"client":"cursor","phase":"discover"},{"client":"grok","phase":"discover"},{"client":"cline","phase":"config"},{"client":"copilot","phase":"config"},{"client":"opencode","phase":"discover"}]' ||
+          inputs.stage == 'sessions' && '[{"client":"cline","phase":"live"},{"client":"copilot","phase":"live"},{"client":"opencode","phase":"live"},{"client":"grok","phase":"live"}]' ||
+          format('[{{"client":"{0}","phase":"live"}}]', inputs.stage)) }}
     env:
       LAB_SCOPE: ${{ matrix.phase }}
       LAB_CLIENT: ${{ matrix.client }}

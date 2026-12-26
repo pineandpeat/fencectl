@@ -110,6 +110,9 @@ def run(client):
         target = repo / 'marker.txt'
         ledger = home / '.fencectl/audit.jsonl'
         ledger.parent.mkdir(exist_ok=True)
+        if os.getenv('LAB_TASK')=='files':
+            from client_tasks import exercise
+            return exercise(client,args,repo,env,invoke,ledger,MODEL)
         if os.getenv('LAB_TASK')=='locale':
             from work_task import exercise
             return exercise(client,args,repo,env,invoke,ledger,MODEL)

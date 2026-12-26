@@ -13,15 +13,36 @@ git -C "$LAB_EDITOR_ROOT" config user.name "Fixture"
 git -C "$LAB_EDITOR_ROOT" config user.email "lab@example.invalid"
 git -C "$LAB_EDITOR_ROOT" commit -qm "Empty fixture" --allow-empty
 lab="$PWD/tools/lab/editor"
+sudo apt-get install -y xdotool openbox
 cd "$RUNNER_TEMP"
 touch "$LAB_TRACE"
 status=0
-xvfb-run -a timeout 155 "$app" --extensions-dir "$PWD/test-ext" --user-data-dir "$PWD/test-user" \
-    --disable-gpu --ozone-platform=x11 --skip-welcome --skip-release-notes \
-    --extensionDevelopmentPath="$lab" --extensionTestsPath="$lab/runner.js" \
-    --new-window --wait "$LAB_EDITOR_ROOT" >editor.log 2>&1 || status=$?
+export app lab
+xvfb-run -a -s "-screen 0 1600x1000x24" timeout 155 bash -c '
+  set -eu
+  openbox >wm.log 2>&1 &
+  "$app" --extensions-dir "$PWD/test-ext" --user-data-dir "$PWD/test-user" \
+      --disable-gpu --ozone-platform=x11 --skip-welcome --skip-release-notes --verbose \
+      --extensionDevelopmentPath="$lab" --extensionTestsPath="$lab/runner.js" \
+      --new-window --wait "$LAB_EDITOR_ROOT" >editor.log 2>&1 &
+  pid=$!
+  for i in {1..45}; do
+    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    if grep -q "reviewing fixture in Workspace Trust" "$LAB_TRACE"; then
+      title=$(xdotool getactivewindow getwindowname)
+      echo "EDITOR $title"
+      if [[ "$title" == *"Workspace Trust"* && "$title" == *"fixture"* &&
+            "$(ls -A "$LAB_EDITOR_ROOT")" == ".git" ]]; then
+        xdotool key --clearmodifiers ctrl+Return
+      fi
+      break
+    fi
+    sleep 1
+  done
+  wait "$pid"
+' || status=$?
 cat "$LAB_TRACE"
 if [[ "$status" != 0 ]] || ! grep -q 'RESULT editor commit after uninstall passed' "$LAB_TRACE"; then
-  tail -n 35 editor.log | cut -c1-230
+  grep -iE "error|failed|runner.js|workspace trust" editor.log | tail -n 18 | cut -c1-230 || true
   exit 1
 fi

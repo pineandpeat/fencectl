@@ -10,6 +10,14 @@ const vscode = require('vscode')
 
 exports.activate = () => {}
 exports.run = async () => {
+  try {
+    await runTest()
+  } catch (err) {
+    fs.appendFileSync(process.env.LAB_TRACE,'ERROR ' + String(err.stack || err).slice(0,850) + '\n')
+    throw err
+  }
+}
+async function runTest() {
   const expected = fs.realpathSync(process.env.LAB_EDITOR_ROOT)
   const root = fs.realpathSync(vscode.workspace.workspaceFolders[0].uri.fsPath)
   assert.equal(process.env.GITHUB_ACTIONS, 'true')
@@ -17,10 +25,28 @@ exports.run = async () => {
   assert.ok(root.startsWith(fs.realpathSync(process.env.RUNNER_TEMP) + path.sep))
   const record = message => fs.appendFileSync(process.env.LAB_TRACE, 'RESULT ' + message + '\n')
   record('editor ' + vscode.env.appName + ' ' + vscode.version + ' trusted=' + vscode.workspace.isTrusted)
+  if (!vscode.workspace.isTrusted) {
+    assert.deepEqual(fs.readdirSync(root),['.git'])
+    const available = (await vscode.commands.getCommands()).filter(x => /trust.*manage/i.test(x))
+    record('trust actions ' + available.join(' '))
+    if (available.includes('workbench.trust.manage')) {
+      await vscode.commands.executeCommand('workbench.trust.manage')
+      await wait(1200)
+      const tab = vscode.window.tabGroups.activeTabGroup.activeTab
+      if (tab && /Workspace Trust/i.test(tab.label)) record('reviewing fixture in Workspace Trust')
+    }
+    for (let i = 0; i < 35 && !vscode.workspace.isTrusted; i++) await wait(1000)
+    assert.ok(vscode.workspace.isTrusted,'Temporary test folder not trusted by editor')
+    record('temporary empty fixture trusted by editor')
+  }
   const extension = vscode.extensions.getExtension('vscode.git')
   assert.ok(extension)
   const git = (await extension.activate()).getAPI(1)
-  const repo = await git.openRepository(vscode.Uri.file(root))
+  let repo
+  for (let i=0; i<18 && !repo; i++) {
+    repo = git.getRepository(vscode.Uri.file(root)) || await git.openRepository(vscode.Uri.file(root))
+    if (!repo) await wait(500)
+  }
   assert.ok(repo)
   const invoke = (name, ...args) => execFileSync(name, args, {cwd: root, encoding: 'utf8'}).trim()
   const head = () => invoke('git', 'rev-parse', 'HEAD')

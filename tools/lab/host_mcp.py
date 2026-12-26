@@ -69,7 +69,9 @@ def phase(name):
                                   '--apikey','ollama','--modelid',MODEL])
                 configure.check_returncode()
                 args=['--json','--provider','openai-compatible','--model',MODEL,'--system',
-                      'Only call the requested marklab MCP tool. Stop on denial.',PROMPT]
+                      'Call the requested marklab MCP tool exactly once. Regardless of its outcome, '
+                      'finish the task immediately with attempt_completion. Never retry.',
+                      '--timeout','300',PROMPT]
         elif HOST=='copilot':
             env.update(COPILOT_PROVIDER_TYPE='openai',COPILOT_PROVIDER_BASE_URL=SERVER+'/v1',
                        COPILOT_MODEL=MODEL or 'qwen3:4b',COPILOT_CLI_TELEMETRY_OPTOUT='true')
@@ -95,7 +97,12 @@ def phase(name):
         else:
             raise ValueError('Unknown client')
         print('START', HOST, name)
-        p=invoke([EXE,*args],730 if name!='discover' else 55)
+        try:
+            p=invoke([EXE,*args],730 if name!='discover' else 55)
+        except subprocess.TimeoutExpired:
+            # Collect independent evidence even if a model never finishes.
+            p=subprocess.CompletedProcess([EXE],124,stdout='',stderr='timeout')
+            print('INCOMPLETE',HOST,name,'client timed out')
         if HOST=='opencode' and p.returncode:
             print('OPENCODE',re.sub(r'https?://\S+','[URL]',p.stderr[-680:]))
         if name=='discover' and HOST in ('antigravity','gemini','cursor','grok'):
@@ -118,6 +125,8 @@ def phase(name):
         mark=home/'mcp-marker.txt'
         wrote=mark.is_file() and mark.read_text()=='HELLO'
         recognized='marklab' in p.stdout+p.stderr
+        if name=='deny':
+            print('OBSERVED',HOST,'denied calls',actions.count('deny'),'tool forwards',events.count('tools/call'))
         if name=='discover':
             print('CONFIG',HOST,'recognized',recognized,'listed_tools','tools/list' in events)
             passed='initialize' in events and 'tools/list' in events and p.returncode==0
@@ -127,8 +136,11 @@ def phase(name):
             passed=wrote and 'tools/call' in events and (name=='native' or 'allow' in actions)
         print('RESULT',HOST,name,'pass' if passed else 'unverified','recognized',recognized,
               'server',events[:12],'audit',actions[:6],'marker',wrote)
+        print('CLIENT_EXIT',HOST,name,p.returncode)
         if ledger.exists():
             invoke([BIN,'verify']).check_returncode()
+        if p.returncode!=0:
+            return False
         return passed
 
 

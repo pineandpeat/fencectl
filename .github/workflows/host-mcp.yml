@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 5
-      matrix: ${{ fromJSON(contains(github.event.head_commit.message, '[copilot]') && '{"include":[{"client":"copilot","phase":"live"}]}' || '{"client":["gemini","antigravity","cursor","grok","cline","copilot","opencode"],"phase":["discover"],"include":[{"client":"cline","phase":"live"},{"client":"copilot","phase":"live"},{"client":"opencode","phase":"live"}]}') }}
+      matrix: ${{ fromJSON(contains(github.event.head_commit.message, '[cline]') && '{"include":[{"client":"cline","phase":"live"}]}' || '{"client":["gemini","antigravity","cursor","grok","cline","copilot","opencode"],"phase":["discover"],"include":[{"client":"cline","phase":"live"},{"client":"copilot","phase":"live"},{"client":"opencode","phase":"live"}]}') }}
     env:
       LAB_CLIENT: ${{ matrix.client }}
     runs-on: ubuntu-latest

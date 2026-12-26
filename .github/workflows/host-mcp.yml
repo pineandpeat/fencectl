@@ -1,0 +1,51 @@
+name: Cloud MCP client qualification
+on:
+  workflow_dispatch:
+  push:
+    branches: [hardening/verified-client-integrations]
+    paths: ['.github/workflows/host-mcp.yml', 'tools/lab/marker_server.py', 'tools/lab/host_mcp.py']
+permissions:
+  contents: read
+jobs:
+  host:
+    name: ${{ matrix.client }} ${{ matrix.phase }}
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        client: [gemini, antigravity, cursor, grok, cline, copilot, opencode]
+        phase: [discover]
+        include:
+          - {client: copilot, phase: live}
+          - {client: opencode, phase: live}
+    env:
+      LAB_CLIENT: ${{ matrix.client }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 27
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install actual client and guard
+        run: |
+          go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
+          bash tools/lab/install.sh "$LAB_CLIENT"
+          printf '%s\n' "$RUNNER_TEMP/bin" "$HOME/.local/bin" "$HOME/.antigravity/bin" "$HOME/.grok/bin" >> "$GITHUB_PATH"
+      - name: Check if the client actually initializes and lists tools through the proxy
+        if: matrix.phase == 'discover'
+        run: python -u tools/lab/host_mcp.py
+      - name: Run real local model against a single harmless MCP tool
+        if: matrix.phase == 'live'
+        env:
+          LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
+        run: |
+          bash tools/lab/ollama.sh install
+          bash tools/lab/ollama.sh model
+          bash tools/lab/ollama.sh run host_mcp.py

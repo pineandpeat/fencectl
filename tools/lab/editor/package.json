@@ -1,0 +1,11 @@
+{
+  "name": "fencectl-editor-test",
+  "publisher": "fencectl-lab",
+  "displayName": "Disposable Git integration test",
+  "version": "0.0.0",
+  "private": true,
+  "engines": {"vscode": "^1.90.0"},
+  "main": "./runner.js",
+  "activationEvents": [],
+  "extensionDependencies": ["vscode.git"]
+}

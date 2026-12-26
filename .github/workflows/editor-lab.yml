@@ -1,0 +1,31 @@
+name: Git controls in real editor processes
+on:
+  workflow_dispatch:
+  push:
+    branches: [hardening/verified-client-integrations]
+    paths: ['.github/workflows/editor-lab.yml', 'tools/lab/editor/**', 'tools/lab/editor.sh']
+permissions:
+  contents: read
+jobs:
+  editor:
+    name: ${{ matrix.editor }} extension host and Git
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        editor: [vscode, windsurf]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build guard and launch editor
+        run: |
+          go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
+          bash tools/lab/install.sh "${{ matrix.editor }}"
+      - name: Use the editor Git API and verify commits independently
+        run: bash tools/lab/editor.sh "${{ matrix.editor }}"

@@ -86,6 +86,7 @@ var DefaultProtectedWorkspaceSubpaths = []string{
 	".codex/hooks.json",
 	".codex/config.toml",
 	".gemini/settings.json",
+	".gemini/config/hooks.json",
 	".agents/hooks.json",
 	".cursor/hooks.json",
 	".cursor/mcp.json",
@@ -94,6 +95,7 @@ var DefaultProtectedWorkspaceSubpaths = []string{
 	".vscode/mcp.json",
 	".roo/mcp.json",
 	".pi/extensions",
+	".pi/agent/extensions",
 }
 
 // Normalize resolves absolute real paths (evaluating macOS symlinks like /var -> /private/var)

@@ -30,10 +30,11 @@ xvfb-run -a -s "-screen 0 1600x1000x24" timeout 155 bash -c '
   for i in {1..45}; do
     if ! kill -0 "$pid" 2>/dev/null; then break; fi
     if grep -q "reviewing fixture in Workspace Trust" "$LAB_TRACE"; then
-      id=$(xdotool search --onlyvisible --name "Workspace Trust.*fixture" | head -1 || true)
+      id=$(xdotool search --onlyvisible --name "Extension Development Host.*fixture" | head -1 || true)
       if [[ -n "$id" && "$(ls -A "$LAB_EDITOR_ROOT")" == ".git" ]]; then
         echo "EDITOR $(xdotool getwindowname "$id")"
         xdotool windowfocus --sync "$id"
+        sleep 0.5
         xdotool key --clearmodifiers ctrl+Return
         break
       fi

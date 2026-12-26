@@ -148,14 +148,8 @@ func loadRuntimeWithRole(cfgPath, workspaceOverride, profileOverride, roleOverri
 	for _, a := range attempts {
 		fmt.Fprintf(os.Stderr, "fencectl warning [monotonic-policy/%s]: %s\n", a.Field, a.Detail)
 	}
-	if strings.TrimSpace(workspaceOverride) != "" {
-		cfg.WorkspaceRoot = workspaceOverride
-	}
-	if strings.TrimSpace(profileOverride) != "" {
-		cfg.Profile = profileOverride
-	}
-	if strings.TrimSpace(roleOverride) != "" {
-		cfg.Role = roleOverride
+	if err := cfg.Constrain(workspaceOverride, profileOverride, roleOverride); err != nil {
+		return nil, nil, err
 	}
 	engine, err := policy.NewEngine(cfg)
 	if err != nil {

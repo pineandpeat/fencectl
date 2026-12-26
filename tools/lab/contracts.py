@@ -367,7 +367,7 @@ class Contracts(unittest.TestCase):
                 policy.write_text(value+'\n')
                 result=self.call('check','git status',want=2)
                 self.assertNotIn(marker,result.stderr)
-                self.call('policy','validate',want=2)
+                self.call('policy','validate',want=1)
                 reply=self.call('hook','claude',stdin=json.dumps({
                     'tool_name':'Bash','tool_input':{'command':'git status'}}))
                 self.assertEqual(json.loads(reply.stdout)['hookSpecificOutput']['permissionDecision'],'deny')

@@ -23,57 +23,119 @@ func DefaultGlobalPolicyPath() string {
 	return filepath.Join(home, ".fencectl", "policy.yaml")
 }
 
-// LoadEffectiveConfig loads the user's global `~/.fencectl/policy.yaml` (if present) and
-// merges the repository `.fencectl.yaml` (or explicit repoPath) monotonically so that a
-// cloned repository can tighten security controls but can NEVER weaken the global baseline.
+// LoadEffectiveConfig treats automatically discovered project files as
+// additive. Explicit --config is operator-selected. An existing user policy
+// still sets the floor, including for an explicit file.
 func LoadEffectiveConfig(globalPath, repoPath string) (*Config, []DowngradeAttempt, error) {
+	explicit := repoPath != ""
+	present := func(path string) (bool, error) {
+		if path == "" {
+			return false, nil
+		}
+		_, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return err == nil, err
+	}
 	if globalPath == "" {
-		candidate := DefaultGlobalPolicyPath()
-		if candidate != "" {
-			if _, err := os.Stat(candidate); err == nil {
-				globalPath = candidate
-			}
-		}
-	}
-
-	var globalCfg *Config
-	if globalPath != "" {
-		cfg, err := LoadConfig(globalPath)
+		path := DefaultGlobalPolicyPath()
+		found, err := present(path)
 		if err != nil {
-			return nil, nil, fmt.Errorf("load global policy %q: %w", globalPath, err)
+			return nil, nil, fmt.Errorf("inspect user policy: %w", err)
 		}
-		if err := cfg.ApplyProfile(); err != nil {
-			return nil, nil, err
-		}
-		globalCfg = cfg
-	}
-
-	hasRepo := repoPath != ""
-	if !hasRepo {
-		if _, err := os.Stat(".fencectl.yaml"); err == nil {
-			repoPath = ".fencectl.yaml"
-			hasRepo = true
+		if found {
+			globalPath = path
 		}
 	}
-
-	if globalCfg == nil {
-		cfg, err := LoadConfig(repoPath)
-		return cfg, nil, err
+	var baseline *Config
+	if globalPath != "" {
+		user, err := LoadConfig(globalPath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("load user policy: %w", err)
+		}
+		baseline = user
+	} else if !explicit {
+		baseline = DefaultConfig()
 	}
-	if !hasRepo {
-		return globalCfg, nil, nil
+	if !explicit {
+		const path = ".fencectl.yaml"
+		found, err := present(path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("inspect project policy: %w", err)
+		}
+		if !found {
+			return baseline, nil, nil
+		}
+		repoPath = path
 	}
-
-	repoCfg, err := LoadConfig(repoPath)
+	project, err := LoadConfig(repoPath)
 	if err != nil {
-		return nil, nil, fmt.Errorf("load repo policy %q: %w", repoPath, err)
+		return nil, nil, fmt.Errorf("load project policy: %w", err)
 	}
-	if err := repoCfg.ApplyProfile(); err != nil {
-		return nil, nil, err
+	if baseline == nil {
+		return project, nil, nil
 	}
-
-	merged, attempts := MergeMonotonic(globalCfg, repoCfg)
+	merged, attempts := MergeMonotonic(baseline, project)
+	if project.AuditLogPath != "" && project.AuditLogPath != merged.AuditLogPath {
+		attempts = append(attempts, DowngradeAttempt{"audit_log_path", "kept the user audit destination"})
+	}
+	if project.LockFilePath != "" && project.LockFilePath != ".fencectl.lock" && project.LockFilePath != merged.LockFilePath {
+		attempts = append(attempts, DowngradeAttempt{"lock_file_path", "kept the user lock file location"})
+	}
 	return merged, attempts, nil
+}
+
+// Constrain applies flags only after validating them. A narrower workspace
+// is relative to the invocation directory, just like the sandbox argument.
+func (c *Config) Constrain(workspace, profile, role string) error {
+	if strings.TrimSpace(role) != "" {
+		normalized, err := NormalizeRole(role)
+		if err != nil {
+			return err
+		}
+		c.Role = stricterRole(c.Role, normalized)
+	}
+	if strings.TrimSpace(profile) != "" {
+		requested := Config{Profile: profile}
+		if err := requested.ApplyProfile(); err != nil {
+			return err
+		}
+		c.Profile = stricterProfile(c.Profile, requested.Profile)
+	}
+	if strings.TrimSpace(workspace) != "" {
+		if c.WorkspaceRoot != "" && !withinRoot(workspace, c.WorkspaceRoot) {
+			return fmt.Errorf("requested workspace must be inside the configured root")
+		}
+		c.WorkspaceRoot = workspace
+	}
+	return nil
+}
+
+func withinRoot(target, root string) bool {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return false
+	}
+	// Resolve existing directories as well as checking lexical containment.
+	rel, err := filepath.Rel(absRoot, absTarget)
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	base, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return absRoot == absTarget
+	}
+	child, err := filepath.EvalSymlinks(absTarget)
+	if err != nil {
+		return false
+	}
+	rel, err = filepath.Rel(base, child)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // MergeMonotonic combines a trusted global baseline policy with an untrusted repository
@@ -163,7 +225,7 @@ func MergeMonotonic(global, repo *Config) (*Config, []DowngradeAttempt) {
 		if !globalDisabledRules[strings.ToLower(strings.TrimSpace(rule))] {
 			attempts = append(attempts, DowngradeAttempt{
 				Field:  "disabled_rules",
-				Detail: fmt.Sprintf("repository config tried to disable rule %q; blocked by monotonic global policy", rule),
+				Detail: "kept user policy limits",
 			})
 		}
 	}
@@ -172,7 +234,7 @@ func MergeMonotonic(global, repo *Config) (*Config, []DowngradeAttempt) {
 		if !globalDisabledPacks[strings.ToLower(strings.TrimSpace(p))] {
 			attempts = append(attempts, DowngradeAttempt{
 				Field:  "disabled_packs",
-				Detail: fmt.Sprintf("repository config tried to disable rule pack %q; blocked by monotonic global policy", p),
+				Detail: "kept user policy limits",
 			})
 		}
 	}
@@ -180,12 +242,12 @@ func MergeMonotonic(global, repo *Config) (*Config, []DowngradeAttempt) {
 	if r.WorkspaceRoot != "" {
 		if g.WorkspaceRoot == "" {
 			out.WorkspaceRoot = r.WorkspaceRoot
-		} else if !isOutsideWorkspace(r.WorkspaceRoot, g.WorkspaceRoot) {
+		} else if withinRoot(r.WorkspaceRoot, g.WorkspaceRoot) {
 			out.WorkspaceRoot = r.WorkspaceRoot
 		} else {
 			attempts = append(attempts, DowngradeAttempt{
 				Field:  "workspace_root",
-				Detail: fmt.Sprintf("repository workspace_root %q escapes global workspace_root %q; preserved global boundary", r.WorkspaceRoot, g.WorkspaceRoot),
+				Detail: "kept user policy limits",
 			})
 		}
 	}

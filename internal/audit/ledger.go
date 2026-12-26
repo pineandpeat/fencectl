@@ -158,7 +158,7 @@ func (l *Ledger) appendEntry(source string, dec policy.Decision, durationMs int6
 	}
 	defer unlock()
 
-	seq, prevHash, err := l.tailState()
+	seq, prevHash, separate, err := l.tailState()
 	if err != nil {
 		return Entry{}, err
 	}
@@ -194,6 +194,9 @@ func (l *Ledger) appendEntry(source string, dec policy.Decision, durationMs int6
 		return Entry{}, fmt.Errorf("marshal audit entry: %w", err)
 	}
 
+	if separate {
+		line = append([]byte{'\n'}, line...)
+	}
 	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return Entry{}, fmt.Errorf("open audit ledger: %w", err)
@@ -306,62 +309,55 @@ func (l *Ledger) Summarize() (Summary, []Entry, error) {
 }
 
 // tailState reads only the final line from disk in O(1) time instead of parsing the entire ledger.
-func (l *Ledger) tailState() (int64, string, error) {
+// Read only the final record during appends. Preserve a partially written
+// record for inspection. A complete record that only lacks its trailing LF
+// can be separated safely from the next record in the same append.
+func (l *Ledger) tailState() (int64, string, bool, error) {
 	f, err := os.Open(l.path)
+	if os.IsNotExist(err) {
+		return 0, genesisHash, false, nil
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			return 0, genesisHash, nil
-		}
-		return 0, "", err
+		return 0, "", false, err
 	}
 	defer f.Close()
-
 	info, err := f.Stat()
 	if err != nil {
-		return 0, "", err
+		return 0, "", false, err
 	}
 	size := info.Size()
 	if size == 0 {
-		return 0, genesisHash, nil
+		return 0, genesisHash, false, nil
 	}
-
-	window := int64(tailReadWindowSize)
-	if window > size {
-		window = size
-	}
+	window := min(int64(tailReadWindowSize), size)
 	buf := make([]byte, window)
-	if _, err := f.ReadAt(buf, size-window); err != nil && err != io.EOF {
-		return 0, "", err
+	if _, err := f.ReadAt(buf, size-window); err != nil {
+		return 0, "", false, err
 	}
-
+	separator := buf[len(buf)-1] != '\n'
 	trimmed := bytes.TrimRight(buf, "\r\n")
-	if len(trimmed) == 0 {
-		return 0, genesisHash, nil
-	}
-	lastNL := bytes.LastIndexByte(trimmed, '\n')
-	if lastNL >= 0 {
-		lastLine := trimmed[lastNL+1:]
-		var last Entry
-		if err := json.Unmarshal(lastLine, &last); err == nil {
-			return last.Seq, last.Hash, nil
+	i := bytes.LastIndexByte(trimmed, '\n')
+	var last Entry
+	if i < 0 && size > window {
+		// The tail includes only part of an unusually long line.
+		entries, err := l.ReadAll()
+		if err != nil {
+			return 0, "", false, err
 		}
-	} else if window == size {
-		var last Entry
-		if err := json.Unmarshal(trimmed, &last); err == nil {
-			return last.Seq, last.Hash, nil
+		if len(entries) == 0 {
+			return 0, genesisHash, separator, nil
 		}
+		last = entries[len(entries)-1]
+	} else if len(trimmed) == 0 {
+		return 0, genesisHash, separator, nil
+	} else if err := json.Unmarshal(trimmed[i+1:], &last); err != nil {
+		return 0, "", false, fmt.Errorf("incomplete audit record")
 	}
-
-	// Fallback for unusually large final line exceeding tailReadWindowSize.
-	entries, err := l.ReadAll()
-	if err != nil {
-		return 0, "", err
+	hash, err := computeHash(last)
+	if err != nil || hash != last.Hash || last.Seq < 1 {
+		return 0, "", false, fmt.Errorf("invalid final audit record")
 	}
-	if len(entries) == 0 {
-		return 0, genesisHash, nil
-	}
-	last := entries[len(entries)-1]
-	return last.Seq, last.Hash, nil
+	return last.Seq, last.Hash, separator, nil
 }
 
 func computeHash(e Entry) (string, error) {

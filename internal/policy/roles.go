@@ -58,7 +58,7 @@ func NormalizeRole(role string) (string, error) {
 	case "", "readonly", "reviewer", "coder":
 		return r, nil
 	default:
-		return "", fmt.Errorf("unknown agent role %q (supported: readonly, reviewer, coder)", role)
+		return "", fmt.Errorf("unknown agent role (supported: readonly, reviewer, coder)")
 	}
 }
 

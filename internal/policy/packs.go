@@ -50,7 +50,7 @@ func (c *Config) ApplyProfile() error {
 		c.StrictConfirm = true
 		return nil
 	default:
-		return fmt.Errorf("unknown policy profile %q (supported: balanced, strict, ci)", c.Profile)
+		return fmt.Errorf("unknown policy profile (supported: balanced, strict, ci)")
 	}
 }
 
@@ -60,20 +60,41 @@ func ValidateConfig(cfg *Config) error {
 		return fmt.Errorf("nil config")
 	}
 	if api := strings.TrimSpace(cfg.APIVersion); api != "" && api != "fencectl/v1" {
-		return fmt.Errorf("unsupported apiVersion %q (supported: fencectl/v1)", cfg.APIVersion)
+		return fmt.Errorf("unsupported apiVersion (supported: fencectl/v1)")
 	}
 	if err := cfg.ApplyProfile(); err != nil {
 		return err
 	}
 	mode := strings.ToLower(strings.TrimSpace(cfg.Mode))
 	if mode != "" && mode != "enforce" && mode != "shadow" {
-		return fmt.Errorf("invalid mode %q (expected enforce or shadow)", cfg.Mode)
+		return fmt.Errorf("invalid mode (expected enforce or shadow)")
 	}
 	if _, err := NormalizeRole(cfg.Role); err != nil {
 		return err
 	}
 	if cfg.DefaultAction != "" && cfg.DefaultAction != ActionAllow && cfg.DefaultAction != ActionConfirm && cfg.DefaultAction != ActionDeny {
-		return fmt.Errorf("invalid default_action %q (expected allow, confirm, or deny)", cfg.DefaultAction)
+		return fmt.Errorf("invalid default_action (expected allow, confirm, or deny)")
+	}
+	if cfg.Version != 1 {
+		return fmt.Errorf("unsupported policy version (expected 1)")
+	}
+	ids := map[string]bool{}
+	for i, r := range cfg.CustomRules {
+		id := strings.ToLower(strings.TrimSpace(r.ID))
+		if id == "" || ids[id] {
+			return fmt.Errorf("custom rule %d needs a unique ID", i+1)
+		}
+		ids[id] = true
+		switch r.Action {
+		case "", ActionAllow, ActionConfirm, ActionDeny:
+		default:
+			return fmt.Errorf("invalid action for custom rule %d", i+1)
+		}
+		switch r.Severity {
+		case "", SeverityLow, SeverityMedium, SeverityHigh, SeverityCritical:
+		default:
+			return fmt.Errorf("invalid severity for custom rule %d", i+1)
+		}
 	}
 	_, err := NewEngine(cfg)
 	return err

@@ -50,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/original"
-          git archive a61de9032f288643b5616f08941aca66bf066f9a | tar -xf - -C "$RUNNER_TEMP/original"
+          git archive a61de9032f288643b5616f08941aca66bf066f9a | (cd "$RUNNER_TEMP/original" && tar -xf -)
           (cd "$RUNNER_TEMP/original" && go build -o "$RUNNER_TEMP/original.exe" ./cmd/fencectl)
           python -u tools/lab/migrate.py "$RUNNER_TEMP/original.exe" "$RUNNER_TEMP/fencectl.exe"
   action-output:

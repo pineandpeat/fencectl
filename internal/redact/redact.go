@@ -146,6 +146,16 @@ func HasSecrets(input string) bool {
 // FindMatches returns all detected credential pattern categories and occurrence counts
 // without constructing redacted output strings.
 func FindMatches(input string) []Match {
+	return findMatches(input, false)
+}
+
+// FindConfigMatches suppresses example values in instructional files only.
+// A comment, URL or second example on the same line must not hide a match.
+func FindConfigMatches(input string) []Match {
+	return findMatches(input, true)
+}
+
+func findMatches(input string, config bool) []Match {
 	if input == "" {
 		return nil
 	}
@@ -155,7 +165,7 @@ func FindMatches(input string) []Match {
 		count := 0
 		for _, loc := range idxs {
 			seg := input[loc[0]:loc[1]]
-			if strings.Contains(seg, "[REDACTED:") {
+			if strings.Contains(seg, "[REDACTED:") || (config && configExample(seg)) {
 				continue
 			}
 			if p.name == "bearer-token" {
@@ -179,6 +189,19 @@ func FindMatches(input string) []Match {
 		}
 	}
 	return matches
+}
+
+func configExample(seg string) bool {
+	if looksLikeRedactionPlaceholder(seg) {
+		return true
+	}
+	lower := strings.ToLower(seg)
+	for _, hint := range []string{"<your", "replace_me", "replace-me", "fake_", "aaaaaaaaaa"} {
+		if strings.Contains(lower, hint) {
+			return true
+		}
+	}
+	return false
 }
 
 func looksLikeRedactionPlaceholder(val string) bool {

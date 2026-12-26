@@ -40,19 +40,19 @@ var popularCargo = []string{
 }
 
 var knownMaliciousTypos = map[string]string{
-	"crossenv":       "cross-env",
-	"event-stream":   "known compromised npm package",
-	"reqeusts":       "requests",
-	"requestss":      "requests",
-	"urlib3":         "urllib3",
+	"crossenv":         "cross-env",
+	"event-stream":     "known compromised npm package",
+	"reqeusts":         "requests",
+	"requestss":        "requests",
+	"urlib3":           "urllib3",
 	"python3-dateutil": "python-dateutil",
-	"jeIlyfish":      "jellyfish",
-	"colourama":      "colorama",
-	"lodahs":         "lodash",
-	"axois":          "axios",
-	"expres":         "express",
-	"pydanitc":       "pydantic",
-	"fastpai":        "fastapi",
+	"jeIlyfish":        "jellyfish",
+	"colourama":        "colorama",
+	"lodahs":           "lodash",
+	"axois":            "axios",
+	"expres":           "express",
+	"pydanitc":         "pydantic",
+	"fastpai":          "fastapi",
 }
 
 // InspectInstallCommand checks package-install arguments for raw URL/IP installs
@@ -78,7 +78,7 @@ func InspectInstallCommand(ecosystem string, args []string) []Finding {
 				out = append(out, Finding{
 					RuleID:      "supply-chain/untrusted-pkg-url",
 					Title:       "Package install from raw IP or insecure HTTP URL",
-					Reason:      fmt.Sprintf("%s install references untrusted direct URL %q", ecosystem, tok),
+					Reason:      fmt.Sprintf("%s install uses an insecure or IP-based URL (address omitted)", ecosystem),
 					Remediation: "Install pinned packages from official registries (npm, PyPI, crates.io) with checksums.",
 					Critical:    true,
 				})
@@ -87,7 +87,7 @@ func InspectInstallCommand(ecosystem string, args []string) []Finding {
 			out = append(out, Finding{
 				RuleID:      "supply-chain/direct-url-install",
 				Title:       "Direct remote URL package install",
-				Reason:      fmt.Sprintf("%s install fetches code directly from %q bypassing registry auditing", ecosystem, tok),
+				Reason:      fmt.Sprintf("%s install uses a direct URL outside registry checks (address omitted)", ecosystem),
 				Remediation: "Verify repository ownership and pin an exact commit SHA before installing.",
 				Critical:    false,
 			})

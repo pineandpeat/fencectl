@@ -247,8 +247,12 @@ func runLockCmd(args []string) int {
 }
 
 func runSupplyChain(args []string) int {
+	return checkPackages(args, supplychain.DefaultVerifier())
+}
+
+func checkPackages(args []string, verifier *supplychain.RegistryVerifier) int {
 	fs := flag.NewFlagSet("supply-chain", flag.ContinueOnError)
-	verifyRegistry := fs.Bool("verify-registry", false, "query live npm/PyPI registries for 404 hallucinated or <7-day brand-new packages")
+	verifyRegistry := fs.Bool("verify-registry", false, "query npm/PyPI about unversioned public package names only")
 	minAgeDays := fs.Int("min-age-days", 7, "minimum package age in days when --verify-registry is enabled")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -272,7 +276,6 @@ func runSupplyChain(args []string) int {
 
 	findings := supplychain.InspectInstallCommand(eco, append([]string{"install"}, pkgs...))
 	if *verifyRegistry && (eco == "npm" || eco == "pypi") {
-		verifier := supplychain.DefaultVerifier()
 		verifier.MinAgeDays = *minAgeDays
 		for _, pkg := range pkgs {
 			f, err := verifier.VerifyPackage(context.Background(), eco, pkg)

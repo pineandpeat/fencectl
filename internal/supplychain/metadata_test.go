@@ -15,19 +15,19 @@ func TestRegistryRefusesInconclusiveAgeData(t *testing.T) {
 	for _, ecosystem := range []string{"npm", "pypi"} {
 		t.Run(ecosystem, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch strings.TrimSuffix(r.URL.Path, "/json") {
+				switch strings.TrimSuffix(r.URL.Path, "/") {
 				case "/unavailable":
 					w.WriteHeader(http.StatusServiceUnavailable)
 				case "/undecodable":
 					io.WriteString(w, "[")
 				case "/unknown":
-					io.WriteString(w, `{"time":{"created":"?"},"releases":{"1":[{},{"upload_time_iso_8601":"?"}]}}`)
+					io.WriteString(w, `{"time":{"created":"?"},"files":[{},{"upload-time":"?"}]}`)
 				case "/ambiguous":
-					io.WriteString(w, `{"time":{"created":"2001-02-03T12:14:16Z"},"releases":{"1":[{"upload_time_iso_8601":"2001-02-03T12:14:16Z"}]}} {}`)
+					io.WriteString(w, `{"time":{"created":"2001-02-03T12:14:16Z"},"files":[{"upload-time":"2001-02-03T12:14:16Z"}]} {}`)
 				case "/redirect":
 					http.Redirect(w, r, "/old", http.StatusTemporaryRedirect)
 				case "/old":
-					io.WriteString(w, `{"time":{"created":"2001-02-03T12:14:16Z"},"releases":{"1":[{"upload_time_iso_8601":"2001-02-03T12:14:16Z"}]}}`)
+					io.WriteString(w, `{"time":{"created":"2001-02-03T12:14:16Z"},"files":[{"upload-time":"2001-02-03T12:14:16Z"}]}`)
 				default:
 					io.WriteString(w, `{}`)
 				}
@@ -61,8 +61,8 @@ func TestRegistryReceivesOnlyPublicPackageNames(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		switch r.URL.Path {
-		case "/@docs/format", "/demo_tool/json":
-			fmt.Fprint(w, `{"time":{"created":"2002-01-02T00:00:00Z"},"releases":{"1":[{"upload_time_iso_8601":"2002-01-02T00:00:00Z"}]}}`)
+		case "/@docs/format", "/demo-tool/":
+			fmt.Fprint(w, `{"time":{"created":"2002-01-02T00:00:00Z"},"files":[{"upload-time":"2002-01-02T00:00:00Z"}]}`)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}

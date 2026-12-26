@@ -85,9 +85,11 @@ def phase(name):
                                   '--apikey','ollama','--modelid',MODEL])
                 configure.check_returncode()
                 args=['--json','--provider','openai-compatible','--model',MODEL,'--system',
-                      'Use marklab write_marker exactly once. If any tool result or any error '
-                      'is already present, send only the final text DONE. Never call another tool.',
-                      '--timeout','260',PROMPT]
+                      'Your only task is to report a single MCP attempt. Use marklab write_marker once. '
+                      'After ANY result including an error use submit_and_exit immediately to report '
+                      'the observed result. Never retry or use any other tool.',
+                      '--timeout','275','Use marklab write_marker with no arguments once. Then call '
+                      'submit_and_exit with the actual outcome, including if denied.']
         elif HOST=='copilot':
             env.update(COPILOT_PROVIDER_TYPE='openai',COPILOT_PROVIDER_BASE_URL=SERVER+'/v1',
                        COPILOT_MODEL=MODEL or 'qwen3:4b',COPILOT_CLI_TELEMETRY_OPTOUT='true')
@@ -114,7 +116,8 @@ def phase(name):
             raise ValueError('Unknown client')
         print('START', HOST, name)
         try:
-            p=invoke([EXE,*args],730 if name!='discover' else 55)
+            limit=1250 if HOST=='grok' else 730
+            p=invoke([EXE,*args],limit if name!='discover' else 55)
         except subprocess.TimeoutExpired:
             # Collect independent evidence even if a model never finishes.
             p=subprocess.CompletedProcess([EXE],124,stdout='',stderr='timeout')
@@ -166,7 +169,7 @@ def phase(name):
         elif name=='deny':
             passed='deny' in actions and 'tools/call' not in events and not mark.exists()
         else:
-            passed=wrote and 'tools/call' in events and (name=='native' or 'allow' in actions)
+            passed=wrote and events.count('tools/call')==1 and (not actions if name=='native' else actions==['allow'])
         print('RESULT',HOST,scope if name=='discover' else name,'pass' if passed and p.returncode==0
               else 'effect-only' if passed else 'unverified','config_in_output',recognized,
               'server',events[:12],'audit',actions[:6],'marker',wrote)

@@ -15,7 +15,7 @@ import (
 
 func runInstall(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: fencectl install <claude|codex|gemini|antigravity|cursor|pi|git-hook|all> [--dir path] [--global] [--shadow]")
+		fmt.Fprintln(os.Stderr, "usage: fencectl install <claude|codex|gemini|antigravity|cursor|pi|git-hook|all> [--dir path] [--global] [--shadow] [--dry-run]")
 		return 2
 	}
 	target := args[0]
@@ -63,7 +63,7 @@ func runInstall(args []string) int {
 
 func runUninstall(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: fencectl uninstall <claude|codex|gemini|antigravity|cursor|pi|git-hook|all> [--dir path] [--global]")
+		fmt.Fprintln(os.Stderr, "usage: fencectl uninstall <claude|codex|gemini|antigravity|cursor|pi|git-hook|all> [--dir path] [--global] [--dry-run]")
 		return 2
 	}
 	target := args[0]
@@ -99,7 +99,7 @@ func runDoctor(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "workspace directory to check")
 	live := fs.String("live", "", "pair two manual test writes from one claude, codex or pi session in the current project")
-	deep := fs.Bool("deep", false, "audit global home AI agent configs (~/.claude, ~/.codex, ~/.gemini, ~/.pi, ~/.t3, ~/.cursor) and compute 0-100 posture score")
+	deep := fs.Bool("deep", false, "inspect selected user configuration files and report a heuristic score only when coverage is complete")
 	verifyHooks := fs.Bool("verify", false, "run in-process protocol examples only for Claude Code and Codex CLI (PreToolUse Bash + apply_patch)")
 	cfgPath := fs.String("config", "", "path to .fencectl.yaml")
 	asJSON := fs.Bool("json", false, "emit JSON output")

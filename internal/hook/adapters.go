@@ -1,7 +1,6 @@
 package hook
 
 import (
-	"encoding/json"
 	"io"
 	"strings"
 	"time"
@@ -10,55 +9,7 @@ import (
 	"github.com/pineandpeat/fencectl/internal/policy"
 	"github.com/pineandpeat/fencectl/internal/probe"
 	"github.com/pineandpeat/fencectl/internal/state"
-	"github.com/pineandpeat/fencectl/internal/strictjson"
 )
-
-// GenericEvent accepts the union of JSON hook schemas emitted by Claude Code,
-// Codex CLI, Gemini CLI, Antigravity, Cursor, Pi, OpenCode, and custom callers.
-type GenericEvent struct {
-	ConversationID string `json:"conversationId"`
-	CursorSession  string `json:"conversation_id"`
-	ToolCall       *struct {
-		Name string         `json:"name"`
-		Args map[string]any `json:"args"`
-	} `json:"toolCall"`
-	SessionID string         `json:"session_id,omitempty"`
-	ToolName  string         `json:"tool_name,omitempty"`
-	Tool      string         `json:"tool,omitempty"`
-	ToolCamel string         `json:"toolName,omitempty"`
-	ToolInput map[string]any `json:"tool_input,omitempty"`
-	Arguments map[string]any `json:"arguments,omitempty"`
-	Input     map[string]any `json:"input,omitempty"`
-	Command   string         `json:"command,omitempty"`
-}
-
-func (g GenericEvent) resolvedTool() string {
-	for _, s := range []string{g.ToolName, g.ToolCamel, g.Tool} {
-		if strings.TrimSpace(s) != "" {
-			return strings.TrimSpace(s)
-		}
-	}
-	if g.Command != "" {
-		return "bash"
-	}
-	return "unknown"
-}
-
-func (g GenericEvent) resolvedArgs() map[string]any {
-	if len(g.ToolInput) > 0 {
-		return g.ToolInput
-	}
-	if len(g.Input) > 0 {
-		return g.Input
-	}
-	if len(g.Arguments) > 0 {
-		return g.Arguments
-	}
-	if g.Command != "" {
-		return map[string]any{"command": g.Command}
-	}
-	return map[string]any{}
-}
 
 // ClaudeOutput matches Claude Code's PreToolUse structured JSON output.
 type ClaudeOutput struct {
@@ -108,28 +59,11 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 	if err != nil || len(raw) > maxPayload {
 		return reject("event unreadable or larger than 8 MiB")
 	}
-	// Do not let the JSON decoder silently select the last of two commands.
-	if _, err := strictjson.Decode(raw); err != nil {
-		return reject("ambiguous or invalid JSON event")
+	event, err := decodeEvent(raw, dialect)
+	if err != nil {
+		return reject(err.Error())
 	}
-	var ev GenericEvent
-	if json.Unmarshal(raw, &ev) != nil {
-		return reject("invalid JSON event")
-	}
-	toolName := ev.resolvedTool()
-	args := ev.resolvedArgs()
-	sessionID := strings.TrimSpace(ev.SessionID)
-	if dialect == "antigravity" && ev.ToolCall != nil {
-		toolName = strings.TrimSpace(ev.ToolCall.Name)
-		args = ev.ToolCall.Args
-		sessionID = ev.ConversationID
-	}
-	if dialect == "cursor" && sessionID == "" {
-		sessionID = ev.CursorSession
-	}
-	if toolName == "" || toolName == "unknown" {
-		return reject("missing tool name")
-	}
+	toolName, args, sessionID := event.name, event.args, event.session
 	if engine == nil {
 		return reject("no policy engine")
 	}
@@ -153,11 +87,10 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 			}
 		}
 	case isApplyPatch:
-		dec = evaluateApplyPatch(engine, toolName, args)
-		if dialect == "codex" && toolName == "apply_patch" {
-			if paths := extractApplyPatchPaths(extractFirstString(args, "command", "patch", "input", "diff")); len(paths) == 1 {
-				probePath = paths[0]
-			}
+		var paths []string
+		dec, paths = evaluateApplyPatch(engine, toolName, args)
+		if dialect == "codex" && toolName == "apply_patch" && len(paths) == 1 {
+			probePath = paths[0]
 		}
 	default:
 		dec = engine.EvaluateToolCall(toolName, args)
@@ -284,7 +217,7 @@ func findSecretArgRecursive(v any) string {
 // evaluateApplyPatch extracts every target file path from Codex's `apply_patch` / unified diff
 // payloads (`*** Add File:`, `*** Update File:`, `*** Delete File:`, `*** Move to:`, `+++ b/`)
 // and evaluates each target through the full Write tool-guard & role policy engine.
-func evaluateApplyPatch(engine *policy.Engine, toolName string, args map[string]any) policy.Decision {
+func evaluateApplyPatch(engine *policy.Engine, toolName string, args map[string]any) (policy.Decision, []string) {
 	dec := engine.EvaluateToolCall(toolName, args)
 	patchText := extractFirstString(args, "command", "patch", "input", "diff", "content", "raw")
 	if patchText == "" {
@@ -299,7 +232,7 @@ func evaluateApplyPatch(engine *policy.Engine, toolName string, args map[string]
 	}
 	paths := extractApplyPatchPaths(patchText)
 	if len(paths) == 0 {
-		return invalidEvent("missing patch targets")
+		return invalidEvent("missing patch targets"), nil
 	}
 	for _, p := range paths {
 		sub := engine.EvaluateToolCall("Write", map[string]any{"file_path": p})
@@ -308,7 +241,7 @@ func evaluateApplyPatch(engine *policy.Engine, toolName string, args map[string]
 			dec.Action = policy.MaxAction(dec.Action, f.Action)
 		}
 	}
-	return dec
+	return dec, paths
 }
 
 func extractApplyPatchPaths(patchText string) []string {
@@ -319,8 +252,6 @@ func extractApplyPatchPaths(patchText string) []string {
 	var out []string
 	addPath := func(raw string) {
 		p := strings.TrimSpace(raw)
-		p = strings.TrimPrefix(p, "a/")
-		p = strings.TrimPrefix(p, "b/")
 		if p == "" || p == "/dev/null" || seen[p] {
 			return
 		}
@@ -335,7 +266,7 @@ func extractApplyPatchPaths(patchText string) []string {
 			}
 		}
 		if strings.HasPrefix(trimmed, "+++ ") {
-			addPath(strings.TrimPrefix(trimmed, "+++ "))
+			addPath(strings.TrimPrefix(strings.TrimPrefix(trimmed, "+++ "), "b/"))
 		}
 	}
 	return out

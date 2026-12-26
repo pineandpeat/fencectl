@@ -35,7 +35,7 @@ func FuzzHookFailClosedOnMalformedJSON(f *testing.F) {
 			code := Handle(dialect, strings.NewReader(payload), &out, &errBuf, eng, nil)
 
 			// Invariant: malformed non-JSON payload MUST fail-closed (never allow!).
-			if !validObject && json.Unmarshal([]byte(payload), new(GenericEvent)) != nil {
+			if !validObject {
 				switch dialect {
 				case "claude":
 					if !strings.Contains(out.String(), `"deny"`) {

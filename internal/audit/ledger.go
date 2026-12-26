@@ -271,6 +271,19 @@ func verifyEntries(entries []Entry) (int, error) {
 	return len(entries), nil
 }
 
+// VerifiedEntries reads a single snapshot for internal processing. It may
+// contain opt-in commands. Export only a sanitized summary or replay delta.
+func (l *Ledger) VerifiedEntries() ([]Entry, error) {
+	entries, err := l.ReadAll()
+	if err != nil {
+		return nil, err
+	}
+	if _, err = verifyEntries(entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
 // Summarize verifies original records, then projects the public view.
 // Legacy logs and opt-in command capture must not leak into audit or watch.
 func (l *Ledger) Summarize() (Summary, []Entry, error) {

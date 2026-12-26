@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/url"
@@ -87,6 +88,9 @@ func isTruthyArg(v any) bool {
 	case string:
 		ls := strings.ToLower(strings.TrimSpace(x))
 		return ls == "true" || ls == "1" || ls == "yes"
+	case json.Number:
+		value, err := x.Float64()
+		return err != nil || value != 0
 	case float64:
 		return x != 0
 	case int:

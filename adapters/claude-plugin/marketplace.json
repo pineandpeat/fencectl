@@ -4,16 +4,16 @@
     "name": "pineandpeat",
     "url": "https://github.com/pineandpeat/fencectl"
   },
-  "description": "Local-first AST shell guardrail, repo poisoning scanner, MCP rug-pull firewall, and diff-gate for AI coding agents.",
+  "description": "Local policy checks for selected coding agent actions, Git changes and MCP calls.",
   "plugins": [
     {
       "name": "fencectl-guard",
       "version": "0.1.0",
-      "description": "Deterministic PreToolUse/BeforeTool AST guardrail powered by the fencectl Go single binary.",
+      "description": "Claude Code PreToolUse checks for selected tools. Requires the fencectl executable on PATH.",
       "hooks": {
         "PreToolUse": [
           {
-            "matcher": "Bash|Write|Edit",
+            "matcher": "Bash|Read|Write|Edit|MultiEdit|WebFetch",
             "hooks": [
               {
                 "type": "command",

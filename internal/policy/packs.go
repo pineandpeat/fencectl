@@ -17,17 +17,17 @@ func BuiltinProfiles() []ProfileSpec {
 	return []ProfileSpec{
 		{
 			Name:        "balanced",
-			Description: "Default developer posture: hard-deny critical attacks, prompt on high-risk actions (rm -rf, publish, reset --hard).",
+			Description: "Request review for selected operations and deny high risk matches.",
 			Strict:      false,
 		},
 		{
 			Name:        "strict",
-			Description: "Zero-trust autonomous agent posture: upgrades all confirm rules to hard DENY (no sudo, no rm -rf, no publish, no dynamic eval).",
+			Description: "Treat confirmation findings as denials and reject unparseable commands.",
 			Strict:      true,
 		},
 		{
 			Name:        "ci",
-			Description: "Headless CI/CD posture: fail-closed, upgrades confirm rules to DENY, ideal for GitHub Actions and unattended Codex/Claude loops.",
+			Description: "Use strict policy defaults for unattended checks.",
 			Strict:      true,
 		},
 	}

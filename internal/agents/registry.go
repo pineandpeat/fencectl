@@ -115,13 +115,7 @@ func (s spec) mode(command any) string {
 
 func piExtension(shadow bool) string {
 	if shadow {
-		body := strings.Replace(PiExtensionTemplate, `["hook", "pi"]`, `["hook", "pi", "--shadow"]`, 1)
-		// A shadow hook must also observe only if the guard cannot start.
-		prefix, _, found := strings.Cut(body, "    } catch {")
-		if !found {
-			return body
-		}
-		return prefix + "    } catch {\n      return;\n    }\n  });\n}\n"
+		return strings.Replace(PiExtensionTemplate, `["hook", "pi"]`, `["hook", "pi", "--shadow"]`, 1)
 	}
 	return PiExtensionTemplate
 }

@@ -118,9 +118,9 @@ func runPolicyCmd(args []string) int {
 		if strings.TrimSpace(*auditPath) != "" {
 			ledger = audit.Open(*auditPath)
 		}
-		entries, err := ledger.ReadAll()
+		entries, err := ledger.VerifiedEntries()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "read audit ledger: %v\n", err)
+			fmt.Fprintln(os.Stderr, "cannot replay an unreadable or invalid ledger, run fencectl verify")
 			return 1
 		}
 		records := make([]policy.ReplayRecord, 0, len(entries))

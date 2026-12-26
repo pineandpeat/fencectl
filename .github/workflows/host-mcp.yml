@@ -16,7 +16,7 @@ jobs:
         client: [gemini, antigravity, cursor, grok, cline, copilot, opencode]
         phase: [discover]
         include:
-          - {client: copilot, phase: live}
+          - {client: cline, phase: live}
           - {client: opencode, phase: live}
     env:
       LAB_CLIENT: ${{ matrix.client }}

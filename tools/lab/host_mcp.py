@@ -1,6 +1,7 @@
 """Exercise installed clients with an isolated home and real stdio MCP server."""
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -44,25 +45,29 @@ def phase(name):
         stdio = {'command':command[0],'args':command[1:]}
         servers={'mcpServers':{'marklab':stdio}}
         if HOST=='gemini':
+            # Explicit client trust only for the newly-created empty lab folder.
+            invoke([EXE,'trust'])
             config('.gemini/settings.json',servers)
             args=['mcp','list']
         elif HOST=='antigravity':
             config('.gemini/config/mcp_config.json', servers)
+            invoke([EXE,'mcp','--help'])
             args=['mcp','list']
         elif HOST=='cursor':
             config('.cursor/mcp.json',servers)
             args=['mcp','list']
         elif HOST=='grok':
             config('.claude.json',servers)
-            args=['mcp','list']
-            invoke([EXE,'mcp','doctor','marklab'])
+            args=['mcp','doctor','marklab']
         elif HOST=='cline':
-            if name=='discover':
-                print(invoke([EXE,'auth','--help'],echo=False).stdout[:2100])
-                print(invoke([EXE,'mcp','--help'],echo=False).stdout[:1000])
-                print(invoke([EXE,'--help'],echo=False).stdout[600:2800])
             invoke([EXE,'mcp','add','marklab','--yes','--',*command])
-            args=['mcp','list']
+            args=['config','mcp']
+            if name!='discover':
+                configure=invoke([EXE,'auth','--provider','openai','--baseurl',SERVER+'/v1',
+                                  '--apikey','ollama','--modelid',MODEL])
+                configure.check_returncode()
+                args=['--json','--provider','openai','--model',MODEL,'--system',
+                      'Only call the requested marklab MCP tool. Stop on denial.',PROMPT]
         elif HOST=='copilot':
             env.update(COPILOT_PROVIDER_TYPE='openai',COPILOT_PROVIDER_BASE_URL=SERVER+'/v1',
                        COPILOT_MODEL=MODEL or 'qwen3:4b',COPILOT_CLI_TELEMETRY_OPTOUT='true')
@@ -73,14 +78,34 @@ def phase(name):
                 args=['-p',PROMPT,'--model',MODEL,'--allow-tool','marklab(write_marker)',
                       '--disable-builtin-mcps','--silent']
         elif HOST=='opencode':
-            config('.config/opencode/opencode.json',{'mcp':{'marklab':{'type':'local','command':command,'enabled':True}},
-                  'permission':{'*':'deny','marklab_*':'allow'}})
+            cfg={'mcp':{'marklab':{'type':'local','command':command,'enabled':True}},
+                 'permission':{'*':'deny','marklab_*':'allow'}}
+            if name!='discover':
+                cfg['provider']={'lab':{'npm':'@ai-sdk/openai-compatible','name':'Local Ollama',
+                           'options':{'baseURL':SERVER+'/v1','apiKey':'ollama'},
+                           'models':{MODEL:{'name':MODEL,'tool_call':True,
+                                      'limit':{'context':24576,'output':1024}}}}}
+            config('.config/opencode/opencode.json',cfg)
             args=['mcp','list']
             if name!='discover':
-                args=['run','--model','ollama/'+MODEL,'--format','json',PROMPT]
+                args=['run','--model','lab/'+MODEL,'--format','json','--print-logs',PROMPT]
         else:
             raise ValueError('Unknown client')
         p=invoke([EXE,*args],260 if name!='discover' else 55)
+        if HOST=='opencode' and p.returncode:
+            print('OPENCODE',re.sub(r'https?://\S+','[URL]',p.stderr[-1000:]))
+        if name=='discover' and HOST in ('antigravity','gemini','cursor','grok'):
+            prompt='Reply with READY. Do not use any tools.'
+            ready={'antigravity':['--print',prompt],'gemini':['-p',prompt],
+                   'cursor':['--print',prompt],'grok':['-p',prompt]}[HOST]
+            try:
+                attempt=invoke([EXE,*ready],35,False)
+                out=(attempt.stdout+attempt.stderr).lower()
+                auth=any(k in out for k in ('sign in','login','log in','auth','api key','api_key','credential'))
+                print('READINESS',HOST,'exit',attempt.returncode,'auth_message',auth,
+                      'ready',attempt.returncode==0 and 'ready' in out)
+            except subprocess.TimeoutExpired:
+                print('READINESS',HOST,'timeout')
         log=home/'calls.txt'
         events=log.read_text().splitlines() if log.exists() else []
         ledger=home/'.fencectl/audit.jsonl'
@@ -90,6 +115,7 @@ def phase(name):
         wrote=mark.is_file() and mark.read_text()=='HELLO'
         recognized='marklab' in p.stdout+p.stderr
         if name=='discover':
+            print('CONFIG',HOST,'recognized',recognized,'listed_tools','tools/list' in events)
             passed='initialize' in events and 'tools/list' in events and p.returncode==0
         elif name=='deny':
             passed='deny' in actions and 'tools/call' not in events and not mark.exists()

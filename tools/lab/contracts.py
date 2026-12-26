@@ -625,6 +625,32 @@ class Contracts(unittest.TestCase):
                     self.assertTrue(json.loads(p.stdout)['block'])
                 self.call('hook',client,'--shadow',stdin=payload)
 
+    def test_output_privacy_including_opt_in_history(self):
+        log=self.home/'.fencectl/audit.jsonl'
+        sensitive='P5aVq_'+MARKER+'_93f'
+        cases=['APP_DB_PASSWORD="do not export '+sensitive+'!"',
+               'Authorization: Bearer '+sensitive,
+               json.dumps({'access_token':sensitive,'public':'retain'})]
+        for opt_in in (False,True):
+            if opt_in:
+                self.env['FENCECTL_AUDIT_COMMANDS']='redacted'
+            for field in cases:
+                out=self.call('check','--json','--audit','echo '+field,want=None)
+                self.assertIn(out.returncode,(0,10,11))
+                self.assertNotIn(sensitive,out.stdout+out.stderr)
+                view=self.call('redact','--json',stdin=field)
+                self.assertNotIn(sensitive,view.stdout+view.stderr)
+                data=log.read_text()
+                self.assertNotIn(sensitive,data)
+                command=json.loads(data.splitlines()[-1]).get('command','')
+                if opt_in:
+                    self.assertIn('[REDACTED:',command)
+                else:
+                    self.assertEqual(command,'')
+            for args in [('verify',),('policy','replay','--json'),('audit','--json')]:
+                output=self.call(*args)
+                self.assertNotIn(sensitive,output.stdout+output.stderr)
+
     def test_replay_rejects_damage_and_omits_external_source_labels(self):
         log=self.home/'.fencectl/audit.jsonl'
         self.env['FENCECTL_AUDIT_COMMANDS']='redacted'

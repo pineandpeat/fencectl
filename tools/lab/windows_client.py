@@ -1,0 +1,56 @@
+"""Use the official npm entry and a real console in a disposable Windows VM."""
+import json
+import os
+from pathlib import Path
+import queue
+import threading
+
+
+def package_command(name):
+    if (os.name!='nt' or os.getenv('RUNNER_ENVIRONMENT')!='github-hosted' or
+            os.getenv('GITHUB_ACTIONS')!='true' or name!=os.getenv('LAB_CLIENT')):
+        raise RuntimeError('Expected the selected hosted Windows client')
+    package=Path(os.environ['LAB_PACKAGE']).resolve()
+    entry=json.loads((package/'package.json').read_text())['bin']
+    executable=(package/(entry[name] if isinstance(entry,dict) else entry)).resolve()
+    if not executable.is_relative_to(package):
+        raise ValueError('Unexpected package path')
+    if not executable.is_file() and executable.with_suffix('.exe').is_file():
+        executable=executable.with_suffix('.exe')
+    if not executable.is_file():
+        raise ValueError('No program at the declared package entry')
+    launcher=['node'] if executable.suffix in ('.js','.mjs','.cjs') else []
+    return [*launcher,str(executable)]
+
+
+class Console:
+    """Give the review screen a bounded read even if ConPTY has no output."""
+    def __init__(self,args,cwd,env):
+        from winpty import PtyProcess
+        self.chunks=queue.Queue()
+        self.proc=PtyProcess.spawn(package_command('codex')+args,cwd=str(cwd),
+                                   env=dict(env,TERM='xterm-256color'),dimensions=(42,126))
+        self.reader=threading.Thread(target=self._copy,daemon=True)
+        self.reader.start()
+
+    def _copy(self):
+        try:
+            while True:
+                self.chunks.put(self.proc.read(8192))
+        except (EOFError,OSError):
+            pass
+        finally:
+            self.chunks.put(None)
+
+    def read(self):
+        try:
+            return self.chunks.get(timeout=0.25)
+        except queue.Empty:
+            return ''
+
+    def send(self,keys):
+        self.proc.write(keys)
+
+    def close(self,force):
+        self.proc.close(force=force)
+        self.reader.join(timeout=3)

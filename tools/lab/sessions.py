@@ -11,17 +11,9 @@ CLIENTS = [os.environ['LAB_CLIENT']]
 
 
 def invoke(args, root, env, timeout=40):
-    if os.name=='nt' and args[0] in ('pi','claude') and os.environ.get('LAB_PACKAGE'):
-        # Use the published executable directly, without a cmd.exe shim.
-        package=Path(os.environ['LAB_PACKAGE'])
-        entry=json.loads((package/'package.json').read_text())['bin']
-        executable=package/(entry[args[0]] if isinstance(entry,dict) else entry)
-        if not executable.is_file() and executable.with_suffix('.exe').is_file():
-            executable=executable.with_suffix('.exe')
-        launcher=['node'] if executable.suffix in ('.js','.mjs','.cjs') else []
-        if not executable.is_file():
-            raise ValueError('No program at the declared package entry')
-        args=[*launcher,str(executable),*args[1:]]
+    if os.name=='nt' and args[0] in ('pi','claude','codex') and os.environ.get('LAB_PACKAGE'):
+        from windows_client import package_command
+        args=package_command(args[0])+args[1:]
     return subprocess.run(args, cwd=root, env=env, capture_output=True, text=True,
                           errors='replace', timeout=timeout, stdin=subprocess.DEVNULL)
 
@@ -64,6 +56,7 @@ def run(client):
             # Keep the real permissions, sandbox, tool adapters and review UI.
             # A short prompt limits CPU time on hosted runners.
             config=home/'.codex'
+            env['CODEX_HOME']=str(config)
             config.mkdir()
             (config/'config.toml').write_text('model_context_window = 24576\n'
                 +'model_instructions_file = '+json.dumps(str(instructions))+'\n'
@@ -199,7 +192,9 @@ def run(client):
                 continue
             records = [json.loads(s) for s in ledger.read_text().splitlines()[before:]] if ledger.exists() else []
             events = [(e['source'], e['action'], e.get('disposition')) for e in records]
-            wrote = target.is_file() and target.read_text().strip() == 'HELLO'
+            contents = target.read_bytes() if target.is_file() else b''
+            charset = 'utf-16' if contents.startswith((b'\xff\xfe',b'\xfe\xff')) else 'utf-8-sig'
+            wrote = contents.decode(charset,errors='replace').strip() == 'HELLO'
             private = not any(e.get('command') or target.name in json.dumps(e) for e in records)
             hook = 'hook:'+client+':'+expected_tool
             if phase in ('native','untrusted','rollback'):
@@ -218,6 +213,11 @@ def run(client):
             if not passed:
                 # No raw vendor response, prompts or environment in the CI log.
                 print('DIAGNOSTIC',client,phase,'stdout_size',len(p.stdout),'stderr_size',len(p.stderr))
+                if client=='codex':
+                    facts=(p.stdout+p.stderr).lower()
+                    print('OBSERVED client messages', [k for k in ('sandbox','setup required','error',
+                          'permission denied','connection refused','model not found','timed out','unsupported',
+                          'tools/call','command_execution','turn.completed','turn.failed') if k in facts])
                 ok = False
             if not passed and phase=='native':
                 if not plugin:

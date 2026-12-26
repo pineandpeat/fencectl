@@ -11,13 +11,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'push' && '[{"os":"macos-26","client":"pi"},{"os":"macos-26","client":"claude"}]' || '[{"os":"macos-15","client":"pi"},{"os":"macos-15-intel","client":"pi"},{"os":"windows-latest","client":"pi"},{"os":"macos-15-intel","client":"claude"},{"os":"windows-latest","client":"claude"},{"os":"macos-15-intel","client":"codex"},{"os":"macos-15","client":"claude"}]') }}
+        include: ${{ fromJSON(github.event_name == 'push' && '[{"os":"windows-latest","client":"codex"}]' || '[{"os":"macos-15","client":"pi"},{"os":"macos-15-intel","client":"pi"},{"os":"windows-latest","client":"pi"},{"os":"macos-15-intel","client":"claude"},{"os":"windows-latest","client":"claude"},{"os":"macos-15-intel","client":"codex"},{"os":"macos-15","client":"claude"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
     env:
       LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
       LAB_CLIENT: ${{ matrix.client }}
-      LAB_TASK: ${{ matrix.client == 'codex' && 'patch' || 'write' }}
+      LAB_TASK: ${{ matrix.client == 'codex' && matrix.os != 'windows-latest' && 'patch' || 'write' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -44,7 +44,10 @@ jobs:
             pi) package=@earendil-works/pi-coding-agent; version=1.12.0 ;;
             claude) package=@anthropic-ai/claude-code; version=2.1.358 ;;
             codex) package=@openai/codex; version=0.180.0
-              python -m pip install --quiet pexpect==4.9.0 pyte==0.8.2 ;;
+              python -m pip install --quiet pexpect==4.9.0 pyte==0.8.2
+              if [[ "$RUNNER_OS" == Windows ]]; then
+                python -m pip install --only-binary=:all: --quiet pywinpty==3.1.2
+              fi ;;
             *) exit 2 ;;
           esac
           npm install -g --no-audit --no-fund "$package@$version"

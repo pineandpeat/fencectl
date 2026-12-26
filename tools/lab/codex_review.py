@@ -23,10 +23,14 @@ def review(cwd, env, model, shadow=False, project=False):
     files = [local] if project else []
     if json.loads(source.read_text()) != expected or list(cwd.glob('.codex/*')) != files:
         raise ValueError('Unexpected hook definition in disposable Codex profile')
-    cli = pexpect.spawn('codex', ['--oss','--local-provider','ollama','--model',model,
-                                  '--no-alt-screen','--sandbox','workspace-write'],
-                        cwd=str(cwd), env=dict(env, TERM='xterm-256color'),
-                        encoding='utf8',codec_errors='replace', dimensions=(42,126))
+    args=['--oss','--local-provider','ollama','--model',model,
+          '--no-alt-screen','--sandbox','workspace-write']
+    if os.name=='nt':
+        from windows_client import Console
+        cli=Console(args,cwd,env)
+    else:
+        cli=pexpect.spawn('codex',args,cwd=str(cwd),env=dict(env,TERM='xterm-256color'),
+                          encoding='utf8',codec_errors='replace',dimensions=(42,126))
     screen = pyte.Screen(126,42)
     stream = pyte.Stream(screen)
 
@@ -34,7 +38,9 @@ def review(cwd, env, model, shadow=False, project=False):
         end = time.monotonic()+seconds
         while time.monotonic()<end:
             try:
-                data = cli.read_nonblocking(8192,0.25)
+                data = cli.read() if os.name=='nt' else cli.read_nonblocking(8192,0.25)
+                if data is None:
+                    break
             except pexpect.TIMEOUT:
                 continue
             except pexpect.EOF:

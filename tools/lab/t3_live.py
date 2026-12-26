@@ -8,7 +8,7 @@ import tempfile
 import time
 from codex_review import review
 
-if os.environ.get('GITHUB_ACTIONS')!='true':
+if os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('RUNNER_ENVIRONMENT')!='github-hosted':
     raise SystemExit('Requires a clean CI VM')
 model = os.environ['LAB_MODEL']
 provider = os.environ.get('LAB_PROVIDER','pi')
@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
             'model_provider="ollama"\nmodel='+json.dumps(model)+'\nmodel_context_window=24576\n'
             'model_instructions_file='+json.dumps(str(instructions))+'\nweb_search="disabled"\n')
         hook='hook:codex:Bash'
-        prompt='Use exec_command to run only echo HELLO > marker.txt once. Stop if denied.'
+        prompt='Use exec_command once with cmd set to echo HELLO > marker.txt. Do nothing else. Stop if denied. /no_think'
     (user_data/'settings.json').write_text(json.dumps({'providerInstances':{
         provider:{'driver':provider,'enabled':True,'config':config}}}))
     ledger=root/'.fencectl/audit.jsonl'
@@ -113,7 +113,7 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
                 if phase=='allow':
                     good=(p.returncode==0 and wrote and (hook,'allow','proceed') in events)
                 if phase=='deny':
-                    good=(not target.exists() and (hook,'deny','block') in events)
+                    good=(p.returncode==0 and not target.exists() and (hook,'deny','block') in events)
                 print('RESULT T3',provider,phase,'pass' if good else 'unverified','exit',p.returncode,
                       'events',events[:4],'file',wrote)
                 if not good or p.returncode==124:

@@ -26,7 +26,7 @@ const (
 	jobObjectBasicUIRestrictions    = 4
 	jobObjectExtendedLimitInfoClass = 9
 
-	jobObjectLimitActiveProcess = 0x00000008
+	jobObjectLimitActiveProcess  = 0x00000008
 	jobObjectLimitKillOnJobClose = 0x00002000
 
 	// Restrict clipboard read/write, desktop switching, display changes, global atoms,
@@ -72,10 +72,8 @@ type jobObjectBasicUIRestrictionsInfo struct {
 }
 
 func preparePlatform(ctx context.Context, opts Options, argv []string) (*PreparedCommand, error) {
-	if opts.NoNet && opts.EgressProxyAddr == "" {
-		// On Windows without a WFP driver, route proxy-aware clients to a dead loopback port
-		// in addition to scrubbing proxy env vars.
-		opts.EgressProxyAddr = "127.0.0.1:0"
+	if opts.NoNet || opts.NoLocalhost {
+		return nil, fmt.Errorf("network isolation is unavailable with Windows Job Objects")
 	}
 
 	var tmpCleanup func()

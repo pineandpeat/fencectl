@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pineandpeat/fencectl/internal/fsutil"
 	"github.com/pineandpeat/fencectl/internal/policy"
 )
 
@@ -77,7 +78,7 @@ func Snapshot(rootDir string) (*Lockfile, error) {
 
 		if d.IsDir() {
 			base := d.Name()
-			if base == ".git" || base == "node_modules" || base == "vendor" || base == "dist" || base == "build" || base == ".next" || base == "target" {
+			if ignoredDir(base) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -123,7 +124,7 @@ func Write(lockPath string, lf *Lockfile) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(lockPath, append(b, '\n'), 0o644)
+	return fsutil.AtomicWriteFile(lockPath, append(b, '\n'), 0o644)
 }
 
 // Read loads an existing lockfile from disk.
@@ -132,9 +133,23 @@ func Read(lockPath string) (*Lockfile, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseLockfile(raw, lockPath)
+}
+
+func parseLockfile(raw []byte, lockPath string) (*Lockfile, error) {
 	var lf Lockfile
 	if err := json.Unmarshal(raw, &lf); err != nil {
 		return nil, fmt.Errorf("parse lockfile %q: %w", lockPath, err)
+	}
+	if lf.Version != 1 {
+		return nil, fmt.Errorf("unsupported lock file version")
+	}
+	seen := map[string]bool{}
+	for _, e := range lf.Entries {
+		if e.Path == "" || seen[e.Path] {
+			return nil, fmt.Errorf("missing or duplicate lock entry")
+		}
+		seen[e.Path] = true
 	}
 	return &lf, nil
 }
@@ -150,6 +165,9 @@ func Verify(rootDir, lockPath string) (*VerifyReport, error) {
 		return nil, err
 	}
 
+	return compare(rootDir, lockPath, expected, current), nil
+}
+func compare(rootDir, lockPath string, expected, current *Lockfile) *VerifyReport {
 	expMap := make(map[string]Entry, len(expected.Entries))
 	for _, e := range expected.Entries {
 		expMap[e.Path] = e
@@ -225,7 +243,7 @@ func Verify(rootDir, lockPath string) (*VerifyReport, error) {
 		}
 	}
 
-	return rep, nil
+	return rep
 }
 
 func isTrackedAIFile(relSlash string) bool {

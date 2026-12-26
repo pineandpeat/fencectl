@@ -9,7 +9,7 @@ import (
 )
 
 // GitPreCommitScript runs `fencectl diff-gate --staged` (and verifies `.fencectl.config.lock` when present) before every commit.
-const GitPreCommitScript = `#!/bin/sh
+const legacyGitScript = `#!/bin/sh
 # fencectl-managed-pre-commit
 # Installed by fencectl — blocks secrets, test tampering, security regressions, and unapproved AI config/skill drift.
 if [ -f ".fencectl.config.lock" ]; then
@@ -19,7 +19,7 @@ fencectl diff-gate --staged || exit $?
 `
 
 // GitPreCommitChainedScript runs fencectl gates first, then chains the user's preserved pre-existing pre-commit hook.
-const GitPreCommitChainedScript = `#!/bin/sh
+const legacyChainedScript = `#!/bin/sh
 # fencectl-managed-pre-commit (chains pre-existing hook at pre-commit.fencectl-backup)
 # Installed by fencectl — blocks secrets, test tampering, security regressions, and unapproved AI config/skill drift.
 if [ -f ".fencectl.config.lock" ]; then
@@ -27,6 +27,25 @@ if [ -f ".fencectl.config.lock" ]; then
 fi
 fencectl diff-gate --staged || exit $?
 BACKUP_HOOK="$(dirname "$0")/pre-commit.fencectl-backup"
+if [ -x "$BACKUP_HOOK" ]; then
+  exec "$BACKUP_HOOK" "$@"
+fi
+`
+
+const GitPreCommitScript = `#!/bin/sh
+# fencectl-managed-pre-commit
+# Check the index even when a staged change differs from the copy on disk.
+if [ -e .fencectl.config.lock ] || git cat-file -e :.fencectl.config.lock 2>/dev/null || git cat-file -e HEAD:.fencectl.config.lock 2>/dev/null; then
+  fencectl lock --verify --staged || exit $?
+fi
+fencectl diff-gate --staged || exit $?
+`
+
+const GitPreCommitChainedScript = GitPreCommitScript + `BACKUP_HOOK="$(dirname "$0")/pre-commit.fencectl-backup"
+if [ ! -f "$BACKUP_HOOK" ]; then
+  echo 'fencectl: missing preserved user pre-commit hook' >&2
+  exit 2
+fi
 if [ -x "$BACKUP_HOOK" ]; then
   exec "$BACKUP_HOOK" "$@"
 fi
@@ -80,8 +99,8 @@ func (set *changeSet) gitHook(root string, remove bool) error {
 		return err
 	}
 	body := string(prev.data)
-	chained := body == GitPreCommitChainedScript
-	managed := chained || body == GitPreCommitScript
+	chained := body == GitPreCommitChainedScript || body == legacyChainedScript
+	managed := chained || body == GitPreCommitScript || body == legacyGitScript
 	if !managed && strings.Contains(body, gitHookManagedMarker) {
 		return fmt.Errorf("locally modified pre-commit wrapper, review before changing it")
 	}
@@ -106,7 +125,7 @@ func (set *changeSet) gitHook(root string, remove bool) error {
 	if chained {
 		script = GitPreCommitChainedScript
 	}
-	if managed && prev.mode&0111 != 0 {
+	if managed && body == script && prev.mode&0111 != 0 {
 		return nil
 	}
 	set.add(path, prev, snapshot{true, 0755, []byte(script)})

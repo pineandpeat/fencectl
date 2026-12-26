@@ -158,6 +158,7 @@ func runPolicyCmd(args []string) int {
 
 func runLockCmd(args []string) int {
 	fs := flag.NewFlagSet("lock", flag.ContinueOnError)
+	staged := fs.Bool("staged", false, "verify AI files and lock from the Git index at the repository root")
 	verify := fs.Bool("verify", false, "verify repository AI configs & skills against lockfile")
 	lockPath := fs.String("lock", configlock.DefaultLockFile, "path to AI config/skill lockfile")
 	asJSON := fs.Bool("json", false, "emit JSON output")
@@ -170,8 +171,16 @@ func runLockCmd(args []string) int {
 		targetDir = fs.Arg(0)
 	}
 
+	if fs.NArg() > 1 || (*staged && !*verify) || (*asSARIF && (!*verify || *asJSON)) {
+		fmt.Fprintln(os.Stderr, "usage: fencectl lock [--verify [--staged]] [dir]")
+		return 2
+	}
 	if *verify {
-		rep, err := configlock.Verify(targetDir, *lockPath)
+		verifyFiles := configlock.Verify
+		if *staged {
+			verifyFiles = configlock.VerifyStaged
+		}
+		rep, err := verifyFiles(targetDir, *lockPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "lock verify error: %v\n", err)
 			return 2

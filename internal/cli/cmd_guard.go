@@ -180,17 +180,13 @@ func runExec(args []string) int {
 	role := fs.String("role", "", "enforce subagent least-privilege role (readonly|reviewer|coder)")
 	workspace := fs.String("workspace", "", "enforce workspace_root jail boundary")
 	redactOut := fs.Bool("redact", false, "redact leaked secrets from stdout/stderr before printing")
-	useSandbox := fs.Bool("sandbox", false, "run inside OS kernel sandbox (macOS Seatbelt / Linux bwrap+Landlock+seccomp / Windows Job)")
-	noNet := fs.Bool("no-net", false, "block outbound network connections when --sandbox is enabled")
-	noLocalhost := fs.Bool("no-localhost", false, "also block localhost sockets when --sandbox --no-net is enabled")
-	var allowHosts multiStringFlag
-	fs.Var(&allowHosts, "allow-host", "domain allowlist for local egress proxy inside --sandbox (repeatable, e.g. api.github.com)")
-	secretBroker := fs.Bool("secret-broker", false, "inject opaque secret placeholders and swap real keys only on bound hosts inside EgressProxy")
-	var secretNames multiStringFlag
-	fs.Var(&secretNames, "secret", "specific vault secret name(s) to load with --secret-broker (defaults to all)")
-	vaultDir := fs.String("vault-dir", "", "override encrypted vault directory (default ~/.fencectl)")
+	isolation := bindIsolation(fs, false, true)
 	nonInteractive := fs.Bool("non-interactive", false, "deny commands requiring confirmation")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if err := isolation.validate(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
 
@@ -225,21 +221,21 @@ func runExec(args []string) int {
 	if len(rest) == 1 && strings.ContainsAny(rest[0], " \t|&;<>()$`\"'") {
 		execArgv = []string{"sh", "-c", rest[0]}
 	}
-	if *useSandbox {
+	if isolation.enable {
 		ws := engine.Config().WorkspaceRoot
 		if strings.TrimSpace(*workspace) != "" {
 			ws = *workspace
 		}
-		brokerSess, bErr := loadBrokerSession(*secretBroker, *vaultDir, secretNames)
+		brokerSess, bErr := loadBrokerSession(isolation.broker, isolation.vault, isolation.secrets)
 		if bErr != nil {
 			fmt.Fprintf(os.Stderr, "fencectl secret-broker error: %v\n", bErr)
 			return 2
 		}
 		sbRes, sbErr := sandbox.Run(context.Background(), sandbox.Options{
 			WorkspaceRoot: ws,
-			NoNet:         *noNet,
-			NoLocalhost:   *noLocalhost,
-			AllowHosts:    allowHosts,
+			NoNet:         isolation.noNet,
+			NoLocalhost:   isolation.noLocalhost,
+			AllowHosts:    isolation.allowHosts,
 			SecretBroker:  brokerSess,
 		}, execArgv, os.Stdin, stdoutW, stderrW)
 		if sbErr != nil {
@@ -277,7 +273,7 @@ func runExec(args []string) int {
 	}
 
 	source := "cli:exec"
-	if *useSandbox {
+	if isolation.enable {
 		source = "cli:exec:sandbox"
 	}
 	ledger.Record(os.Stderr, source, dec, elapsedMs, &exitCode, policy.Proceed)
@@ -290,19 +286,16 @@ func runSandbox(args []string) int {
 	profile := fs.String("profile", "", "override policy profile (balanced|strict|ci)")
 	role := fs.String("role", "", "enforce subagent least-privilege role (readonly|reviewer|coder)")
 	workspace := fs.String("workspace", "", "workspace root allowed for writes (defaults to cwd)")
-	noNet := fs.Bool("no-net", false, "block outbound network sockets (allow loopback/unix only)")
-	noLocalhost := fs.Bool("no-localhost", false, "also block localhost sockets when --no-net is enabled")
-	var allowHosts multiStringFlag
-	fs.Var(&allowHosts, "allow-host", "domain allowlist for local HTTP/HTTPS CONNECT egress proxy (repeatable, e.g. *.npmjs.org)")
-	secretBroker := fs.Bool("secret-broker", false, "inject opaque secret placeholders and swap real keys only on bound hosts inside EgressProxy")
-	var secretNames multiStringFlag
-	fs.Var(&secretNames, "secret", "specific vault secret name(s) to load with --secret-broker (defaults to all)")
-	vaultDir := fs.String("vault-dir", "", "override encrypted vault directory (default ~/.fencectl)")
+	isolation := bindIsolation(fs, true, true)
 	redactOut := fs.Bool("redact", false, "redact leaked secrets from stdout/stderr")
 	nonInteractive := fs.Bool("non-interactive", false, "stop if a command requires human confirmation")
 	skipAST := fs.Bool("skip-ast", false, "skip pre-execution AST check and enforce OS kernel sandbox only")
 	printProf := fs.Bool("print-profile", false, "print generated OS sandbox profile and exit")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if err := isolation.validate(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
 
@@ -316,20 +309,27 @@ func runSandbox(args []string) int {
 	if strings.TrimSpace(*workspace) != "" {
 		ws = *workspace
 	}
-	brokerSess, bErr := loadBrokerSession(*secretBroker, *vaultDir, secretNames)
+	brokerSess, bErr := loadBrokerSession(isolation.broker, isolation.vault, isolation.secrets)
 	if bErr != nil {
 		fmt.Fprintf(os.Stderr, "fencectl secret-broker error: %v\n", bErr)
 		return 2
 	}
 	opts := sandbox.Options{
 		WorkspaceRoot: ws,
-		NoNet:         *noNet,
-		NoLocalhost:   *noLocalhost,
-		AllowHosts:    allowHosts,
+		NoNet:         isolation.noNet,
+		NoLocalhost:   isolation.noLocalhost,
+		AllowHosts:    isolation.allowHosts,
 		SecretBroker:  brokerSess,
 	}
 
 	if *printProf {
+		if sandbox.BackendName() != "macos-seatbelt" {
+			fmt.Fprintln(os.Stderr, "--print-profile emits macOS Seatbelt profiles only, current backend:", sandbox.BackendName())
+			return 2
+		}
+		if len(opts.AllowHosts) > 0 || opts.SecretBroker != nil {
+			opts.NoNet = true
+		}
 		norm, err := sandbox.Normalize(opts)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "sandbox profile error: %v\n", err)
@@ -446,12 +446,16 @@ func runMCPProxy(args []string) int {
 	allowSampling := fs.Bool("allow-sampling", false, "allow MCP server->client sampling/createMessage requests")
 	allowElicitation := fs.Bool("allow-elicitation", false, "allow MCP server->client elicitation/create requests")
 	maxRespBytes := fs.Int("max-response-bytes", 1024*1024, "maximum MCP response size in bytes")
-	useSandbox := fs.Bool("sandbox", false, "run local stdio upstream MCP server inside OS kernel sandbox (Seatbelt / bwrap+Landlock+seccomp / Windows Job)")
-	noNet := fs.Bool("no-net", false, "block outbound network sockets for sandboxed MCP server (requires --sandbox)")
-	noLocalhost := fs.Bool("no-localhost", false, "also block localhost sockets for sandboxed MCP server (requires --sandbox --no-net)")
-	var allowHosts multiStringFlag
-	fs.Var(&allowHosts, "allow-host", "domain allowlist for egress proxy inside sandboxed MCP server (repeatable)")
+	isolation := bindIsolation(fs, false, false)
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if err := isolation.validate(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	if *upstreamURL != "" && (isolation.enable || fs.NArg() != 0) {
+		fmt.Fprintln(os.Stderr, "--upstream cannot be combined with a local command or local sandbox options")
 		return 2
 	}
 	if !*strictConfirm {
@@ -488,16 +492,16 @@ func runMCPProxy(args []string) int {
 		AllowElicitation: *allowElicitation,
 		MaxResponseBytes: *maxRespBytes,
 	}
-	if *useSandbox {
+	if isolation.enable {
 		ws := engine.Config().WorkspaceRoot
 		if strings.TrimSpace(*workspace) != "" {
 			ws = *workspace
 		}
 		p.Sandbox = &sandbox.Options{
 			WorkspaceRoot: ws,
-			NoNet:         *noNet,
-			NoLocalhost:   *noLocalhost,
-			AllowHosts:    allowHosts,
+			NoNet:         isolation.noNet,
+			NoLocalhost:   isolation.noLocalhost,
+			AllowHosts:    isolation.allowHosts,
 		}
 	}
 

@@ -23,6 +23,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: matrix.editor == 'vscode-local'
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Build guard and launch editor
         run: |
           go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl

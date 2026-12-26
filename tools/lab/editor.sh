@@ -11,8 +11,9 @@ case "$1" in
   *) exit 2 ;;
 esac
 if [[ "$1" == vscode-local ]]; then
-  export LAB_EDITOR_MODE=local
-  export ext=ext
+  export LAB_EDITOR_MODE=trust
+  (cd tools/lab/editor && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --skip-license --out "$RUNNER_TEMP/fixture.vsix")
+  code --extensions-dir "$RUNNER_TEMP/ext" --user-data-dir "$RUNNER_TEMP/test-user" --install-extension "$RUNNER_TEMP/fixture.vsix"
   mkdir -p "$RUNNER_TEMP/test-user/User"
   python3 - <<'PY'
 import json, os
@@ -25,7 +26,7 @@ endpoint={'vendor':'customendpoint','name':'Fixture','apiKey':'ollama','apiType'
                      'toolCalling':True,'vision':False,'maxInputTokens':16384,'maxOutputTokens':512}]}
 (folder/'chatLanguageModels.json').write_text(json.dumps([endpoint]))
 (folder/'settings.json').write_text(json.dumps({'telemetry.telemetryLevel':'off','extensions.autoUpdate':False,
-        'chat.agentHost.byokModels.enabled':True,'git.autofetch':False}))
+        'chat.agentHost.byokModels.enabled':True,'chat.disableAIFeatures':False,'git.autofetch':False}))
 PY
 fi
 git init -q "$LAB_EDITOR_ROOT"
@@ -63,6 +64,13 @@ xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 bash -c '
     sleep 1
   done
   wait "$pid"
+  if [[ "${LAB_EDITOR_MODE:-}" == trust ]]; then
+    grep -q "workspace trust verified before" "$LAB_TRACE"
+    export LAB_EDITOR_MODE=local
+    "$app" --extensions-dir "$PWD/ext" --user-data-dir "$PWD/test-user" \
+        --disable-gpu --ozone-platform=x11 --skip-welcome --skip-release-notes \
+        --new-window --wait "$LAB_EDITOR_ROOT" >ordinary.log 2>&1
+  fi
 ' || status=$?
 cat "$LAB_TRACE"
 echo "EDITOR status $status"

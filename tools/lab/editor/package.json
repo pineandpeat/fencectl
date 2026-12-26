@@ -4,8 +4,24 @@
   "displayName": "Disposable Git integration test",
   "version": "0.0.0",
   "private": true,
-  "engines": {"vscode": "^1.90.0"},
+  "engines": {
+    "vscode": "^1.90.0"
+  },
   "main": "./runner.js",
-  "activationEvents": [],
-  "extensionDependencies": ["vscode.git"]
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "extensionDependencies": [
+    "vscode.git"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pineandpeat/fencectl.git"
+  },
+  "description": "Isolated acceptance fixture for a temporary hosted VM"
 }

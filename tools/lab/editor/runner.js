@@ -8,7 +8,13 @@ const path = require('node:path')
 const { setTimeout: wait } = require('node:timers/promises')
 const vscode = require('vscode')
 
-exports.activate = () => {}
+exports.activate = () => {
+  if (process.env.LAB_EDITOR_MODE !== 'local' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted'
+      || process.env.GITHUB_ACTIONS !== 'true' || !process.env.LAB_EDITOR_ROOT) return
+  // This is the packaged test driver in a normal, isolated editor window.
+  setImmediate(() => exports.run().catch(() => {}).finally(() =>
+    vscode.commands.executeCommand('workbench.action.closeWindow')))
+}
 exports.run = async () => {
   try {
     await runTest()
@@ -38,6 +44,10 @@ async function runTest() {
     for (let i = 0; i < 35 && !vscode.workspace.isTrusted; i++) await wait(1000)
     assert.ok(vscode.workspace.isTrusted,'Temporary test folder not trusted by editor')
     record('temporary empty fixture trusted by editor')
+  }
+  if (process.env.LAB_EDITOR_MODE === 'trust') {
+    record('workspace trust verified before opening a normal editor window')
+    return
   }
   const local = process.env.LAB_EDITOR_MODE === 'local'
   const label = local ? await require('./local').request(record) : 'Changed project instructions.'

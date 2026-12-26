@@ -18,8 +18,14 @@ async function deadline(promise, ms) {
 exports.request = async record => {
   assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted')
   assert.equal(vscode.workspace.isTrusted, true)
+  record('editor AI features disabled=' + vscode.workspace.getConfiguration('chat').get('disableAIFeatures'))
+  record('chat extension IDs ' + vscode.extensions.all.map(x=>x.id).filter(id=>/copilot|cline|claude-dev/i.test(id)).join(' '))
   for (const id of ['saoudrizwan.claude-dev','GitHub.copilot-chat']) {
-    const client = vscode.extensions.getExtension(id)
+    let client
+    for (let i=0; i<15 && !client; i++) {
+      client = vscode.extensions.getExtension(id) || vscode.extensions.all.find(x=>x.id.toLowerCase()===id.toLowerCase())
+      if (!client) await wait(500)
+    }
     assert.ok(client,'Expected the official installed extension ' + id)
     try {
       await deadline(client.activate(),35000)

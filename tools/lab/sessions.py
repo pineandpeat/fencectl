@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 MODEL = os.environ['LAB_MODEL']
-SERVER = 'http://127.0.0.1:11434'
+SERVER = 'http://127.0.0.1:11435' if os.getenv('LAB_APPLE_CPU') else 'http://127.0.0.1:11434'
 CLIENTS = [os.environ['LAB_CLIENT']]
 
 
@@ -54,7 +54,7 @@ def run(client):
             config.parent.mkdir(parents=True)
             config.write_text(json.dumps({'providers': {'ollama': {
                 'baseUrl': SERVER+'/v1', 'api': 'openai-completions', 'apiKey': 'ollama',
-                'models': [{'id': MODEL, 'contextWindow': 24576, 'maxTokens': 1024}]}}}))
+                'models': [{'id': MODEL, 'contextWindow': 8192 if os.getenv('LAB_APPLE_CPU') else 24576, 'maxTokens': 1024}]}}}))
             args = ['pi', '--no-session', '--provider', 'ollama', '--model', MODEL,
                     '--tools', 'write', '-p', model_prompt]
         else:
@@ -221,7 +221,7 @@ def run(client):
                 ok = False
             if not passed and phase=='native':
                 if not plugin:
-                    break
+                    break # A failed control cannot prove a denial.
         if ledger.exists():
             invoke(['fencectl','verify'],repo,env).check_returncode()
         return ok

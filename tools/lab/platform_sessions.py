@@ -57,6 +57,7 @@ os.environ.update(OLLAMA_HOST='127.0.0.1:11434',OLLAMA_NO_CLOUD='1',
                   OLLAMA_CONTEXT_LENGTH='24576',OLLAMA_MODELS=str(root/'models'),
                   PATH=str(root/'bin')+os.pathsep+os.environ['PATH'])
 model=os.environ['LAB_MODEL']
+apple_cpu=sys.platform=='darwin' and platform.machine()=='arm64'
 server_log=root/'server.log'
 with server_log.open('w') as log:
     p=subprocess.Popen([str(exe),'serve'],stdin=subprocess.DEVNULL,stdout=log,stderr=log)
@@ -75,7 +76,8 @@ with server_log.open('w') as log:
         subprocess.run([str(exe),'pull',model],timeout=570,stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL,check=True)
         subprocess.run([str(exe),'list'],check=True)
-        subprocess.run([sys.executable,'-u',str(Path(__file__).with_name('sessions.py'))],check=True)
+        if not apple_cpu:
+            subprocess.run([sys.executable,'-u',str(Path(__file__).with_name('sessions.py'))],check=True)
     finally:
         p.terminate()
         try: p.wait(timeout=15)
@@ -83,3 +85,7 @@ with server_log.open('w') as log:
         lines=server_log.read_text(errors='replace').splitlines()
         for line in [s for s in lines if '[GIN]' in s or 'level=ERROR' in s][-10:]:
             print(line[:205])
+
+if apple_cpu:
+    from apple_cpu import run
+    run(root,model)

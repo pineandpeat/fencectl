@@ -1,0 +1,114 @@
+"""Count unique Go cover blocks, reconcile the Go total and enforce raw statement floors."""
+from argparse import ArgumentParser
+from collections import defaultdict
+from pathlib import Path
+import json
+import os
+import re
+import sys
+
+TOTAL_FLOOR = 90
+FLOORS = {
+    "internal/agents": 93, "internal/ast": 94, "internal/audit": 80, "internal/cli": 90,
+    "internal/hook": 95, "internal/mcpguard": 92, "internal/policy": 90,
+    "internal/sandbox": 84, "internal/scanner": 83, "internal/secretbroker": 87,
+}
+BLOCK = re.compile(r"(.+\.go):(\d+\.\d+,\d+\.\d+)\s+(\d+)\s+(\d+)")
+
+
+def measure(lines, module, expected):
+    """A package can occur in more than one test binary. Count a source span once."""
+    lines = iter(lines)
+    if next(lines, "").strip() not in {"mode: set", "mode: count", "mode: atomic"}:
+        raise ValueError("Missing or unknown Go coverage mode")
+    spans = {}
+    for line in lines:
+        match = BLOCK.fullmatch(line.strip())
+        if not match:
+            raise ValueError("Malformed profile line")
+        source, coordinates, weight, hits = match.groups()
+        if not source.startswith(module + "/") or source.rsplit("/", 1)[0] not in expected:
+            raise ValueError("Profile contains an unexpected package")
+        key = (source[len(module) + 1:], coordinates)
+        size, covered = spans.get(key, (int(weight), False))
+        if size != int(weight):
+            raise ValueError("Inconsistent statement count for a repeated span")
+        spans[key] = size, covered or int(hits) > 0
+
+    packages, files = defaultdict(lambda: [0, 0]), defaultdict(lambda: [0, 0])
+    total = [0, 0]
+    for (source, _), (size, covered) in spans.items():
+        for row in (total, packages[source.rsplit("/", 1)[0]], files[source]):
+            row[0] += size if covered else 0
+            row[1] += size
+    missing = expected - {module + "/" + name for name in packages}
+    if missing:
+        raise ValueError("Missing package coverage: " + ", ".join(sorted(missing)))
+    if not total[1]:
+        raise ValueError("Profile has no executable statements")
+    return {"total": total, "packages": dict(packages), "files": dict(files)}
+
+
+def check(report, go_total, floors=FLOORS, total_floor=TOTAL_FLOOR):
+    covered, total = report["total"]
+    if abs(100 * covered / total - go_total) > 0.050001:
+        raise ValueError("Inconsistent with go tool cover -func")
+    failed = []
+    for name, floor in {"total": total_floor, **floors}.items():
+        row = report["total"] if name == "total" else report["packages"].get(name)
+        if row is None or not row[1] or 100 * row[0] < floor * row[1]:
+            failed.append(name)
+    return failed
+
+
+def summary(report):
+    yield "## Go statement coverage on Linux"
+    yield ""
+    yield "| Package | Covered | Total | Missed | Coverage | Required |"
+    yield "| --- | ---: | ---: | ---: | ---: | ---: |"
+    for name, (covered, total) in [("All", report["total"]), *sorted(report["packages"].items())]:
+        minimum = TOTAL_FLOOR if name == "All" else FLOORS.get(name)
+        gate = f"{minimum}%" if minimum else "—"
+        pct = f"{100 * covered / total:.2f}%" if total else "n/a"
+        yield f"| `{name}` | {covered} | {total} | {total-covered} | {pct} | {gate} |"
+    yield ""
+    yield "### Most untested statements"
+    yield ""
+    files = sorted(report["files"].items(), key=lambda x: (x[1][0] - x[1][1], x[0]))
+    for name, (covered, total) in files[:10]:
+        if total > covered:
+            yield f"- `{name}` has {total-covered} untested statements out of {total}."
+    yield ""
+    yield "All packages count toward the total. See the separate OS, package and real client runs for behavior outside this profile."
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("profile", type=Path)
+    parser.add_argument("packages", type=Path, help="go list ./... output")
+    parser.add_argument("functions", type=Path, help="go tool cover -func output")
+    parser.add_argument("--module", required=True)
+    parser.add_argument("--json", type=Path)
+    args = parser.parse_args()
+    expected = set(args.packages.read_text().splitlines())
+    with args.profile.open() as fp:
+        report = measure(fp, args.module, expected)
+    match = re.search(r"^total:\s+\(statements\)\s+(\d+(?:\.\d+)?)%\s*\Z",
+                      args.functions.read_text(), re.M)
+    if not match:
+        raise ValueError("Missing Go coverage total")
+    failed = check(report, float(match.group(1)))
+    report.update(total_floor=TOTAL_FLOOR, package_floors=FLOORS, failures=failed)
+    if args.json:
+        args.json.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    md = "\n".join(summary(report)) + "\n"
+    print(md)
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(path, "a") as fp:
+            fp.write(md)
+    if failed:
+        sys.exit("Coverage below required minimum: " + ", ".join(failed))
+
+
+if __name__ == "__main__":
+    main()

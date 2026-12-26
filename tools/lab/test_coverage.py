@@ -1,0 +1,39 @@
+"""Small controls for the Linux coverage gate. No repository or external libraries needed."""
+import unittest
+from coverage import check, measure, summary
+
+
+def profile(*rows, packages=("example/a",)):
+    return measure(["mode: set", *rows], "example", set(packages))
+
+
+class CoverageTests(unittest.TestCase):
+    def test_unique_spans_and_package_counts(self):
+        report = profile("example/a/source.go:1.2,2.3 5 0",
+                         "example/a/source.go:1.2,2.3 5 1",
+                         "example/b/other.go:5.3,9.8 2 0",
+                         packages=("example/a", "example/b"))
+        self.assertEqual(report["total"], [5, 7])
+        self.assertEqual(report["packages"], {"a": [5, 5], "b": [0, 2]})
+        self.assertIn("2 untested", "\n".join(summary(report)))
+        self.assertEqual(check(report, 71.4, {"b": 1}, 70), ["b"])
+        self.assertEqual(check(report, 71.4, {"a": 100}, 71), [])
+        self.assertRaises(ValueError, check, report, 80, {}, 10)
+
+    def test_raw_threshold_before_display_rounding(self):
+        report = profile("example/a/x.go:1.1,2.1 89999 1", "example/a/x.go:2.1,4.1 10001 0")
+        self.assertEqual(check(report, 90.0, {"a": 90}, 90), ["total", "a"])
+        self.assertEqual(check(report, 90.0, {"missing": 10}, 80), ["missing"])
+
+    def test_reject_incomplete_inconsistent_and_malformed_profiles(self):
+        row = "example/a/x.go:1.2,2.3 2 1"
+        for rows in [(), ("bad",), (row, row.replace("2 1", "8 1")),
+                     (row.replace(" 2 1", " 0 0"),), (row.replace("example/", "other/"),)]:
+            with self.assertRaises(ValueError):
+                profile(*rows)
+        self.assertRaises(ValueError, profile, row, packages=("example/a", "example/b"))
+        self.assertRaises(ValueError, measure, ["mode: unknown", row], "example", {"example/a"})
+
+
+if __name__ == "__main__":
+    unittest.main()

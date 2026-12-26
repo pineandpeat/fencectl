@@ -11,9 +11,6 @@
   "activationEvents": [
     "onStartupFinished"
   ],
-  "extensionDependencies": [
-    "vscode.git"
-  ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": true

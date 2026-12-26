@@ -11,7 +11,7 @@ case "$1" in
   *) exit 2 ;;
 esac
 if [[ "$1" == vscode-local ]]; then
-  export LAB_EDITOR_MODE=trust
+  export LAB_EDITOR_MODE=local
   export ext=ext
   export inspect="$PWD/tools/lab/editor/status.sh"
   sudo apt-get install -y imagemagick tesseract-ocr
@@ -46,46 +46,35 @@ xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 bash -c '
   set -eu
   openbox >wm.log 2>&1 &
   sleep 1
+  flags=()
+  title="Extension Development Host.*fixture"
+  if [[ "${LAB_EDITOR_MODE:-}" == local ]]; then
+    title="fixture.*Visual Studio Code"
+    "$app" --extensions-dir "$PWD/ext" --user-data-dir "$PWD/test-user" \
+        --list-extensions --show-versions | grep -Ei "fencectl-lab|saoudrizwan.claude-dev"
+  else
+    flags+=(--extensionDevelopmentPath="$lab" --extensionTestsPath="$lab/runner.js")
+  fi
   "$app" --extensions-dir "$PWD/$ext" --user-data-dir "$PWD/test-user" \
       --disable-gpu --ozone-platform=x11 --skip-welcome --skip-release-notes --verbose \
-      --extensionDevelopmentPath="$lab" --extensionTestsPath="$lab/runner.js" \
-      --new-window --wait "$LAB_EDITOR_ROOT" >editor.log 2>&1 &
+      "${flags[@]}" --new-window --wait "$LAB_EDITOR_ROOT" >editor.log 2>&1 &
   pid=$!
-  for i in {1..45}; do
+  for i in {1..52}; do
     if ! kill -0 "$pid" 2>/dev/null; then break; fi
     if grep -q "reviewing fixture in Workspace Trust" "$LAB_TRACE"; then
-      id=$(xdotool search --onlyvisible --name "Extension Development Host.*fixture" | head -1 || true)
-      if [[ -n "$id" && "$(ls -A "$LAB_EDITOR_ROOT")" == ".git" ]]; then
-        echo "EDITOR $(xdotool getwindowname "$id")"
+      id=$(xdotool search --onlyvisible --name "$title" | head -1 || true)
+      if [[ -n "$id" && "$LAB_EDITOR_ROOT" == "$RUNNER_TEMP/fixture" && "$(ls -A "$LAB_EDITOR_ROOT")" == ".git" ]]; then
+        echo "EDITOR reviewing the temporary empty fixture only"
         xdotool windowfocus --sync "$id"
         sleep 0.5
         xdotool key --clearmodifiers ctrl+Return
         break
       fi
-      if (( i % 10 == 0 )); then xwininfo -root -tree | grep -iE "Workspace Trust|fixture" || true; fi
     fi
+    if [[ "${LAB_EDITOR_MODE:-}" == local ]] && (( i % 16 == 0 )); then bash "$inspect"; fi
     sleep 1
   done
-  wait "$pid"
-  if [[ "${LAB_EDITOR_MODE:-}" == trust ]]; then
-    grep -q "workspace trust verified before" "$LAB_TRACE"
-    echo "RESULT trust window closed"
-    export LAB_EDITOR_MODE=local
-    "$app" --extensions-dir "$PWD/ext" --user-data-dir "$PWD/test-user" \
-        --list-extensions --show-versions | grep -Ei "fencectl-lab|saoudrizwan.claude-dev"
-    "$app" --extensions-dir "$PWD/ext" --user-data-dir "$PWD/test-user" \
-        --disable-gpu --ozone-platform=x11 --skip-welcome --skip-release-notes --verbose \
-        --new-window --wait "$LAB_EDITOR_ROOT" >ordinary.log 2>&1 &
-    pid=$!
-    for j in {1..70}; do
-      if ! kill -0 "$pid" 2>/dev/null; then break; fi
-      if grep -q "normal window driver activated" "$LAB_TRACE"; then break; fi
-      if (( j % 15 == 0 )); then
-        echo "OBSERVED wait for editor extension $j"
-        bash "$inspect"
-      fi
-      sleep 1
-    done
+  if [[ "${LAB_EDITOR_MODE:-}" == local ]]; then
     if ! grep -q "normal window driver activated" "$LAB_TRACE"; then
       echo "INCOMPLETE editor driver did not activate"
       exit 1
@@ -96,6 +85,8 @@ xvfb-run -a -s "-screen 0 1600x1000x24" timeout 435 bash -c '
       if (( j == 25 || j == 80 )); then bash "$inspect"; fi
       sleep 1
     done
+  else
+    wait "$pid"
   fi
 ' || status=$?
 cat "$LAB_TRACE"

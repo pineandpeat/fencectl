@@ -13,7 +13,7 @@ text=(folder/'screen.txt').read_text().lower()
 print('OBSERVED editor screen',[x for x in ['welcome','get started','trust','restricted mode',
       'publisher','sign in','account','authorize','chat','model','allow','extension','fixture',
       'continue','cancel','profile','error','not available','install','settings'] if x in text])
-logs=[folder/'ordinary.log',*(folder/'test-user/logs').rglob('exthost.log')]
+logs=[folder/'editor.log',*(folder/'test-user/logs').rglob('exthost.log')]
 for log in logs:
     if not log.is_file():
         continue

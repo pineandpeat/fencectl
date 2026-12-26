@@ -22,6 +22,7 @@ jobs:
       - name: Vet & Race Tests
         run: |
           go mod verify
+          go mod tidy -diff
           go vet ./...
           go test -race -count=1 ./...
       - name: Build and run the public regression corpus

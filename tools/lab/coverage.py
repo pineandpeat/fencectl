@@ -9,6 +9,7 @@ import sys
 
 TOTAL_FLOOR = 90
 FLOORS = {
+    "adapters/pi": 100,
     "internal/agents": 93, "internal/ast": 94, "internal/audit": 80, "internal/cli": 90,
     "internal/hook": 95, "internal/mcpguard": 92, "internal/policy": 90,
     "internal/sandbox": 84, "internal/scanner": 83, "internal/secretbroker": 87,

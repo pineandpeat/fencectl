@@ -146,11 +146,7 @@ func TestDoctorDoesNotCountUnrelatedFiles(t *testing.T) {
 }
 
 func TestDistributionMatchesInstaller(t *testing.T) {
-	data, err := os.ReadFile("../../adapters/pi/fencectl-guard.ts")
-	if err != nil || string(data) != PiExtensionTemplate {
-		t.Error("Pi distribution differs from installer")
-	}
-	data, err = os.ReadFile("../../plugins/fencectl-guard/hooks/hooks.json")
+	data, err := os.ReadFile("../../plugins/fencectl-guard/hooks/hooks.json")
 	if err != nil {
 		t.Fatal(err)
 	}

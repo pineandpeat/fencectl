@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/pineandpeat/fencectl/adapters/pi"
 )
 
 // AgentInfo describes a static configuration. It does not attest to a live host.
@@ -111,18 +113,11 @@ func (s spec) mode(command any) string {
 	return ""
 }
 
-func piExtension(shadow bool) string {
-	if shadow {
-		return strings.Replace(PiExtensionTemplate, `["hook", "pi"]`, `["hook", "pi", "--shadow"]`, 1)
-	}
-	return PiExtensionTemplate
-}
-
 func ownedPi(data []byte) string {
 	switch string(data) {
-	case PiExtensionTemplate, legacyPiExtension:
+	case pi.Render(false), legacyPiExtension:
 		return "enforce"
-	case piExtension(true), strings.Replace(legacyPiExtension, `["hook", "pi"]`, `["hook", "pi", "--shadow"]`, 1):
+	case pi.Render(true), strings.Replace(legacyPiExtension, `["hook", "pi"]`, `["hook", "pi", "--shadow"]`, 1):
 		return "shadow"
 	}
 	return ""

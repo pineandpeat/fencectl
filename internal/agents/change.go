@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/pineandpeat/fencectl/adapters/pi"
 	"github.com/pineandpeat/fencectl/internal/fsutil"
 )
 
@@ -244,7 +245,7 @@ func (set *changeSet) config(path string, s spec, remove, shadow bool) error {
 		}
 		var after snapshot
 		if !remove {
-			after = current.updated([]byte(piExtension(shadow)))
+			after = current.updated([]byte(pi.Render(shadow)))
 		}
 		set.add(path, current, after)
 		return nil

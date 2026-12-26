@@ -1,10 +1,5 @@
 package agents
 
-import "github.com/pineandpeat/fencectl/adapters/pi"
-
-// PiExtensionTemplate delegates Pi tool_call events to fencectl.
-var PiExtensionTemplate = pi.Extension
-
 // Only the exact v1.3.1 extension is eligible for automatic migration.
 const legacyPiExtension = `import { execFileSync } from "node:child_process";
 

@@ -1,9 +1,18 @@
 // Package pi provides the same extension to the installer and manual users.
 package pi
 
-import _ "embed"
+import (
+	_ "embed"
+	"strings"
+)
 
-// Extension is the standard enforcing version.
-//
 //go:embed fencectl-guard.ts
-var Extension string
+var extension string
+
+// Render returns a standalone extension for one installation.
+func Render(shadow bool) string {
+	if shadow {
+		return strings.Replace(extension, `["hook", "pi"]`, `["hook", "pi", "--shadow"]`, 1)
+	}
+	return extension
+}

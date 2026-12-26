@@ -110,6 +110,8 @@ func (p *Proxy) setImplicitKey(kind, legacy string, args []string) {
 }
 
 // Run spawns the upstream MCP server and proxies JSON-RPC streams bidirectionally.
+// The caller owns the client streams. After Run returns, close any still-open
+// client input to release a pending Read. Do not reuse it for a new session.
 func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer, clientErr io.Writer, upstreamCmd []string) error {
 	if len(upstreamCmd) == 0 {
 		return fmt.Errorf("upstream MCP command is required")
@@ -118,6 +120,8 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 		p.setImplicitKey("stdio", strings.Join(upstreamCmd, " "), upstreamCmd)
 	}
 
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var cmd *exec.Cmd
 	var cleanup func()
 	var postStart func(int) error
@@ -173,23 +177,34 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 		return nil
 	}
 
-	var wg sync.WaitGroup
-	wg.Add(2)
-	var reqErr, respErr error
-
+	// An inherited stdin can stay blocked after the child has already exited.
+	// Isolate that read from the policy and output goroutines. Closing the
+	// writer lets the request filter see EOF without closing the caller's fd.
+	requests, feed := io.Pipe()
+	defer requests.Close()
 	go func() {
-		defer wg.Done()
-		respErr = p.FilterServerResponses(upOut, writeClient)
+		_, readErr := io.Copy(feed, clientIn)
+		_ = feed.CloseWithError(readErr)
 	}()
 
+	requestDone := make(chan error, 1)
 	go func() {
-		defer wg.Done()
-		defer upIn.Close()
-		reqErr = p.FilterClientRequests(clientIn, upIn, writeClient)
+		err := p.FilterClientRequests(requests, upIn, writeClient)
+		_ = upIn.Close()
+		if err != nil {
+			cancel()
+		}
+		requestDone <- err
 	}()
 
-	// Drain both pipes completely before cmd.Wait() per Go os/exec StdoutPipe contract.
-	wg.Wait()
+	// Drain stdout before Wait. If the downstream writer fails, terminate the
+	// child as well, so an unread pipe cannot leave it waiting on output.
+	respErr := p.FilterServerResponses(upOut, writeClient)
+	if respErr != nil {
+		cancel()
+	}
+	_ = feed.Close()
+	reqErr := <-requestDone
 	waitErr := cmd.Wait()
 	if respErr != nil {
 		return respErr

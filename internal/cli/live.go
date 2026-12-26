@@ -113,17 +113,11 @@ func checkSession(client string, asJSON bool, input io.Reader, output, diagnosti
 		fmt.Fprintln(diagnostic, "requires an active enforcement policy")
 		return 2
 	}
-	initial, priorEntries, err := ledger.Summarize()
-	if err != nil || !initial.ChainValid {
+	initial, err := ledger.Checkpoint()
+	if err != nil {
 		fmt.Fprintln(diagnostic, "audit ledger unavailable or invalid")
 		return 2
 	}
-	count := len(priorEntries)
-	var tip string
-	if count != 0 {
-		tip = priorEntries[count-1].Hash
-	}
-	priorEntries = nil
 	dir := probe.NewDir()
 	if err := os.Mkdir(dir, 0700); err != nil {
 		fmt.Fprintln(diagnostic, err)
@@ -191,8 +185,8 @@ func checkSession(client string, asJSON bool, input io.Reader, output, diagnosti
 	currentEngine, _, err := loadRuntime("", "", "")
 	r.Stable = err == nil && after.ConfigPath == prior.ConfigPath && bytes.Equal(settings, current) &&
 		probe.Binding(p.Control, currentEngine.Config()) == control
-	summary, entries, err := ledger.Summarize()
-	r.Receipts = err == nil && summary.ChainValid && len(entries) > count && (count == 0 || entries[count-1].Hash == tip) && paired(entries[count:], p, control, blocked)
+	entries, err := ledger.ProbeEntriesSince(initial)
+	r.Receipts = err == nil && paired(entries, p, control, blocked)
 	r.Matched = finished && r.Stable && r.Receipts && r.ControlWritten && r.RestrictedAbsent
 	r.Cleaned = cleanup()
 	if asJSON {

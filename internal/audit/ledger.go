@@ -288,11 +288,8 @@ func (c *chainCheck) add(e Entry) {
 
 // Verify checks every record and reports the size of the verified prefix.
 func (l *Ledger) Verify() (int, error) {
-	var check chainCheck
-	if err := l.scan(check.add); err != nil {
-		return 0, err
-	}
-	return check.valid, check.err
+	cp, err := l.Checkpoint()
+	return cp.count, err
 }
 
 // VerifiedEntries reads a single snapshot for internal processing. It may

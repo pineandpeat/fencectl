@@ -59,7 +59,7 @@ var patterns = []secretPattern{
 		name: "secret-param",
 		// Match a literal as a whole, including escaped JSON quotation marks.
 		// Stop unquoted URL values at the next query field.
-		regex: regexp.MustCompile(`(?i)\b(?:[a-z][a-z0-9]*[_-])*(?:api[_-]?key|(?:access|auth|refresh)?[_-]?token|client[_-]?secret|secret[_-]?key|secret|password|passwd|pwd)\b["']?[ \t]*[:=][ \t]*(?:"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|[^\s"'&,;<>}]+)`),
+		regex: regexp.MustCompile(`(?i)\b(?:[a-z][a-z0-9]*[_-])*(?:api[_-]?key|(?:access|auth|refresh)?[_-]?token|client[_-]?secret|secret[_-]?key|secret|password|passwd|pwd)\b["']?[ \t]*[:=][ \t]*(?:"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|[^\s"'&,;<>]+)`),
 	},
 }
 

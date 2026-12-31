@@ -14,7 +14,7 @@ FLOORS = {
     "internal/clientfiles": 100, "internal/configlock": 92, "internal/diffgate": 95,
     "internal/fsutil": 70, "internal/hook": 98, "internal/mcpguard": 93,
     "internal/monitor": 98, "internal/policy": 95, "internal/probe": 80,
-    "internal/redact": 95, "internal/redteam": 90, "internal/sandbox": 85,
+    "internal/redact": 95, "internal/redteam": 90, "internal/review": 90, "internal/sandbox": 85,
     "internal/sarif": 95, "internal/scanner": 94, "internal/secretbroker": 92,
     "internal/state": 95, "internal/strictjson": 95, "internal/supplychain": 95,
 }

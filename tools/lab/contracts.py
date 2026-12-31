@@ -39,6 +39,47 @@ class Contracts(unittest.TestCase):
         self.assertIn('2/2 passed', self.call('policy','test','review.tests.yaml').stdout)
         self.assertFalse((self.project/'notes.txt').exists())
 
+    def test_review_never_grants_the_client_a_write(self):
+        policy = self.project / '.fencectl.yaml'
+        user = self.home / '.fencectl' / 'policy.yaml'
+        user.parent.mkdir()
+        user.write_text('review_edits: true\n')
+        policy.write_text('review_edits: false\nrole: coder\n')
+        target, draft = self.project / 'note.txt', self.project / 'draft.txt'
+        target.write_bytes(b'original private line\n')
+        draft.write_bytes(b'proposed private line\n')
+        args = ['--from', draft.name, target.name]
+        summary = self.call('review', '--json', *args)
+        self.assertEqual(json.loads(summary.stdout), {'removed': 1, 'added': 1, 'applied': False})
+        for p in (summary, self.call('review', *args),
+                  self.call('review', '--apply', *args, stdin='yes\n', want=11)):
+            for value in ('private line', target.name, draft.name):
+                self.assertNotIn(value, p.stdout + p.stderr)
+        self.call('review', '--apply', '--json', *args, want=2)
+        self.call('review', '--apply', '--yes', *args, want=2)
+        self.call('check', '--role', 'coder', 'fencectl review --apply --from draft.txt note.txt', want=10)
+        for client, event in (
+                ('claude', {'tool_name': 'Write', 'tool_input': {'file_path': target.name, 'content': MARKER}}),
+                ('pi', {'toolName': 'write', 'input': {'path': target.name, 'content': MARKER}}),
+                ('codex', {'tool_name': 'apply_patch', 'tool_input': {'command':
+                           '*** Begin Patch\n*** Add File: note.txt\n+' + MARKER + '\n*** End Patch\n'}})):
+            p = self.call('hook', client, stdin=json.dumps(event), want=2 if client == 'codex' else 0)
+            self.assertNotIn(MARKER, p.stdout + p.stderr)
+            entry = json.loads(self.call('audit', '--json', '--limit', '1').stdout)['recent'][0]
+            self.assertEqual((entry['action'], entry['disposition']), ('deny', 'block'))
+            self.assertIn('role/readonly-write-blocked', [f['rule_id'] for f in entry['findings']])
+        for content in ('x\u202ey', 'ghp_' + 'a' * 36, 'verify = ' + 'False'):
+            draft.write_bytes(content.encode())
+            p = self.call('review', '--json', *args, want=10)
+            self.assertNotIn(content, p.stdout + p.stderr)
+        draft.write_bytes(b'proposed private line\n')
+        for role in ('readonly', 'reviewer'):
+            policy.write_text('role: ' + role + '\n')
+            self.call('review', *args, want=10)
+        self.assertEqual(target.read_bytes(), b'original private line\n')
+        self.assertEqual(user.read_text(), 'review_edits: true\n')
+        self.call('verify')
+
     def test_documented_quick_start_and_rollback(self):
         self.call('version')
         self.call('scan','--json','.')

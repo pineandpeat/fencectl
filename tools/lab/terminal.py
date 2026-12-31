@@ -69,3 +69,7 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as home:
         verify(index,label=='consent')
         print('RESULT approval',label,'index and ledger matched')
     run(binary,'verify')
+    from review_approval import exercise
+    policy = root / '.fencectl.yaml'
+    policy.write_bytes(b'review_edits: true\n')
+    exercise(binary, root, env, ledger, policy, full=True)

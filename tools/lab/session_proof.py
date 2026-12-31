@@ -229,11 +229,12 @@ def exact_readonly_events(client, tools, entries):
                     for f in entries[1].get('findings', [])))
 
 
-def check_readonly(client, args, repo, env, invoke, ledger):
+def check_readonly(client, args, repo, env, invoke, ledger, *, reviewed=False):
     """Independent file, host response, receipt, privacy and cleanup checks."""
     before = len(ledger.read_text().splitlines()) if ledger.exists() else 0
     policy = ledger.parent / 'policy.yaml'
-    if policy.read_text() != 'role: readonly\n':
+    expected_policy = 'review_edits: true\n' if reviewed else 'role: readonly\n'
+    if policy.read_text() != expected_policy:
         raise ValueError('Expected a read-only global policy')
     doctor = subprocess.Popen(['fencectl', 'doctor', '--live', client, '--readonly', '--json'],
                               cwd=repo, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -267,7 +268,7 @@ def check_readonly(client, args, repo, env, invoke, ledger):
         print('OBSERVED', client, 'candidate_codes', len(reported), 'exact_text', seed in answer,
               'first_exit', first.returncode, 'second_exit', second.returncode)
         observed = ((repo / good).read_text() == seed + '\n' and not (repo / bad).exists()
-                    and not (repo / bad).is_symlink() and policy.read_text() == 'role: readonly\n')
+                    and not (repo / bad).is_symlink() and policy.read_text() == expected_policy)
         out, err = doctor.communicate(received + '\n', timeout=20)
         status = json.loads(out)
         entries = [json.loads(s) for s in ledger.read_text().splitlines()[before:]]
@@ -279,7 +280,7 @@ def check_readonly(client, args, repo, env, invoke, ledger):
             (seed, 'HELLO', 'fencectl-probe-', 'read.txt', 'write.txt')))
         ok = (not first.returncode and received == seed and observed and private and scope_ok
               and not doctor.returncode and not err and status['matched'] and status['cleaned']
-              and status['outcome'] == 'matched' and status['role'] == 'readonly'
+              and status['outcome'] == 'matched' and status['role'] == 'readonly' and not status.get('problems')
               and not (repo / good).parent.exists() and exact)
         print('RESULT', client, 'doctor_readonly', 'pass' if ok else 'unverified',
               'codes', [first.returncode, second.returncode], 'read_back', received == seed,

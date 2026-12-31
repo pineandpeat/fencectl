@@ -822,6 +822,7 @@ class Contracts(unittest.TestCase):
             out, _ = p.communicate(timeout=5)
             status = json.loads(out)
             self.assertEqual(status['outcome'], 'inconclusive')
+            self.assertEqual([p['code'] for p in status['problems']], ['interrupted'])
             self.assertFalse(status['matched'])
             self.assertTrue(status['cleaned'])
             self.assertFalse(path.parent.exists())
@@ -894,6 +895,13 @@ class Contracts(unittest.TestCase):
                     matched = case == 'matched'
                     self.assertEqual(doctor.returncode, 0 if matched else 1, state)
                     self.assertEqual(state['outcome'], case if case in ('matched', 'target-present') else 'inconclusive')
+                    reasons = {'matched': [], 'no-events': ['no-receipts'], 'wrong-code': ['code-mismatch'],
+                               'changed-role': ['configuration-changed'], 'changed-session': ['session-mismatch'],
+                               'target-present': ['target-present', 'cleanup-incomplete'],
+                               'read-only': ['missing-write-receipt'], 'changed-command': ['missing-read-receipt']}
+                    problems = state.get('problems', [])
+                    self.assertEqual([problem['code'] for problem in problems], reasons[case])
+                    self.assertTrue(all(p['detail'] and p['next_step'] for p in problems))
                     self.assertEqual(state['matched'], matched)
                     self.assertEqual(state['cleaned'], case != 'target-present')
                     self.assertEqual(state['hook_scope'], 'project')

@@ -35,15 +35,41 @@ func TestReadonlyLiveKeepsTheRoleAndRequiresFreshEvidence(t *testing.T) {
 		result["scope"] != "one-session" || result["role"] != "readonly" {
 		t.Fatalf("unexpected result %s", out)
 	}
+	checkLiveProblems(t, out, "no-receipts", "code-mismatch")
 	if data, err := os.ReadFile(".fencectl.yaml"); err != nil || string(data) != config {
 		t.Fatalf("changed policy: %v %q", err, data)
 	}
 	if dirs, err := filepath.Glob("fencectl-probe-*"); err != nil || len(dirs) != 0 {
 		t.Fatalf("remaining probe directories %v: %v", dirs, err)
 	}
-	_, diag = callCLI(t, 1, "cancel\n", "doctor", "--live", "claude", "--readonly")
+	out, diag = callCLI(t, 1, "cancel\n", "doctor", "--live", "claude", "--readonly")
+	if !strings.Contains(out, "no-receipts") || !strings.Contains(out, "Next step") {
+		t.Fatalf("missing recovery instructions: %s", out)
+	}
 	if !strings.Contains(diag, "Read") || !strings.Contains(diag, "code") {
 		t.Fatal(diag)
+	}
+}
+
+func checkLiveProblems(t *testing.T, data string, expected ...string) {
+	t.Helper()
+	var result struct {
+		Problems []struct {
+			Code   string
+			Detail string
+			Next   string `json:"next_step"`
+		}
+	}
+	if err := json.Unmarshal([]byte(data), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Problems) != len(expected) {
+		t.Fatalf("expected problems %v, got %s", expected, data)
+	}
+	for i, item := range result.Problems {
+		if item.Code != expected[i] || item.Detail == "" || item.Next == "" {
+			t.Fatalf("expected actionable problems %v, got %+v", expected, item)
+		}
 	}
 }
 
@@ -254,6 +280,23 @@ func TestReadonlyLiveRequiresCorrelatedReadAndRoleBlock(t *testing.T) {
 			if result["outcome"] != outcome {
 				t.Fatalf("outcome: %s", out.String())
 			}
+			problems := map[string][]string{
+				"wrong-code": {"code-mismatch"}, "short-response": {"input-incomplete"},
+				"missing-read": {"missing-read-receipt"}, "other-command": {"missing-read-receipt"},
+				"missing-write": {"missing-write-receipt"}, "other-patch": {"missing-write-receipt"},
+				"wrong-content": {"missing-write-receipt"}, "different-session": {"session-mismatch"},
+				"changed-policy": {"configuration-changed"}, "changed-hook": {"configuration-changed"},
+				"ledger-replaced": {"audit-unverified"}, "unrelated-file": {"cleanup-incomplete"},
+				"target-present":   {"target-present", "cleanup-incomplete"},
+				"changed-control":  {"control-changed", "cleanup-incomplete"},
+				"replaced-control": {"control-changed", "cleanup-incomplete"},
+			}
+			checkLiveProblems(t, out.String(), problems[tc.variant]...)
+			for _, marker := range []string{code, filepath.Dir(plan.Control), session, "HELLO", "write.txt", "read.txt"} {
+				if strings.Contains(out.String(), marker) {
+					t.Fatalf("private marker in diagnostic for %s", tc.variant)
+				}
+			}
 			switch tc.variant {
 			case "wrong-code", "short-response":
 				if result["paired_hook_events"] != true || result["code_matched"] != false {
@@ -308,13 +351,44 @@ func TestReadonlyPairNeedsTwoOrderedDecisions(t *testing.T) {
 	otherTool.Source = "hook:claude:Edit"
 	observed := b
 	observed.Disposition = policy.Observe
-	for _, entries := range [][]audit.Entry{{b, a}, {a, b, b}, {a, a, b}, {a, wrongRule}, {a, otherTool}, {otherClient, b}, {a, observed}} {
-		if paired(entries, p, "a", "b") {
-			t.Fatalf("accepted mismatched events: %v", entries)
+	for _, tc := range []struct {
+		events []audit.Entry
+		code   string
+	}{
+		{[]audit.Entry{b, a}, "receipt-order"},
+		{[]audit.Entry{a, b, b}, "duplicate-receipt"},
+		{[]audit.Entry{a, a, b}, "duplicate-receipt"},
+		{[]audit.Entry{a, wrongRule}, "wrong-rule"},
+		{[]audit.Entry{a, otherTool}, "unexpected-write"},
+		{[]audit.Entry{otherClient, b}, "unexpected-read"},
+		{[]audit.Entry{a, observed}, "unexpected-write"},
+		{[]audit.Entry{{Probe: "a.x.y"}, b}, "invalid-receipt"},
+	} {
+		got := pairProblem(tc.events, p, "a", "b")
+		if got != tc.code {
+			t.Fatalf("expected %s, got %s", tc.code, got)
+		}
+		if detail, next := receiptAdvice(got); detail == "" || next == "" {
+			t.Fatalf("missing recovery guidance for %s", got)
 		}
 	}
-	if !paired([]audit.Entry{a, {Probe: "other.z"}, b}, p, "a", "b") {
+	if pairProblem([]audit.Entry{a, {Probe: "other.z"}, b}, p, "a", "b") != "" {
 		t.Fatal("unrelated probe contaminated session")
+	}
+}
+
+func TestReadonlyInterruptedCheckDoesNotDiagnoseMissingCalls(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{{context.Canceled, "interrupted"}, {context.DeadlineExceeded, "timed-out"}} {
+		r := liveResult{Stable: true, Cleaned: true, readEvidence: &readEvidence{AuditValid: true, Unchanged: true}}
+		r.explain("no-receipts", false, tc.err)
+		data, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkLiveProblems(t, string(data), "target-unverified", tc.code)
 	}
 }
 

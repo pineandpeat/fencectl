@@ -169,11 +169,11 @@ func TestPairingRejectsMixedOrReorderedEvents(t *testing.T) {
 	observed := a
 	observed.Disposition = ""
 	for _, entries := range [][]audit.Entry{{a}, {b}, {b, a}, {a, other}, {a, wrong}, {blank, b}, {observed, b}, {a, b, a}} {
-		if paired(entries, p, "a", "b") {
+		if pairProblem(entries, p, "a", "b") == "" {
 			t.Fatalf("accepted unmatched events %+v", entries)
 		}
 	}
-	if !paired([]audit.Entry{{Source: "check"}, a, b}, p, "a", "b") {
+	if pairProblem([]audit.Entry{{Source: "check"}, a, b}, p, "a", "b") != "" {
 		t.Fatal("unrelated entry broke a valid pair")
 	}
 }

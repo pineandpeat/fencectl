@@ -99,3 +99,42 @@ func TestDoctorOnlySuggestsFeasibleChecks(t *testing.T) {
 	}
 	callCLI(t, 2, "", "doctor", "--config", "example.yaml")
 }
+
+func TestDoctorExplainsUnavailableLiveChecks(t *testing.T) {
+	fixture(t)
+	probe := func(want string) {
+		t.Helper()
+		out, _ := callCLI(t, 0, "", "doctor", "--json")
+		var rows []struct {
+			ID      string
+			Blocked string `json:"live_unavailable"`
+			Command string `json:"live_check"`
+		}
+		if err := json.Unmarshal([]byte(out), &rows); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if row.ID == "claude" && (!strings.Contains(row.Blocked, want) || row.Command != "") {
+				t.Fatalf("want %s, got %+v", want, row)
+			}
+		}
+		out, _ = callCLI(t, 0, "", "doctor")
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing reason %q in text inventory", want)
+		}
+		_, diag := callCLI(t, 2, "", "doctor", "--live", "claude", "--readonly")
+		if !strings.Contains(diag, want) {
+			t.Fatalf("missing reason %q in %s", want, diag)
+		}
+	}
+	writeFixture(t, ".fencectl.yaml", "role: readonly\n")
+	callCLI(t, 0, "", "install", "claude", "--shadow")
+	probe("shadow hook")
+	callCLI(t, 0, "", "install", "claude", "--global")
+	probe("both project and global")
+	callCLI(t, 0, "", "uninstall", "claude")
+	writeFixture(t, ".fencectl.yaml", "role: readonly\ndefault_action: deny\n")
+	probe("test read")
+	writeFixture(t, policy.DefaultGlobalPolicyPath(), "role: readonly\nmode: shadow\n")
+	probe("shadow policy")
+}

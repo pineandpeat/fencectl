@@ -222,6 +222,8 @@ func runDoctor(args []string) int {
 	for _, info := range infos {
 		if info.LiveCheck != "" {
 			fmt.Printf("After reviewing the %s hook, run at the project root: %s\n", info.Name, info.LiveCheck)
+		} else if info.LiveUnavailable != "" {
+			fmt.Printf("%s live check unavailable. %s\n", info.Name, info.LiveUnavailable)
 		}
 	}
 	fmt.Println("Use --verify for protocol examples only, or --deep to inspect selected user settings.")

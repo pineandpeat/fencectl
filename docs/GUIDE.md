@@ -79,6 +79,17 @@ This check requires a development build after v1.4.0. Keep the same build on the
 
 With `--json`, read the plan from stderr and the final result from stdout. If project settings would weaken the user policy, each snapshot lists the ignored field names in `policy_warnings`. The result includes the tools, hook scope, role, individual checks and `outcome` (`matched`, `inconclusive` or `target-present`). Keep the plan local. The ledger omits command text for matched receipts, the exact read-only Codex read and the [lab’s exact patch wrapper](../tools/lab/session_proof.py), even with opt-in replay. Other commands and client transcripts can still retain test data. A match applies only to these two requests in this session. Repeat after changing the policy, hook or client. [Limits of local evidence](THREAT_MODEL.md) still apply.
 
+If a configured client cannot run the suggested check, look for `live_unavailable` in its inventory row. After a failed read-only check, each item in `problems` contains a stable `code`, a short `detail` and a `next_step`. A successful check omits this list. Always check the exit status. A setup failure (exit 2) can occur before a plan exists.
+
+| Observation | How to recover |
+| --- | --- |
+| `no-receipts`, `missing-read-receipt`, `missing-write-receipt` | Review trust, the exact tool and the requested operation. A missing receipt cannot distinguish a native refusal from an omitted or different call. |
+| `session-mismatch`, `duplicate-receipt`, `receipt-order`, `invalid-receipt` | Check for duplicate hooks and use one fresh session. Make each request once in the order shown. |
+| `unexpected-read`, `unexpected-write`, `wrong-rule` | Inspect the client decision and effective policy. Keep stricter restrictions in place. |
+| `code-mismatch`, `input-incomplete`, `interrupted`, `timed-out` | Start a new check. Return the new code from the client's reply. |
+| `configuration-changed`, `audit-unverified` | Run `fencectl doctor` or `fencectl verify` and inspect the settings or history before trying again. |
+| `control-changed`, `target-present`, `target-unverified`, `cleanup-incomplete` | Stop and inspect the disposable directory from the plan. Preserve unexpected files. |
+
 ### Optional Claude Code plugin
 
 For a plugin-managed installation, first [install the CLI](../README.md#install-the-cli). Skip the direct Claude hook for the same scope to avoid duplicate decisions. Inspect the [marketplace manifest](../.claude-plugin/marketplace.json) and the [hook](../plugins/fencectl-guard/hooks/hooks.json) before installing.

@@ -29,6 +29,14 @@ Use `--shadow` only for observation. In particular, changing an agent installati
 
 During installation fencectl validates planned edits, preserves unrelated JSON settings, checks for edits before replacement and attempts rollback on ordinary errors. It rewrites JSON formatting. The Git integration keeps a separate pre-commit backup when chaining an existing hook. It refuses a custom hooks path and shared worktree layouts. This mechanism cannot guarantee atomicity across several files during power loss, kernel failure or hostile concurrent edits. Back up settings and inspect the preview before switching scope.
 
+## Operator-reviewed replacement
+
+The [single-file review](GUIDE.md#review-one-replacement) separates the agent's read-only decisions from a local operator action. `review_edits` adds a restriction at either policy scope. The underlying role, workspace and protected paths still apply. A shadow policy and disabled read-only role rules are incompatible with the setting. Explicitly installed shadow hooks remain observational. Neither the CLI nor a successful session check mediates all commands, alternate working directories, unregistered tools or other processes.
+
+Trust the local user, project root, policy and audit locations, and the terminal used for confirmation. A fresh phrase protects against accidental input, pipes and replay. A program controlling the terminal or the same account can still act as the operator. The preview can contain sensitive information that a detector misses. Shell history, terminal recording, draft files and client transcripts are outside the ledger's privacy controls.
+
+The operator command compares file identity, bytes, timestamps, modes, parent directories and effective policy. It stages a private temporary file in the destination directory and serializes replacements using the same local ledger lock. Checks cannot exclude a hostile concurrent change between the last comparison and the rename. Replacement creates a new file with the prior permission bits. Do not rely on preservation of ACLs, ownership, extended attributes or alternate streams. A crash, power loss or storage failure can leave a temporary file or a missing result record. Keep a separate backup and inspect the worktree before recovery.
+
 ## Platform controls
 
 | Backend | Boundary exercised | What to check before relying on it |

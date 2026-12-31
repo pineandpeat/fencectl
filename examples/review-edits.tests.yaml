@@ -1,0 +1,17 @@
+tests:
+  - name: inspect a document
+    tool: Read
+    args:
+      file_path: notes.txt
+    expect: allow
+  - name: keep client writes blocked
+    tool: Write
+    args:
+      file_path: notes.txt
+      content: draft
+    expect: deny
+    expect_rule: role/readonly-write-blocked
+  - name: keep the operator step outside the agent
+    command: fencectl review --apply --from draft.txt notes.txt
+    expect: deny
+    expect_rule: role/readonly-write-blocked

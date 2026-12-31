@@ -97,6 +97,7 @@ def check_documented_examples(run):
                 'fencectl check --role readonly "touch notes.md"']
     help_text = run('help')
     assert 'doctor --live <claude|codex|pi> --readonly [--json]' in help_text
+    assert 'review [--json | --apply] --from draft target' in help_text
     go_doc = Path('cmd/fencectl/doc.go').read_text()
     for command in commands:
         assert command in help_text and command in go_doc,command
@@ -115,6 +116,7 @@ def check_documented_examples(run):
         assert '\n'.join(commands)+'\n' in blocks and 'assets/readonly.svg' in source,filename
         assert 'fencectl doctor --live claude\n' in blocks,filename
         assert '`fencectl doctor --live claude --readonly`' in source,filename
+        assert '`fencectl review --from draft.txt notes.txt`' in source,filename
     figure = Path('docs/assets/readonly.svg').read_text()
     for token in ('git status','touch notes.md','role/readonly-write-blocked','exit 0','exit 10'):
         assert token in figure,token
@@ -135,6 +137,10 @@ def check_documented_examples(run):
     suite = Path('examples/readonly.tests.yaml').resolve()
     run('policy','validate','--config',str(example))
     assert '2/2 passed' in run('policy','test','--config',str(example),str(suite))
+    review = Path('examples/review-edits.yaml').resolve()
+    tests = Path('examples/review-edits.tests.yaml').resolve()
+    run('policy', 'validate', '--config', str(review))
+    assert '3/3 passed' in run('policy', 'test', '--config', str(review), str(tests))
     print('RESULT read-only policy, CLI help, figure, pinned workflow and three introductions agree')
 
 
@@ -184,6 +190,12 @@ def quick_start(binary):
             assert sample and sample[1]==Path('examples/readonly.yaml').read_text(),path
             (project/'.fencectl.yaml').write_text(sample[1])
             run('policy','validate')
+        (project/'.fencectl.yaml').write_bytes(Path('examples/review-edits.yaml').read_bytes())
+        (project/'notes.txt').write_bytes(b'original\n')
+        (project/'draft.txt').write_bytes(b'proposal\n')
+        preview = json.loads(run('review', '--json', '--from', 'draft.txt', 'notes.txt'))
+        assert preview == {'removed': 1, 'added': 1, 'applied': False}
+        assert (project/'notes.txt').read_bytes() == b'original\n'
         print('RESULT preview, scope, restoration, init and three documented policies validated')
 
 

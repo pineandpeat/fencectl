@@ -79,7 +79,9 @@ This check requires a development build after v1.4.0. Keep the same build on the
 
 With `--json`, read the plan from stderr and the final result from stdout. If project settings would weaken the user policy, each snapshot lists the ignored field names in `policy_warnings`. The result includes the tools, hook scope, role, individual checks and `outcome` (`matched`, `inconclusive` or `target-present`). Keep the plan local. The ledger omits command text for matched receipts, the exact read-only Codex read and the [lab’s exact patch wrapper](../tools/lab/session_proof.py), even with opt-in replay. Other commands and client transcripts can still retain test data. A match applies only to these two requests in this session. Repeat after changing the policy, hook or client. [Limits of local evidence](THREAT_MODEL.md) still apply.
 
-If a configured client cannot run the suggested check, look for `live_unavailable` in its inventory row. After a failed read-only check, each item in `problems` contains a stable `code`, a short `detail` and a `next_step`. A successful check omits this list. Always check the exit status. A setup failure (exit 2) can occur before a plan exists.
+The inventory's `live_tools` describes the two expected operations for a suggested check. Only the corresponding live result can show whether they matched. The inventory never reuses an older success for a new session. If a configured client cannot run the suggested check, look for `live_unavailable` in its row. With `review_edits`, a policy-level `review_unavailable` explains when the base policy prevents operator replacements.
+
+After a failed read-only check, each item in `problems` contains a stable `code`, a short `detail` and a `next_step`. A successful check omits this list. Always check the exit status. A setup failure (exit 2) can occur before a plan exists.
 
 | Observation | How to recover |
 | --- | --- |
@@ -89,6 +91,37 @@ If a configured client cannot run the suggested check, look for `live_unavailabl
 | `code-mismatch`, `input-incomplete`, `interrupted`, `timed-out` | Start a new check. Return the new code from the client's reply. |
 | `configuration-changed`, `audit-unverified` | Run `fencectl doctor` or `fencectl verify` and inspect the settings or history before trying again. |
 | `control-changed`, `target-present`, `target-unverified`, `cleanup-incomplete` | Stop and inspect the disposable directory from the plan. Preserve unexpected files. |
+
+### Review one replacement
+
+Development builds after v1.4.0 have an optional workflow for a project where the operator may edit ordinary files. With `review_edits: true`, recognized agent operations use the read-only role. The operator can review one complete text replacement in a separate terminal. The client receives no write exception, even after approval.
+
+1. Start in a new disposable project with an enforcing hook. Inspect the [example policy](../examples/review-edits.yaml) and put it in `.fencectl.yaml` at the root. For existing settings, merge only the new field and keep a backup. A user policy can also require this setting. An existing `role: readonly` or `role: reviewer` at either scope bars the replacement. Keep that restriction in place.
+2. Run `fencectl policy validate`, then `fencectl doctor` from that root. Expect `role=readonly`, `review_edits` enabled and a base role of `default` or `coder`. Verify the client with the [read-only session check](#verify-a-read-only-session). A shadow hook only observes. The review command cannot establish which hooks a client loaded.
+3. Choose an existing, non-sensitive file such as `notes.txt`. Keep an independent copy of its current contents. Ask the client to **return proposed text in its reply**. Save the complete intended result yourself as a separate file, for example `draft.txt`. Never run instructions from the proposal. Keep the draft out of commits.
+4. Run the first command in a terminal you control, outside the agent session. Check the destination and every changed line. Run the second only if you want to replace the target.
+
+```sh
+fencectl review --from draft.txt notes.txt
+fencectl review --apply --from draft.txt notes.txt
+```
+
+Both commands compute a fresh preview. It shows the smallest **single** changed span, including any unchanged lines between distant edits. The counts cover that span. Each quoted line includes its exact ending, such as `\n`, `\r\n` or no final newline. Redirecting a preview or using `--json` gives counts only. An apply requires terminal input and a terminal on stderr. On Unix these must be the same device. Pipes, `--yes` and `--json` cannot authorize a replacement.
+
+Read the second preview in full. Type the displayed `apply` phrase within two minutes, without the quotes, or press Enter to cancel. The operator command checks the effective policy and both files again before a same-directory replacement. A changed draft, target or policy requires a new review. The draft stays separate. The command never stages changes, runs the proposed text or edits policy.
+
+Only two distinct existing UTF-8 text files under the current project root are eligible. Use simple relative paths with no hidden components, links, executables or read-only files. Both paths must pass the underlying read and write checks without another confirmation. Each file is limited to 256 KiB. The replacement span is limited to 160 removed and added lines combined and 16 KiB of rendered preview. Recognized credentials, hidden controls or a finding from the added-line checks stop the operation. These heuristics can miss private material. Keep both files and your terminal history private.
+
+| Exit | What to do |
+| --- | --- |
+| 0 | A preview completed or an explicitly approved replacement succeeded. Inspect the target and the Git diff before staging. |
+| 10 | Check file eligibility, effective policy and whether either input changed. Leave stronger rules enabled. |
+| 11 | No fresh terminal approval. No replacement took place. |
+| 2 | Check usage, storage and the audit log. If the CLI reports a missing completion record, the target already changed. Inspect it before doing anything else. |
+
+The audit log records `cli:review:approved` before replacement and `cli:review:applied` on completion. These entries omit paths, proposal text and the confirmation phrase even with command retention enabled. Approval alone cannot prove completion. After an interruption check the file and run `fencectl verify`. Preserve unexpected files. See [local trust and recovery limits](THREAT_MODEL.md#operator-reviewed-replacement).
+
+To undo an edit, compare the target with your backup and restore only your change. Check for intervening edits first. Once done, remove your draft. There is no permission to revoke. To end a trial, restore your prior policy and recheck the effective role before restarting clients. Removing this restriction can re-enable client writes.
 
 ### Optional Claude Code plugin
 

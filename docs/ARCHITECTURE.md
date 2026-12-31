@@ -17,6 +17,7 @@ If a hook test reports a denial but a file still appears, follow the event from 
 | Entry | Where to look | Boundary |
 | --- | --- | --- |
 | `scan` | [Scanner](../internal/scanner) | Selected settings, coverage and skipped inputs |
+| `review` | [Terminal](../internal/cli/review.go), [file snapshots and replacement](../internal/review), [role checks](../internal/policy/roles.go) | One operator-confirmed replacement under the base policy. Client calls still use the read-only role. |
 | `diff-gate` and `lock` | [Diff](../internal/diffgate), [configuration lock](../internal/configlock), [SARIF](../internal/sarif) | Staged content or selected revisions |
 | `mcp-proxy` | [stdio](../internal/mcpguard/proxy.go) and [HTTP](../internal/mcpguard/http_proxy.go) | A single configured connection |
 | `exec` and `sandbox` | [CLI](../internal/cli/cmd_guard.go) and [OS backends](../internal/sandbox) | A process this CLI launches |

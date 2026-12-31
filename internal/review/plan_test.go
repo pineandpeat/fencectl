@@ -69,9 +69,16 @@ func TestOneApprovalOneReplacement(t *testing.T) {
 	if err := os.Chmod(target, 0640); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.Stat(target)
+	// Windows can resolve a path-based Stat's identity lazily on SameFile.
+	// Capture the original ID from an open handle before replacing its name.
+	original, err := os.Open(target)
 	if err != nil {
 		t.Fatal(err)
+	}
+	before, err := original.Stat()
+	closeErr := original.Close()
+	if err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
 	}
 	p := prepare(t)
 	if s := p.Summary(); s != (Summary{Removed: 1, Added: 1}) || !strings.Contains(p.Preview(), "- 2 \"before\\n\"\n+ 2 \"after\\n\"\n") || strings.Contains(p.Preview(), "footer") {
@@ -93,8 +100,15 @@ func TestOneApprovalOneReplacement(t *testing.T) {
 	assertText(t, target, newText)
 	assertText(t, draft, newText)
 	assertText(t, project, base)
-	if after, err := os.Stat(target); err != nil || before.Mode() != after.Mode() || os.SameFile(before, after) {
-		t.Fatal("expected replacement with same permissions")
+	after, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Mode() != after.Mode() {
+		t.Fatalf("expected permissions %v, got %v", before.Mode(), after.Mode())
+	}
+	if os.SameFile(before, after) {
+		t.Fatal("the original file was overwritten in place")
 	}
 	if p.Apply(func(string) bool { return true }) != ErrStale {
 		t.Fatal("replayed a prior approval")

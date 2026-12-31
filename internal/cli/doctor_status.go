@@ -14,15 +14,23 @@ type doctorRow struct {
 	agents.AgentInfo
 	Policy          *doctorPolicy `json:"policy,omitempty"`
 	LiveCheck       string        `json:"live_check,omitempty"`
+	LiveTools       *doctorTools  `json:"live_tools,omitempty"`
 	LiveUnavailable string        `json:"live_unavailable,omitempty"`
 }
 
+// Expected tools only. A later live result is scoped to that one session.
+type doctorTools struct {
+	Control    string `json:"control"`
+	Restricted string `json:"restricted"`
+}
+
 type doctorPolicy struct {
-	Role        string `json:"role"`
-	Profile     string `json:"profile"`
-	Mode        string `json:"mode"`
-	ReviewEdits bool   `json:"review_edits,omitempty"`
-	BaseRole    string `json:"base_role,omitempty"`
+	Role              string `json:"role"`
+	Profile           string `json:"profile"`
+	Mode              string `json:"mode"`
+	ReviewEdits       bool   `json:"review_edits,omitempty"`
+	BaseRole          string `json:"base_role,omitempty"`
+	ReviewUnavailable string `json:"review_unavailable,omitempty"`
 }
 
 func inventory(home, dir string) ([]doctorRow, *doctorPolicy) {
@@ -36,6 +44,9 @@ func inventory(home, dir string) ([]doctorRow, *doctorPolicy) {
 			effective.BaseRole = cfg.Role
 			if effective.BaseRole == "" {
 				effective.BaseRole = "default"
+			}
+			if !cfg.OperatorReviewEnabled() {
+				effective.ReviewUnavailable = "Operator replacement unavailable under the base role or default action. Keep the stricter policy in place."
 			}
 		}
 		if effective.Role == "" {
@@ -62,8 +73,10 @@ func inventory(home, dir string) ([]doctorRow, *doctorPolicy) {
 			}
 			if supported && row.LiveUnavailable == "" {
 				row.LiveCheck = fmt.Sprintf("fencectl doctor --live %s", info.ID)
+				row.LiveTools = &doctorTools{Control: plan.Tool, Restricted: plan.Tool}
 				if readonly {
 					row.LiveCheck += " --readonly"
+					row.LiveTools.Control = plan.ControlTool
 				}
 			}
 		}

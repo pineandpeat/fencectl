@@ -138,3 +138,45 @@ func TestDoctorExplainsUnavailableLiveChecks(t *testing.T) {
 	writeFixture(t, policy.DefaultGlobalPolicyPath(), "role: readonly\nmode: shadow\n")
 	probe("shadow policy")
 }
+
+func TestDoctorBoundsReviewAndLiveEvidence(t *testing.T) {
+	fixture(t)
+	for _, client := range []string{"claude", "codex", "pi", "cursor"} {
+		callCLI(t, 0, "", "install", client)
+	}
+	writeFixture(t, policy.DefaultGlobalPolicyPath(), "role: readonly\n")
+	writeFixture(t, ".fencectl.yaml", "review_edits: true\n")
+	out, _ := callCLI(t, 0, "", "doctor", "--json")
+	var rows []struct {
+		ID                  string
+		Verified, Protected bool
+		Policy              struct {
+			Blocked string `json:"review_unavailable"`
+		}
+		Tools struct{ Control, Restricted string } `json:"live_tools"`
+	}
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][2]string{"claude": {"Read", "Write"}, "codex": {"Bash", "apply_patch"}, "pi": {"read", "write"}}
+	for _, row := range rows {
+		pair, ok := want[row.ID]
+		if row.Verified || row.Protected || pair != [2]string{row.Tools.Control, row.Tools.Restricted} || (ok && row.Policy.Blocked == "") {
+			t.Errorf("unexpected static claim or scope for %s", row.ID)
+		}
+	}
+	out, _ = callCLI(t, 0, "", "doctor")
+	if !strings.Contains(out, "Operator replacement unavailable") || !strings.Contains(out, "Bash then apply_patch") {
+		t.Fatal("missing base-policy or probe scope detail")
+	}
+	writeFixture(t, policy.DefaultGlobalPolicyPath(), "profile: strict\n")
+	out, _ = callCLI(t, 0, "", "doctor", "--json")
+	if strings.Contains(out, "review_unavailable") {
+		t.Fatal("strict profile alone need not block ordinary files")
+	}
+	writeFixture(t, ".fencectl.yaml", "role: coder\n")
+	out, _ = callCLI(t, 0, "", "doctor")
+	if !strings.Contains(out, "apply_patch then apply_patch") {
+		t.Fatal("two-write probe described as a read")
+	}
+}

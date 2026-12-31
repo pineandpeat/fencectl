@@ -91,12 +91,18 @@ func (c *Config) AgentRole() string {
 	return c.Role
 }
 
+// OperatorReviewEnabled checks the effective mode and underlying policy.
+// File eligibility and fresh terminal approval are separate requirements.
+func (c *Config) OperatorReviewEnabled() bool {
+	return c.ReviewEdits && !c.IsShadow() && c.DefaultAction == ActionAllow &&
+		(c.Role == "" || c.Role == "coder")
+}
+
 // ReviewEligible only admits ordinary inputs to the operator preview.
 // Both files must pass the underlying read and write checks. Do not grant
 // exceptions for disabled checks, confirm findings or read-only base roles.
 func (e *Engine) ReviewEligible(path string) bool {
-	if !e.cfg.ReviewEdits || e.cfg.IsShadow() || e.cfg.DefaultAction != ActionAllow ||
-		(e.cfg.Role != "" && e.cfg.Role != "coder") {
+	if !e.cfg.OperatorReviewEnabled() {
 		return false
 	}
 	args := map[string]any{"file_path": path}

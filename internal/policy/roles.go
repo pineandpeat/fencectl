@@ -82,8 +82,38 @@ func stricterRole(a, b string) string {
 	return strings.ToLower(strings.TrimSpace(a))
 }
 
+// AgentRole includes the read-only restriction added by review_edits.
+// Keep the underlying user and project role intact for operator checks.
+func (c *Config) AgentRole() string {
+	if c.ReviewEdits {
+		return "readonly"
+	}
+	return c.Role
+}
+
+// ReviewEligible only admits ordinary inputs to the operator preview.
+// Both files must pass the underlying read and write checks. Do not grant
+// exceptions for disabled checks, confirm findings or read-only base roles.
+func (e *Engine) ReviewEligible(path string) bool {
+	if !e.cfg.ReviewEdits || e.cfg.IsShadow() || e.cfg.DefaultAction != ActionAllow ||
+		(e.cfg.Role != "" && e.cfg.Role != "coder") {
+		return false
+	}
+	args := map[string]any{"file_path": path}
+	return len(e.evaluateToolArgs("Read", args, false)) == 0 &&
+		len(e.evaluateToolArgs("Write", args, false)) == 0
+}
+
 func (e *Engine) evaluateRoleCommand(a *ast.Analysis) []Finding {
-	role := strings.ToLower(strings.TrimSpace(e.cfg.Role))
+	out := roleCommand(e.cfg.AgentRole(), a)
+	// Keep the coder role's publish checks in addition to read-only checks.
+	if e.cfg.ReviewEdits && e.cfg.Role == "coder" {
+		out = append(out, roleCommand("coder", a)...)
+	}
+	return out
+}
+
+func roleCommand(role string, a *ast.Analysis) []Finding {
 	if role == "" {
 		return nil
 	}
@@ -170,7 +200,7 @@ func (e *Engine) evaluateRoleCommand(a *ast.Analysis) []Finding {
 }
 
 func (e *Engine) evaluateRoleToolCall(toolName string) []Finding {
-	role := strings.ToLower(strings.TrimSpace(e.cfg.Role))
+	role := e.cfg.AgentRole()
 	if role == "" {
 		return nil
 	}
@@ -225,6 +255,13 @@ func isRoleMutatingCommand(cmd ast.Command) bool {
 	if cmd.Name == "git" {
 		sub, _ := extractGitSubcommand(cmd.Args)
 		return roleMutatingGitSubs[sub]
+	}
+	if (strings.EqualFold(cmd.Name, "fencectl") || strings.EqualFold(cmd.Name, "fencectl.exe")) && len(cmd.Args) > 0 && cmd.Args[0] == "review" {
+		for _, arg := range cmd.Args[1:] {
+			if key, _, _ := strings.Cut(arg, "="); key == "-apply" || key == "--apply" {
+				return true
+			}
+		}
 	}
 	pos := cmd.PositionalArgs()
 	if len(pos) > 0 {

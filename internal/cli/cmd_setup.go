@@ -198,6 +198,9 @@ func runDoctor(args []string) int {
 	fmt.Println("fencectl Doctor — local configuration inventory")
 	if effective != nil {
 		fmt.Printf("  Effective policy: role=%s profile=%s mode=%s (runtime unverified)\n", effective.Role, effective.Profile, effective.Mode)
+		if effective.ReviewEdits {
+			fmt.Printf("  review_edits enabled (base role=%s). Operator changes still require policy checks and terminal approval.\n", effective.BaseRole)
+		}
 	}
 	fmt.Printf("  %-24s %-9s %-14s %-15s %s\n", "AGENT", "ON PATH", "HOOK STATUS", "TRUST", "ACTION / DETAIL")
 	for _, info := range infos {

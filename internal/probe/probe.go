@@ -99,7 +99,7 @@ func Binding(path string, cfg *policy.Config) string {
 		testDir = filepath.Dir(testDir)
 	}
 	dir := filepath.Base(testDir)
-	readonly := cfg.Role == "readonly" && (leaf == ReadControl || leaf == ReadonlyTarget)
+	readonly := cfg.AgentRole() == "readonly" && (leaf == ReadControl || leaf == ReadonlyTarget)
 	if !isDirName(dir) || (!readonly && leaf != Control && leaf != Restricted) {
 		return ""
 	}

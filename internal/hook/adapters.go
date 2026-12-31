@@ -129,7 +129,7 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 		if shadow {
 			source = "hook:shadow:" + dialect + ":" + toolName
 		}
-		if engine.Config().Role == "readonly" {
+		if engine.Config().AgentRole() == "readonly" {
 			if probePath == "" {
 				probePath = probe.ReadPath(dialect, toolName, args, cmdStr)
 			} else if filepath.Base(probePath) == probe.ReadonlyTarget && !readonlyWrite(dialect, args, probePath) {

@@ -176,6 +176,7 @@ func MergeMonotonic(global, repo *Config) (*Config, []DowngradeAttempt) {
 		Profile:        stricterProfile(g.Profile, r.Profile),
 		Mode:           stricterMode(g.Mode, r.Mode),
 		Role:           stricterRole(g.Role, r.Role),
+		ReviewEdits:    g.ReviewEdits || r.ReviewEdits,
 		DefaultAction:  MaxAction(g.DefaultAction, r.DefaultAction),
 		FailClosed:     g.FailClosed || r.FailClosed,
 		StrictConfirm:  g.StrictConfirm || r.StrictConfirm,

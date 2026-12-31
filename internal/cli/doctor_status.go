@@ -18,9 +18,11 @@ type doctorRow struct {
 }
 
 type doctorPolicy struct {
-	Role    string `json:"role"`
-	Profile string `json:"profile"`
-	Mode    string `json:"mode"`
+	Role        string `json:"role"`
+	Profile     string `json:"profile"`
+	Mode        string `json:"mode"`
+	ReviewEdits bool   `json:"review_edits,omitempty"`
+	BaseRole    string `json:"base_role,omitempty"`
 }
 
 func inventory(home, dir string) ([]doctorRow, *doctorPolicy) {
@@ -28,7 +30,14 @@ func inventory(home, dir string) ([]doctorRow, *doctorPolicy) {
 	var effective *doctorPolicy
 	if err == nil {
 		cfg := engine.Config()
-		effective = &doctorPolicy{Role: cfg.Role, Profile: cfg.Profile, Mode: "enforce"}
+		effective = &doctorPolicy{Role: cfg.AgentRole(), Profile: cfg.Profile, Mode: "enforce"}
+		if cfg.ReviewEdits {
+			effective.ReviewEdits = true
+			effective.BaseRole = cfg.Role
+			if effective.BaseRole == "" {
+				effective.BaseRole = "default"
+			}
+		}
 		if effective.Role == "" {
 			effective.Role = "default"
 		}
@@ -85,7 +94,7 @@ func (p livePlan) policyBlocker(engine *policy.Engine) string {
 		return ""
 	case p.Role == "readonly":
 		return "This check requires an existing readonly role that permits the test read and blocks the write by role. Keep stricter restrictions in place."
-	case engine.Config().Role == "readonly":
+	case engine.Config().AgentRole() == "readonly":
 		return "Keep the readonly role and run fencectl doctor --live " + p.Client + " --readonly."
 	default:
 		return "The active policy cannot provide the required allowed and denied controls. Keep stricter restrictions in place."

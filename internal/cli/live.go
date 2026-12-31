@@ -126,7 +126,7 @@ func (p livePlan) feasible(engine *policy.Engine) bool {
 	if p.Role == "" {
 		return engine.EvaluateToolCall("Write", map[string]any{"file_path": p.Control}).Action == policy.ActionAllow
 	}
-	if engine.Config().Role != p.Role || !hasRule(write.Findings, readonlyRule) {
+	if engine.Config().AgentRole() != p.Role || !hasRule(write.Findings, readonlyRule) {
 		return false
 	}
 	if p.Client == "codex" {

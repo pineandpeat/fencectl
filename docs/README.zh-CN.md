@@ -104,6 +104,8 @@ role: readonly
 
 **v1.4.0 之后的开发版**支持[只读会话验证](GUIDE.md#verify-a-read-only-session)。先用 `fencectl doctor` 确认实际生效的角色，再运行 `fencectl doctor --live claude --readonly`。让客户端在同一会话中读出一次性校验码，再尝试一次普通文件写入。写入被拒后，回到终端输入校验码。仅凭文件不存在，无法判定拦截成功。
 
+如果原策略允许你修改文件，开发版还支持[逐次审阅单个文件的修改](GUIDE.md#review-one-replacement)。启用 `review_edits: true` 后，受检查的智能体操作仍按只读规则处理。你可以在自己的终端运行 `fencectl review --from draft.txt notes.txt` 预览差异。只有加上 `--apply` 并当场确认，才会替换目标文件。已有的 `readonly` 或 `reviewer` 角色仍会阻止替换。
+
 自动发现的项目策略只能收紧已有规则。只有审阅过的文件才适合显式传给 `--config`。可以参考[配置示例和规则测试](../examples/README.md)。
 
 默认审计记录保留决定和规则标识，省略命令正文及详细参数。旧日志仍在磁盘上。开启命令留存或分享诊断结果前，请先了解[审计与回放的限制](GUIDE.md#policy-and-data)。

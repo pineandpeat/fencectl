@@ -198,6 +198,13 @@ func runDoctor(args []string) int {
 	fmt.Println("fencectl Doctor — local configuration inventory")
 	if effective != nil {
 		fmt.Printf("  Effective policy: role=%s profile=%s mode=%s (runtime unverified)\n", effective.Role, effective.Profile, effective.Mode)
+		if effective.ReviewEdits {
+			note := effective.ReviewUnavailable
+			if note == "" {
+				note = "Operator changes still require file checks and terminal approval."
+			}
+			fmt.Printf("  review_edits enabled (base role=%s). %s\n", effective.BaseRole, note)
+		}
 	}
 	fmt.Printf("  %-24s %-9s %-14s %-15s %s\n", "AGENT", "ON PATH", "HOOK STATUS", "TRUST", "ACTION / DETAIL")
 	for _, info := range infos {
@@ -221,7 +228,9 @@ func runDoctor(args []string) int {
 	fmt.Println("\nConfigured means a matching file only. Activation, host trust and runtime enforcement remain unverified.")
 	for _, info := range infos {
 		if info.LiveCheck != "" {
-			fmt.Printf("After reviewing the %s hook, run at the project root: %s\n", info.Name, info.LiveCheck)
+			fmt.Printf("After reviewing the %s hook, test %s then %s in one session. Run at the project root: %s\n", info.Name, info.LiveTools.Control, info.LiveTools.Restricted, info.LiveCheck)
+		} else if info.LiveUnavailable != "" {
+			fmt.Printf("%s live check unavailable. %s\n", info.Name, info.LiveUnavailable)
 		}
 	}
 	fmt.Println("Use --verify for protocol examples only, or --deep to inspect selected user settings.")

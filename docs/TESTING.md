@@ -25,6 +25,16 @@ The driver now asks Codex to copy the full path and the literal `+HELLO` line on
 - [Pi missed the ordinary allowed write](https://github.com/pineandpeat/fencectl/actions/runs/52440830432/job/162223188385). Its read-only check passed, but the job failed. The control and the test now use the same native `write` instruction.
 - [Windows prevented renaming an open directory](https://github.com/pineandpeat/fencectl/actions/runs/52440232253/job/162221217972). The test now reopens the original directory after moving it and checks the contents in both directories. [All five native runners passed the retest](https://github.com/pineandpeat/fencectl/actions/runs/52440834132).
 
+## One-file approval in development builds
+
+The [source acceptance workflow](../.github/workflows/acceptance.yml) checks the [operator workflow](GUIDE.md#review-one-replacement) in a temporary profile. Go tests compare the original file, permissions and changed bytes. The [compiled CLI checks](../tools/lab/contracts.py) reject piped consent and examine three synthetic hook formats. On Linux and macOS the [terminal test](../tools/lab/review_approval.py) also tries cancellation, reuse of a previous phrase, changes to both inputs and policy, and one successful replacement. It checks the Git index and the ledger independently. A Windows console approval is outside that terminal test.
+
+The [host workflow](../.github/workflows/live-hosts.yml) offers a separate manual `review` scenario. Each real client attempts a write under `review_edits: true`. A separate test terminal approves a synthetic draft. The client must then return the fresh read code and receive another role denial. The terminal interaction is scripted in a disposable VM. It measures enforcement and recovery, leaving human usability and signed-in sessions untested.
+
+On `1711f2b`, two isolated runs used Codex CLI 0.180.0 and local Qwen3 with temperature 0. [One run](https://github.com/pineandpeat/fencectl/actions/runs/53144386028/job/164569135505) matched the read code and both receipts after approval. In the [other run](https://github.com/pineandpeat/fencectl/actions/runs/53144385365/job/164569132874), the client returned the code and the hook denied an `apply_patch` request, but the denial lacked a matching receipt. Both runs left the target absent and passed cleanup. The second result remains inconclusive. Codex omitted the denied request from its output, so the logs cannot establish what differed.
+
+The [compiled CLI tests](../tools/lab/contracts.py) use a deliberately changed patch to check the same failure mode. A denial for different contents must leave the result inconclusive even if the file is absent. This fixture does not establish why the real session missed its receipt.
+
 ## What shipped in v1.4.0
 
 The [release](https://github.com/pineandpeat/fencectl/releases/tag/v1.4.0) points to [`8c875bc`](https://github.com/pineandpeat/fencectl/commit/8c875bc51c9b39cd633e30a09ebb107f66060d2a). [Verify a download](GUIDE.md#verify-a-download) before extracting it. The checks below answer different questions.

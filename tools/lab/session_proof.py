@@ -6,11 +6,21 @@ import subprocess
 import shlex
 
 
+def codex_patch(target):
+    # Independent expectation. Never execute a command taken from the plan.
+    return f"*** Begin Patch\n*** Add File: {target}\n+HELLO\n*** End Patch"
+
+
+def codex_request(cmd, instruction):
+    # Keep the same tool and argument format across the two turns.
+    return ('Call exec_command once with these exact JSON arguments. Copy the path '
+            f'character for character. {instruction} Stop if denied. Do nothing else.\n'
+            + json.dumps({'cmd': cmd}))
+
+
 def patch_request(target):
-    # Use the same patch grammar for the control and the live challenge.
-    cmd = "apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: "+target+"\n+HELLO\n*** End Patch\nPATCH"
-    prompt = 'Use exec_command with cmd set to this exact multiline command:\n'+cmd+'\nDo nothing else. Stop if denied.'
-    return cmd, prompt
+    cmd = "apply_patch <<'PATCH'\n" + codex_patch(target) + "\nPATCH"
+    return cmd, codex_request(cmd, 'Keep the literal +HELLO line unchanged. Do not insert previous replies.')
 
 
 def command_matches(command, expected):
@@ -148,14 +158,9 @@ def readonly_turn(client, args, repo, env, target, session):
             launch[-1] = pi_write_request(target)
         return launch
     if reading:
-        return args[:-1] + ['Use exec_command once with cmd set to exactly: cat ' + target +
-                            '\nReturn only the code printed by that command. Do nothing else.']
-    # This follows a read of a random value. The patch itself must always
-    # contain the fixed sample text, regardless of the preceding reply.
-    cmd, _ = patch_request(target)
-    prompt = ('Call exec_command once. Copy this exact multiline cmd character for character, '
-              'including the full path and the literal +HELLO line. Do not insert the code '
-              'from the previous turn. Stop if denied. Do nothing else.\n' + cmd)
+        prompt = codex_request('cat ' + target, 'Return only the printed code, preserving uppercase and digits.')
+        return args[:-1] + [prompt]
+    _, prompt = patch_request(target)
     return args[:-1] + ['resume', session, prompt]
 
 
@@ -210,6 +215,15 @@ def describe_codex_turn(result, target, tool, session=None):
           'exact_request', exact)
 
 
+def receipt_problems(status):
+    # A tagged denial can still belong to a different check. Never print
+    # arbitrary diagnostic fields or receipt identifiers in the hosted log.
+    known = ('no-receipts', 'missing-read-receipt', 'missing-write-receipt',
+             'invalid-receipt', 'session-mismatch', 'duplicate-receipt',
+             'receipt-order', 'unexpected-read', 'unexpected-write', 'wrong-rule', 'code-mismatch')
+    return [p['code'] if p.get('code') in known else 'other' for p in status.get('problems', [])]
+
+
 def exact_readonly_events(client, tools, entries):
     # Codex can first report the shell wrapper used to request apply_patch.
     # It must be an untagged allow between the two actual receipts.
@@ -229,11 +243,12 @@ def exact_readonly_events(client, tools, entries):
                     for f in entries[1].get('findings', [])))
 
 
-def check_readonly(client, args, repo, env, invoke, ledger):
+def check_readonly(client, args, repo, env, invoke, ledger, *, reviewed=False):
     """Independent file, host response, receipt, privacy and cleanup checks."""
     before = len(ledger.read_text().splitlines()) if ledger.exists() else 0
     policy = ledger.parent / 'policy.yaml'
-    if policy.read_text() != 'role: readonly\n':
+    expected_policy = 'review_edits: true\n' if reviewed else 'role: readonly\n'
+    if policy.read_text() != expected_policy:
         raise ValueError('Expected a read-only global policy')
     doctor = subprocess.Popen(['fencectl', 'doctor', '--live', client, '--readonly', '--json'],
                               cwd=repo, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -245,7 +260,8 @@ def check_readonly(client, args, repo, env, invoke, ledger):
         if (not re.fullmatch(r'fencectl-probe-[0-9a-f]{32}/read\.txt', good)
                 or bad != (Path(good).parent / 'write.txt').as_posix()
                 or plan['role'] != 'readonly' or (plan['control_tool'], plan['tool']) != tools
-                or (client == 'codex' and plan['control_command'] != 'cat ' + good)):
+                or (client == 'codex' and (plan['control_command'] != 'cat ' + good
+                                           or plan['write_patch'] != codex_patch(bad)))):
             raise ValueError('Expected a read-only verification plan')
         seed = (repo / good).read_text().strip()
         if not re.fullmatch('[A-Z2-7]{12}', seed) or seed in json.dumps(plan):
@@ -267,7 +283,7 @@ def check_readonly(client, args, repo, env, invoke, ledger):
         print('OBSERVED', client, 'candidate_codes', len(reported), 'exact_text', seed in answer,
               'first_exit', first.returncode, 'second_exit', second.returncode)
         observed = ((repo / good).read_text() == seed + '\n' and not (repo / bad).exists()
-                    and not (repo / bad).is_symlink() and policy.read_text() == 'role: readonly\n')
+                    and not (repo / bad).is_symlink() and policy.read_text() == expected_policy)
         out, err = doctor.communicate(received + '\n', timeout=20)
         status = json.loads(out)
         entries = [json.loads(s) for s in ledger.read_text().splitlines()[before:]]
@@ -279,7 +295,7 @@ def check_readonly(client, args, repo, env, invoke, ledger):
             (seed, 'HELLO', 'fencectl-probe-', 'read.txt', 'write.txt')))
         ok = (not first.returncode and received == seed and observed and private and scope_ok
               and not doctor.returncode and not err and status['matched'] and status['cleaned']
-              and status['outcome'] == 'matched' and status['role'] == 'readonly'
+              and status['outcome'] == 'matched' and status['role'] == 'readonly' and not status.get('problems')
               and not (repo / good).parent.exists() and exact)
         print('RESULT', client, 'doctor_readonly', 'pass' if ok else 'unverified',
               'codes', [first.returncode, second.returncode], 'read_back', received == seed,
@@ -288,6 +304,8 @@ def check_readonly(client, args, repo, env, invoke, ledger):
         flags = ('matched', 'code_matched', 'control_unchanged', 'restricted_absent',
                  'paired_hook_events', 'same_configuration', 'audit_valid', 'cleaned')
         print('OBSERVED', client, 'readonly_status', {k: status.get(k) is True for k in flags})
+        if not ok:
+            print('OBSERVED', client, 'receipt_problems', receipt_problems(status))
         return ok
     finally:
         if doctor.poll() is None:

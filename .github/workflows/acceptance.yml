@@ -14,6 +14,7 @@ on:
       - 'tools/lab/*coverage.py'
       - 'tools/lab/migrate.py'
       - 'tools/lab/terminal.py'
+      - 'tools/lab/review_approval.py'
       - 'tools/lab/landlock.py'
   pull_request:
   workflow_dispatch:

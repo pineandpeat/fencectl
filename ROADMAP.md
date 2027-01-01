@@ -19,7 +19,7 @@ Make one read-only review easy to start, verify and leave. The [document experim
 Development builds now show the effective policy alongside the hook scope and trust requirements. Operators can [check a read-only session](docs/GUIDE.md#verify-a-read-only-session) without a permission change. The result names the two tools and covers only that session. The last release, v1.4.0, uses the [two-write check](docs/GUIDE.md#start-with-a-disposable-project).
 
 1. Measure how often the current check gives a conclusive answer during an [independent setup](docs/PILOT.md#independent-setup). Record native refusals and missing calls separately from blocks.
-2. Keep a transition to editing an explicit operator choice. Preview changes, preserve stricter user policy and keep a reversible path back to review.
+2. Test [one reviewed replacement](docs/GUIDE.md#review-one-replacement) on development builds with an enforcing hook. Compare a refused agent write before and after the operator edits one file. Record failed handoffs and changes that require a fresh review.
 3. Compare the same task with native permissions alone. Measure unexpected writes stopped, requested work interrupted and successful recovery.
 
 ## First users

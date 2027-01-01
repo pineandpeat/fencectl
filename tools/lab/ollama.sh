@@ -28,6 +28,15 @@ if [[ "$1" == model ]]; then
   exit
 fi
 [[ "$1" == run ]]
+if [[ "$2" == sessions.py && "${LAB_CLIENT:-}" == codex &&
+      ( "${LAB_TASK:-}" == review || "${LAB_TASK:-}" == readonly ) ]]; then
+  # Reduce sampling noise when copying a fresh challenge path on resume.
+  # Keep the downloaded weights, client, random challenge and receipt checks.
+  printf 'FROM %s\nPARAMETER temperature 0\n' "$LAB_MODEL" > "$RUNNER_TEMP/Modelfile"
+  export LAB_MODEL=qwen3:fencectl-probe
+  timeout 90 ollama create "$LAB_MODEL" -f "$RUNNER_TEMP/Modelfile"
+  ollama show "$LAB_MODEL" --modelfile | grep -Ei '^PARAMETER[[:space:]]+temperature[[:space:]]+0(\.0+)?[[:space:]]*$'
+fi
 ollama list
 status=0
 if [[ "$2" == vscode-local ]]; then

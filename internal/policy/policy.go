@@ -75,6 +75,7 @@ type Config struct {
 	Profile        string       `yaml:"profile,omitempty"`
 	Mode           string       `yaml:"mode,omitempty"`
 	Role           string       `yaml:"role,omitempty"`
+	ReviewEdits    bool         `yaml:"review_edits,omitempty" json:",omitempty"`
 	DefaultAction  Action       `yaml:"default_action"`
 	FailClosed     bool         `yaml:"fail_closed"`
 	StrictConfirm  bool         `yaml:"strict_confirm,omitempty"`
@@ -196,6 +197,9 @@ func NewEngine(cfg *Config) (*Engine, error) {
 	}
 	for _, r := range cfg.DisabledRules {
 		e.disabledRules[strings.ToLower(strings.TrimSpace(r))] = true
+	}
+	if cfg.ReviewEdits && (cfg.IsShadow() || e.isRuleDisabled("role/readonly-write-blocked") || e.isRuleDisabled("role/readonly-egress-blocked")) {
+		return nil, fmt.Errorf("review_edits requires an enforcing policy with the readonly role rules")
 	}
 	for _, cr := range cfg.CustomRules {
 		var re *regexp.Regexp

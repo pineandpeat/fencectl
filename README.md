@@ -104,6 +104,8 @@ role: readonly
 
 **Development builds after v1.4.0** support [read-only verification](docs/GUIDE.md#verify-a-read-only-session). Check the effective role with `fencectl doctor`, then run `fencectl doctor --live claude --readonly`. Ask the same client session to read a fresh code and attempt one ordinary write. Enter the code after the write is refused. A missing file alone cannot establish a block.
 
+For a project where you may edit files yourself, development builds also support [reviewing one replacement](docs/GUIDE.md#review-one-replacement). With `review_edits: true`, recognized agent actions stay read-only. Run `fencectl review --from draft.txt notes.txt` in your own terminal to see the change. Only `--apply` with fresh confirmation replaces the file. An existing `readonly` or `reviewer` role still bars the replacement.
+
 A discovered project policy can only tighten the trusted policy. An explicit `--config` selects a file you have reviewed. See [examples and tests](examples/README.md).
 
 The default ledger keeps decisions and rule identifiers, omitting command text and detailed arguments. Older logs stay on disk. [Review retention and replay limits](docs/GUIDE.md#policy-and-data) before enabling command storage or sharing diagnostics.

@@ -377,7 +377,8 @@ func runMCPProxy(args []string) int {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
 	}
-	effectiveReadOnly := *readOnly || engine.Config().Role == "readonly" || engine.Config().Role == "reviewer"
+	effectiveRole := engine.Config().AgentRole()
+	effectiveReadOnly := *readOnly || effectiveRole == "readonly" || effectiveRole == "reviewer"
 
 	lp := *lockPath
 	if lp == "" {

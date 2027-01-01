@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The [Codex read-only check](docs/GUIDE.md#verify-a-read-only-session) prints the exact patch to request after the read. Its initial JSON plan adds `write_patch`. A missing patch receipt still leaves the result inconclusive.
+- Opt in to [one-file operator review](docs/GUIDE.md#review-one-replacement) with `review_edits: true`. Clients keep read-only checks while the operator previews a local draft and can approve one eligible replacement. Existing `readonly` and `reviewer` base roles still prevent the change. No policy migration is required.
+- A failed read-only live check now explains missing evidence and recovery steps. JSON adds `problems` on failure and `live_unavailable` for configured clients unable to run a supported live check. The existing two-write result and exit codes are unchanged.
 - Check a read-only review without granting write access. [`doctor --live <client> --readonly`](docs/GUIDE.md#verify-a-read-only-session) checks a fresh read and a write blocked by the active role in one Claude Code, Codex CLI or Pi session. Both live checks stop waiting after 15 minutes and attempt cleanup on interruption.
 - `doctor` shows the effective role, profile and policy mode. JSON inventory rows for direct integrations add `policy` and, where applicable, `live_check`. Static results stay unverified. If policy loading fails the command returns the inventory and exits 2. Use `--config` only with `doctor --deep` or `doctor --verify`.
 

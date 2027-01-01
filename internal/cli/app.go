@@ -51,6 +51,9 @@ lock_file_path: .fencectl.lock
 # Optional check for recognized writes outside this directory
 # workspace_root: "."
 
+# Optional read-only agent checks with one-file operator review
+# review_edits: true
+
 protected_paths:
   # Environment files are protected by default. To also block new example templates, add
   # - .env.example
@@ -107,6 +110,8 @@ func Run(args []string) int {
 		return runScan(args[1:])
 	case "check":
 		return runCheck(args[1:])
+	case "review":
+		return runReview(args[1:])
 	case "exec":
 		return runExec(args[1:])
 	case "sandbox":
@@ -268,6 +273,7 @@ Configure and verify hooks
   hook <agent> [--shadow]                        Handle one tool event received on stdin
 
 Control an operation
+  review [--json | --apply] --from draft target  Preview one replacement, require terminal consent to apply
   exec [--sandbox] [--role r] -- cmd args        Check a command and run it if authorized
   sandbox [--no-net] -- cmd args                 Apply OS controls (Windows: process limits only)
   secret <set|list|rm>                           Manage local secrets for selected broker requests

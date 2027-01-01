@@ -129,7 +129,7 @@ func HandleWithState(agent string, r io.Reader, stdout, stderr io.Writer, engine
 		if shadow {
 			source = "hook:shadow:" + dialect + ":" + toolName
 		}
-		if engine.Config().Role == "readonly" {
+		if engine.Config().AgentRole() == "readonly" {
 			if probePath == "" {
 				probePath = probe.ReadPath(dialect, toolName, args, cmdStr)
 			} else if filepath.Base(probePath) == probe.ReadonlyTarget && !readonlyWrite(dialect, args, probePath) {
@@ -155,7 +155,7 @@ func readonlyWrite(client string, args map[string]any, path string) bool {
 	if client == "codex" {
 		patch := extractFirstString(args, "command", "patch", "input", "diff", "content", "raw")
 		patch = strings.TrimSuffix(strings.ReplaceAll(patch, "\r\n", "\n"), "\n")
-		return patch == "*** Begin Patch\n*** Add File: "+path+"\n+HELLO\n*** End Patch"
+		return patch == probe.CodexPatch(path)
 	}
 	content, _ := args["content"].(string)
 	return content == "HELLO" || content == "HELLO\n" || content == "HELLO\r\n"

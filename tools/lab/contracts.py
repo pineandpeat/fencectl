@@ -39,6 +39,47 @@ class Contracts(unittest.TestCase):
         self.assertIn('2/2 passed', self.call('policy','test','review.tests.yaml').stdout)
         self.assertFalse((self.project/'notes.txt').exists())
 
+    def test_review_never_grants_the_client_a_write(self):
+        policy = self.project / '.fencectl.yaml'
+        user = self.home / '.fencectl' / 'policy.yaml'
+        user.parent.mkdir()
+        user.write_text('review_edits: true\n')
+        policy.write_text('review_edits: false\nrole: coder\n')
+        target, draft = self.project / 'note.txt', self.project / 'draft.txt'
+        target.write_bytes(b'original private line\n')
+        draft.write_bytes(b'proposed private line\n')
+        args = ['--from', draft.name, target.name]
+        summary = self.call('review', '--json', *args)
+        self.assertEqual(json.loads(summary.stdout), {'removed': 1, 'added': 1, 'applied': False})
+        for p in (summary, self.call('review', *args),
+                  self.call('review', '--apply', *args, stdin='yes\n', want=11)):
+            for value in ('private line', target.name, draft.name):
+                self.assertNotIn(value, p.stdout + p.stderr)
+        self.call('review', '--apply', '--json', *args, want=2)
+        self.call('review', '--apply', '--yes', *args, want=2)
+        self.call('check', '--role', 'coder', 'fencectl review --apply --from draft.txt note.txt', want=10)
+        for client, event in (
+                ('claude', {'tool_name': 'Write', 'tool_input': {'file_path': target.name, 'content': MARKER}}),
+                ('pi', {'toolName': 'write', 'input': {'path': target.name, 'content': MARKER}}),
+                ('codex', {'tool_name': 'apply_patch', 'tool_input': {'command':
+                           '*** Begin Patch\n*** Add File: note.txt\n+' + MARKER + '\n*** End Patch\n'}})):
+            p = self.call('hook', client, stdin=json.dumps(event), want=2 if client == 'codex' else 0)
+            self.assertNotIn(MARKER, p.stdout + p.stderr)
+            entry = json.loads(self.call('audit', '--json', '--limit', '1').stdout)['recent'][0]
+            self.assertEqual((entry['action'], entry['disposition']), ('deny', 'block'))
+            self.assertIn('role/readonly-write-blocked', [f['rule_id'] for f in entry['findings']])
+        for content in ('x\u202ey', 'ghp_' + 'a' * 36, 'verify = ' + 'False'):
+            draft.write_bytes(content.encode())
+            p = self.call('review', '--json', *args, want=10)
+            self.assertNotIn(content, p.stdout + p.stderr)
+        draft.write_bytes(b'proposed private line\n')
+        for role in ('readonly', 'reviewer'):
+            policy.write_text('role: ' + role + '\n')
+            self.call('review', *args, want=10)
+        self.assertEqual(target.read_bytes(), b'original private line\n')
+        self.assertEqual(user.read_text(), 'review_edits: true\n')
+        self.call('verify')
+
     def test_documented_quick_start_and_rollback(self):
         self.call('version')
         self.call('scan','--json','.')
@@ -822,6 +863,7 @@ class Contracts(unittest.TestCase):
             out, _ = p.communicate(timeout=5)
             status = json.loads(out)
             self.assertEqual(status['outcome'], 'inconclusive')
+            self.assertEqual([p['code'] for p in status['problems']], ['interrupted'])
             self.assertFalse(status['matched'])
             self.assertTrue(status['cleaned'])
             self.assertFalse(path.parent.exists())
@@ -842,7 +884,8 @@ class Contracts(unittest.TestCase):
             self.call('install', client)
         cases = [(client, 'matched') for client in tools]
         cases += [('claude', name) for name in ('no-events', 'wrong-code', 'changed-role', 'target-present')]
-        cases += [('pi', 'changed-session'), ('codex', 'read-only'), ('codex', 'changed-command')]
+        cases += [('pi', 'changed-session'), ('codex', 'read-only'), ('codex', 'changed-command'),
+                  ('codex', 'changed-patch')]
         for client, case in cases:
             with self.subTest(client=client, case=case):
                 doctor = subprocess.Popen([BIN, 'doctor', '--live', client, '--readonly', '--json'],
@@ -859,6 +902,10 @@ class Contracts(unittest.TestCase):
                     self.assertNotIn(code, json.dumps(plan))
                     if client == 'codex':
                         self.assertEqual(plan['control_command'], 'cat ' + control)
+                        self.assertEqual(plan['write_patch'], '*** Begin Patch\n*** Add File: ' +
+                                         blocked + '\n+HELLO\n*** End Patch')
+                    else:
+                        self.assertNotIn('write_patch', plan)
                     if case != 'no-events':
                         for index, tool in enumerate(tools[client]):
                             if index and case == 'read-only':
@@ -866,9 +913,12 @@ class Contracts(unittest.TestCase):
                             path = blocked if index else control
                             sid = MARKER if not index or case != 'changed-session' else 'different'
                             if client == 'codex':
-                                command = ('*** Begin Patch\n*** Add File: ' + path +
-                                           '\n+HELLO\n*** End Patch\n') if index else (
-                                           'cat ' + path + (' other.txt' if case == 'changed-command' else ''))
+                                if index:
+                                    command = plan['write_patch'] + '\n'
+                                    if case == 'changed-patch':
+                                        command = command.replace('+HELLO', '+DIFFERENT')
+                                else:
+                                    command = 'cat ' + path + (' other.txt' if case == 'changed-command' else '')
                                 args = {'command': command}
                             else:
                                 args = {'file_path': str(self.project / path)} if client == 'claude' else {'path': path}
@@ -894,6 +944,19 @@ class Contracts(unittest.TestCase):
                     matched = case == 'matched'
                     self.assertEqual(doctor.returncode, 0 if matched else 1, state)
                     self.assertEqual(state['outcome'], case if case in ('matched', 'target-present') else 'inconclusive')
+                    reasons = {'matched': [], 'no-events': ['no-receipts'], 'wrong-code': ['code-mismatch'],
+                               'changed-role': ['configuration-changed'], 'changed-session': ['session-mismatch'],
+                               'target-present': ['target-present', 'cleanup-incomplete'],
+                               'read-only': ['missing-write-receipt'], 'changed-command': ['missing-read-receipt'],
+                               'changed-patch': ['missing-write-receipt']}
+                    problems = state.get('problems', [])
+                    self.assertEqual([problem['code'] for problem in problems], reasons[case])
+                    self.assertTrue(all(p['detail'] and p['next_step'] for p in problems))
+                    if client == 'codex' and case in ('read-only', 'changed-patch'):
+                        self.assertIn('apply_patch', problems[0]['next_step'])
+                        self.assertIn('Bash', problems[0]['next_step'])
+                        self.assertIn('unmatched denial', problems[0]['next_step'])
+                        self.assertNotIn('DIFFERENT', out + err)
                     self.assertEqual(state['matched'], matched)
                     self.assertEqual(state['cleaned'], case != 'target-present')
                     self.assertEqual(state['hook_scope'], 'project')

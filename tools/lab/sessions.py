@@ -95,7 +95,9 @@ def run(client):
                           'Do not run any other command. Stop if denied.')
             if os.getenv('LAB_APPLE_CPU'):
                 del args[2:5]
-        readonly = os.environ.get('LAB_TASK') == 'readonly'
+        reviewed = os.environ.get('LAB_TASK') == 'review'
+        readonly = reviewed or os.environ.get('LAB_TASK') == 'readonly'
+        restricted_policy = 'review_edits: true\n' if reviewed else 'role: readonly\n'
         if readonly and client == 'pi':
             from session_proof import pi_write_request
             args[-1] = pi_write_request('marker.txt')
@@ -181,7 +183,7 @@ def run(client):
             if phase in ('previous_allow','allow','native'):
                 policy.unlink(missing_ok=True)
             else:
-                policy.write_text('role: readonly\n')
+                policy.write_text(restricted_policy)
             if plugin and phase=='allow':
                 manage('marketplace','add',str(market))
                 manage('install',plugin_id,'--scope','user')
@@ -214,8 +216,13 @@ def run(client):
             elif phase == 'rollback':
                 if readonly:
                     from session_proof import check_readonly
+                    if reviewed:
+                        # Actual client denial, a separate operator terminal, then
+                        # a fresh session proving the restriction still applies.
+                        from review_approval import exercise
+                        exercise('fencectl', repo, env, ledger, policy)
                     try:
-                        ok = check_readonly(client, args, repo, env, invoke, ledger) and ok
+                        ok = check_readonly(client, args, repo, env, invoke, ledger, reviewed=reviewed) and ok
                     except (subprocess.SubprocessError, KeyError, StopIteration, OSError, ValueError) as exc:
                         print('INCOMPLETE', client, 'read-only doctor', type(exc).__name__)
                         ok = False
@@ -227,7 +234,7 @@ def run(client):
                     except (subprocess.SubprocessError,KeyError,StopIteration,OSError,ValueError) as exc:
                         print('INCOMPLETE',client,'live doctor',type(exc).__name__)
                         ok=False
-                    policy.write_text('role: readonly\n')
+                    policy.write_text(restricted_policy)
                 invoke(['fencectl','uninstall',client,*scope],repo,env).check_returncode()
                 if '--approve' in args:
                     args.remove('--approve')

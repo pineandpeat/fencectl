@@ -13,6 +13,7 @@
 | Review without changing files | [Example policies](../examples/README.md) · [Read-only session](GUIDE.md#verify-a-read-only-session) | A permitted read and a role-based refusal on a development build |
 | Check a commit or pull request | [Git hook](GUIDE.md#git-and-mcp) · [GitHub Action](CI.md) | The staged snapshot or the intended pair of revisions |
 | Inspect an MCP connection | [Server configuration](GUIDE.md#route-one-mcp-connection) | What the wrapped server received |
+| Review a proposed edit | [One-file review](GUIDE.md#review-one-replacement) | The preview, terminal decision and resulting file in development builds |
 | Interpret prior decisions | [Audit and replay](GUIDE.md#policy-and-data) | Stored fields, privacy limits and incomplete histories |
 
 ## Evaluate a claim

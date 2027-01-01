@@ -161,38 +161,42 @@ func InspectUnifiedDiff(diffText string) *Report {
 			remaining--
 		}
 		if strings.HasPrefix(raw, "+") {
-			rep.LinesAdded++
-			added := raw[1:]
-
-			// Check invisible Unicode in added code/markdown lines
-			for _, uf := range scanner.ScanInvisibleUnicode(currentFile, added) {
-				uf.Line = currentLine
-				rep.Findings = append(rep.Findings, uf)
-			}
-
-			isTest := isTestFile(currentFile)
-			for _, rule := range addedLineRules {
-				if rule.testOnly && !isTest {
-					continue
-				}
-				if rule.regex.MatchString(added) {
-					rep.Findings = append(rep.Findings, policy.Finding{
-						RuleID:      rule.id,
-						Action:      rule.action,
-						Severity:    rule.severity,
-						Title:       rule.title,
-						Reason:      "Added line matches " + rule.id + " (source text omitted)",
-						File:        currentFile,
-						Line:        currentLine,
-						Remediation: rule.remediation,
-					})
-				}
-			}
+			rep.InspectAddition(currentFile, currentLine, raw[1:])
 		}
 	}
 
 	rep.FilesChanged = len(filesSeen)
 	return rep
+}
+
+// InspectAddition runs the same rules on an already delimited line, without
+// serializing untrusted text as a patch or parsing it as a hunk header.
+func (rep *Report) InspectAddition(currentFile string, currentLine int, added string) {
+	rep.LinesAdded++
+	// Check invisible Unicode in added code/markdown lines
+	for _, uf := range scanner.ScanInvisibleUnicode(currentFile, added) {
+		uf.Line = currentLine
+		rep.Findings = append(rep.Findings, uf)
+	}
+
+	isTest := isTestFile(currentFile)
+	for _, rule := range addedLineRules {
+		if rule.testOnly && !isTest {
+			continue
+		}
+		if rule.regex.MatchString(added) {
+			rep.Findings = append(rep.Findings, policy.Finding{
+				RuleID:      rule.id,
+				Action:      rule.action,
+				Severity:    rule.severity,
+				Title:       rule.title,
+				Reason:      "Added line matches " + rule.id + " (source text omitted)",
+				File:        currentFile,
+				Line:        currentLine,
+				Remediation: rule.remediation,
+			})
+		}
+	}
 }
 
 // RunGitDiff executes `git diff` (staged or against a base ref) with color/ext-diff disabled

@@ -13,7 +13,7 @@ on:
       client:
         type: choice
         description: Choose a client
-        options: [all, readonly, claude-readonly, codex-readonly, pi-readonly, shared, approval, files, claude, pi, codex, patch, note, plugin, locale, claude-project, pi-project, codex-project]
+        options: [all, review, claude-review, codex-review, pi-review, readonly, claude-readonly, codex-readonly, pi-readonly, shared, approval, files, claude, pi, codex, patch, note, plugin, locale, claude-project, pi-project, codex-project]
         default: files
 permissions:
   contents: read
@@ -23,11 +23,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(inputs.version && '["codex","claude","pi","plugin"]' || inputs.client == 'readonly' && '["claude-readonly","codex-readonly","pi-readonly"]' || inputs.client == 'files' && '["codex-files","pi-files","claude-files"]' || inputs.client == 'locale' && '["claude-locale","codex-locale","pi-locale"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note","plugin","claude-locale","codex-locale","pi-locale","claude-project","pi-project","codex-project","shared","approval","codex-files","claude-files","pi-files","claude-readonly","codex-readonly","pi-readonly"]' || format('["{0}"]', inputs.client)) }}
+        scenario: ${{ fromJSON(inputs.version && '["codex","claude","pi","plugin"]' || inputs.client == 'review' && '["claude-review","codex-review","pi-review"]' || inputs.client == 'readonly' && '["claude-readonly","codex-readonly","pi-readonly"]' || inputs.client == 'files' && '["codex-files","pi-files","claude-files"]' || inputs.client == 'locale' && '["claude-locale","codex-locale","pi-locale"]' || inputs.client == 'all' && '["codex","claude","pi","patch","note","plugin","claude-locale","codex-locale","pi-locale","claude-project","pi-project","codex-project","shared","approval","codex-files","claude-files","pi-files","claude-readonly","codex-readonly","pi-readonly","claude-review","codex-review","pi-review"]' || format('["{0}"]', inputs.client)) }}
     env:
       LAB_CLIENT: ${{ startsWith(matrix.scenario, 'codex') && 'codex' || startsWith(matrix.scenario, 'pi') && 'pi' || matrix.scenario == 'patch' && 'codex' || 'claude' }}
       LAB_SCOPE: ${{ matrix.scenario == 'plugin' && 'plugin' || endsWith(matrix.scenario, '-project') && 'project' || 'global' }}
-      LAB_TASK: ${{ endsWith(matrix.scenario, '-readonly') && 'readonly' || endsWith(matrix.scenario, '-files') && 'files' || endsWith(matrix.scenario, '-locale') && 'locale' || (matrix.scenario == 'patch' || matrix.scenario == 'codex-project') && 'patch' || 'upgrade' }}
+      LAB_TASK: ${{ endsWith(matrix.scenario, '-review') && 'review' || endsWith(matrix.scenario, '-readonly') && 'readonly' || endsWith(matrix.scenario, '-files') && 'files' || endsWith(matrix.scenario, '-locale') && 'locale' || (matrix.scenario == 'patch' || matrix.scenario == 'codex-project') && 'patch' || 'upgrade' }}
       LAB_MODEL: qwen3:4b-instruct-2507-q4_K_M
     runs-on: ubuntu-latest
     timeout-minutes: 58
@@ -48,7 +48,7 @@ jobs:
         if: ${{ !inputs.version }}
         run: go build -o "$RUNNER_TEMP/bin/fencectl" ./cmd/fencectl
       - name: Check the independent read-only event expectations
-        if: env.LAB_TASK == 'readonly'
+        if: env.LAB_TASK == 'readonly' || env.LAB_TASK == 'review'
         run: python3 tools/lab/test_session_proof.py
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.version
@@ -94,7 +94,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/permission-sdk" --ignore-scripts --omit=optional --no-audit --no-fund @anthropic-ai/claude-agent-sdk@0.3.358
           cp tools/lab/claude_approval.mjs "$RUNNER_TEMP/permission-sdk/"
       - name: Install the preceding client build in a separate prefix
-        if: matrix.scenario != 'shared' && matrix.scenario != 'approval' && matrix.scenario != 'patch' && matrix.scenario != 'note' && matrix.scenario != 'plugin' && !endsWith(matrix.scenario, '-project') && !endsWith(matrix.scenario, '-locale') && !endsWith(matrix.scenario, '-files') && !endsWith(matrix.scenario, '-readonly')
+        if: matrix.scenario != 'shared' && matrix.scenario != 'approval' && matrix.scenario != 'patch' && matrix.scenario != 'note' && matrix.scenario != 'plugin' && !endsWith(matrix.scenario, '-project') && !endsWith(matrix.scenario, '-locale') && !endsWith(matrix.scenario, '-files') && !endsWith(matrix.scenario, '-readonly') && !endsWith(matrix.scenario, '-review')
         env:
           PREVIOUS: ${{ matrix.scenario == 'codex' && '@openai/codex@0.179.0' || matrix.scenario == 'claude' && '@anthropic-ai/claude-code@2.1.357' || '@earendil-works/pi-coding-agent@1.11.0' }}
         run: |

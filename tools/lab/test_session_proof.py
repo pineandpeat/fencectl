@@ -17,13 +17,15 @@ class TestReadonlyEvents(unittest.TestCase):
         target = 'fencectl-probe-' + '3' * 32 + '/write.txt'
         resumed = readonly_turn('codex', args, Path('.'), {}, target, 'same-thread')
         self.assertEqual(resumed[:-1], args[:-1] + ['resume', 'same-thread'])
-        cmd, _ = patch_request(target)
+        cmd, control = patch_request(target)
         prompt = resumed[-1]
         self.assertEqual(prompt.count(target), 1)
         self.assertIn(cmd, prompt)
         self.assertIn('character for character', prompt)
         self.assertIn('literal +HELLO', prompt)
         self.assertIn('Stop if denied', prompt)
+        self.assertIn(control, prompt, 'keep the complete working control request intact')
+        self.assertEqual(prompt.count('exec_command'), 1)
 
     def test_codex_observations_distinguish_missing_data_from_mismatches(self):
         from session_proof import describe_codex_turn, patch_request

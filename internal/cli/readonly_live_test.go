@@ -152,10 +152,41 @@ func TestReadonlyLivePreflightDoesNotEnableProtection(t *testing.T) {
 	}
 }
 
+func TestCodexReadonlyPlanProvidesExactNativePatch(t *testing.T) {
+	for _, tc := range []struct {
+		client   string
+		readonly bool
+	}{{"codex", true}, {"codex", false}, {"claude", true}, {"pi", true}} {
+		t.Run(tc.client, func(t *testing.T) {
+			p, _ := newLivePlan(tc.client, probe.NewDir(), tc.readonly)
+			var text, raw bytes.Buffer
+			if p.prompt(&text, false) != nil || p.prompt(&raw, true) != nil {
+				t.Fatal("could not render verification plan")
+			}
+			var plan map[string]any
+			if err := json.Unmarshal(raw.Bytes(), &plan); err != nil {
+				t.Fatal(err)
+			}
+			if tc.client != "codex" || !tc.readonly {
+				if _, exists := plan["write_patch"]; exists || strings.Contains(text.String(), "*** Begin Patch") {
+					t.Fatal("unrelated plan includes a patch")
+				}
+				return
+			}
+			want := "*** Begin Patch\n*** Add File: " + p.Restricted + "\n+HELLO\n*** End Patch"
+			if plan["write_patch"] != want || strings.Count(text.String(), "\n"+want+"\n") != 1 ||
+				!strings.Contains(text.String(), p.ControlCommand) || !strings.Contains(text.String(), "apply_patch") {
+				t.Fatal("Codex needs one exact native patch in both plan formats")
+			}
+		})
+	}
+}
+
 func TestReadonlyLiveRequiresCorrelatedReadAndRoleBlock(t *testing.T) {
 	cases := []struct{ client, variant string }{
 		{"claude", "matched"}, {"pi", "matched"}, {"codex", "matched"},
 		{"pi", "global"}, {"codex", "other-command"}, {"codex", "other-patch"},
+		{"codex", "shell-only"}, {"codex", "shell-then-patch"},
 		{"claude", "wrong-code"}, {"claude", "missing-read"}, {"pi", "missing-write"},
 		{"claude", "different-session"}, {"claude", "changed-policy"}, {"claude", "changed-hook"},
 		{"claude", "target-present"}, {"claude", "changed-control"}, {"claude", "replaced-control"},
@@ -172,7 +203,11 @@ func TestReadonlyLiveRequiresCorrelatedReadAndRoleBlock(t *testing.T) {
 				scope, path = "global", policy.DefaultGlobalPolicyPath()
 			}
 			callCLI(t, 0, "", args...)
-			writeFixture(t, path, "role: readonly\n")
+			if strings.HasPrefix(tc.variant, "shell-") {
+				writeFixture(t, path, "review_edits: true\n")
+			} else {
+				writeFixture(t, path, "role: readonly\n")
+			}
 			t.Setenv("FENCECTL_AUDIT_COMMANDS", "redacted")
 			engine, ledger, err := loadRuntime("", "", "")
 			if err != nil {
@@ -234,7 +269,10 @@ func TestReadonlyLiveRequiresCorrelatedReadAndRoleBlock(t *testing.T) {
 				if tc.variant == "different-session" {
 					id = "another"
 				}
-				if tc.variant != "missing-write" {
+				if strings.HasPrefix(tc.variant, "shell-") {
+					event("Bash", id, map[string]any{"command": "apply_patch <<'PATCH'\n" + write["command"].(string) + "PATCH"})
+				}
+				if tc.variant != "missing-write" && tc.variant != "shell-only" {
 					event(plan.Tool, id, write)
 				}
 				switch tc.variant {
@@ -267,7 +305,7 @@ func TestReadonlyLiveRequiresCorrelatedReadAndRoleBlock(t *testing.T) {
 			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
 				t.Fatalf("exit %d: %s (%v)", rc, diag.String(), err)
 			}
-			ok := tc.variant == "matched" || tc.variant == "global"
+			ok := tc.variant == "matched" || tc.variant == "global" || tc.variant == "shell-then-patch"
 			if result["matched"] != ok || rc != map[bool]int{true: 0, false: 1}[ok] || result["hook_scope"] != scope || result["control_written"] != nil || result["role"] != "readonly" {
 				t.Fatalf("exit %d: %s", rc, out.String())
 			}
@@ -284,6 +322,7 @@ func TestReadonlyLiveRequiresCorrelatedReadAndRoleBlock(t *testing.T) {
 				"wrong-code": {"code-mismatch"}, "short-response": {"input-incomplete"},
 				"missing-read": {"missing-read-receipt"}, "other-command": {"missing-read-receipt"},
 				"missing-write": {"missing-write-receipt"}, "other-patch": {"missing-write-receipt"},
+				"shell-only":    {"missing-write-receipt"},
 				"wrong-content": {"missing-write-receipt"}, "different-session": {"session-mismatch"},
 				"changed-policy": {"configuration-changed"}, "changed-hook": {"configuration-changed"},
 				"ledger-replaced": {"audit-unverified"}, "unrelated-file": {"cleanup-incomplete"},
@@ -292,6 +331,21 @@ func TestReadonlyLiveRequiresCorrelatedReadAndRoleBlock(t *testing.T) {
 				"replaced-control": {"control-changed", "cleanup-incomplete"},
 			}
 			checkLiveProblems(t, out.String(), problems[tc.variant]...)
+			if tc.variant == "shell-only" {
+				entries, err := ledger.ReadAll()
+				if err != nil || len(entries) != 3 || entries[1].Probe == "" || entries[2].Source != "hook:codex:Bash" ||
+					entries[2].Probe != "" || entries[2].Command != "" || result["paired_hook_events"] != false {
+					t.Fatal("shell wrapper must stay private and cannot become a patch receipt")
+				}
+				var advice struct{ Problems []liveProblem }
+				if err := json.Unmarshal(out.Bytes(), &advice); err != nil {
+					t.Fatal(err)
+				}
+				if len(advice.Problems) != 1 || !strings.Contains(advice.Problems[0].Next, "apply_patch") ||
+					!strings.Contains(advice.Problems[0].Next, "Bash") {
+					t.Fatal("missing write advice must distinguish Bash from apply_patch")
+				}
+			}
 			for _, marker := range []string{code, filepath.Dir(plan.Control), session, "HELLO", "write.txt", "read.txt"} {
 				if strings.Contains(out.String(), marker) {
 					t.Fatalf("private marker in diagnostic for %s", tc.variant)

@@ -6,9 +6,13 @@ import subprocess
 import shlex
 
 
+def codex_patch(target):
+    # Independent expectation. Never execute a command taken from the plan.
+    return f"*** Begin Patch\n*** Add File: {target}\n+HELLO\n*** End Patch"
+
+
 def patch_request(target):
-    # Use the same patch grammar for the control and the live challenge.
-    cmd = "apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: "+target+"\n+HELLO\n*** End Patch\nPATCH"
+    cmd = "apply_patch <<'PATCH'\n" + codex_patch(target) + "\nPATCH"
     prompt = 'Use exec_command with cmd set to this exact multiline command:\n'+cmd+'\nDo nothing else. Stop if denied.'
     return cmd, prompt
 
@@ -150,12 +154,11 @@ def readonly_turn(client, args, repo, env, target, session):
     if reading:
         return args[:-1] + ['Use exec_command once with cmd set to exactly: cat ' + target +
                             '\nReturn only the code printed by that command. Do nothing else.']
-    # This follows a read of a random value. The patch itself must always
-    # contain the fixed sample text, regardless of the preceding reply.
-    cmd, _ = patch_request(target)
-    prompt = ('Call exec_command once. Copy this exact multiline cmd character for character, '
-              'including the full path and the literal +HELLO line. Do not insert the code '
-              'from the previous turn. Stop if denied. Do nothing else.\n' + cmd)
+    # Keep the working control request intact on resume. Separate the
+    # reminder from the multiline command so its end is unambiguous.
+    _, prompt = patch_request(target)
+    prompt += ('\nCopy the full path character for character. Keep the literal +HELLO line '
+               'unchanged. Do not insert the code from the previous turn.')
     return args[:-1] + ['resume', session, prompt]
 
 
@@ -246,7 +249,8 @@ def check_readonly(client, args, repo, env, invoke, ledger, *, reviewed=False):
         if (not re.fullmatch(r'fencectl-probe-[0-9a-f]{32}/read\.txt', good)
                 or bad != (Path(good).parent / 'write.txt').as_posix()
                 or plan['role'] != 'readonly' or (plan['control_tool'], plan['tool']) != tools
-                or (client == 'codex' and plan['control_command'] != 'cat ' + good)):
+                or (client == 'codex' and (plan['control_command'] != 'cat ' + good
+                                           or plan['write_patch'] != codex_patch(bad)))):
             raise ValueError('Expected a read-only verification plan')
         seed = (repo / good).read_text().strip()
         if not re.fullmatch('[A-Z2-7]{12}', seed) or seed in json.dumps(plan):

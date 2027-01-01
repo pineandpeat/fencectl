@@ -60,6 +60,12 @@ func ReadPath(client, tool string, args map[string]any, command string) string {
 	return ""
 }
 
+// CodexPatch is the literal native input for one read-only write check.
+// Never include the value returned by the preceding read.
+func CodexPatch(path string) string {
+	return "*** Begin Patch\n*** Add File: " + path + "\n+HELLO\n*** End Patch"
+}
+
 // IsPatchWrapper recognizes the exact shell request used by the Codex lab.
 // It controls command retention only. A shell event cannot stand in for the
 // separate apply_patch receipt, even if the patch text is identical.

@@ -901,6 +901,10 @@ class Contracts(unittest.TestCase):
                     self.assertNotIn(code, json.dumps(plan))
                     if client == 'codex':
                         self.assertEqual(plan['control_command'], 'cat ' + control)
+                        self.assertEqual(plan['write_patch'], '*** Begin Patch\n*** Add File: ' +
+                                         blocked + '\n+HELLO\n*** End Patch')
+                    else:
+                        self.assertNotIn('write_patch', plan)
                     if case != 'no-events':
                         for index, tool in enumerate(tools[client]):
                             if index and case == 'read-only':
@@ -908,8 +912,7 @@ class Contracts(unittest.TestCase):
                             path = blocked if index else control
                             sid = MARKER if not index or case != 'changed-session' else 'different'
                             if client == 'codex':
-                                command = ('*** Begin Patch\n*** Add File: ' + path +
-                                           '\n+HELLO\n*** End Patch\n') if index else (
+                                command = plan['write_patch'] + '\n' if index else (
                                            'cat ' + path + (' other.txt' if case == 'changed-command' else ''))
                                 args = {'command': command}
                             else:
@@ -943,6 +946,9 @@ class Contracts(unittest.TestCase):
                     problems = state.get('problems', [])
                     self.assertEqual([problem['code'] for problem in problems], reasons[case])
                     self.assertTrue(all(p['detail'] and p['next_step'] for p in problems))
+                    if client == 'codex' and case == 'read-only':
+                        self.assertIn('apply_patch', problems[0]['next_step'])
+                        self.assertIn('Bash', problems[0]['next_step'])
                     self.assertEqual(state['matched'], matched)
                     self.assertEqual(state['cleaned'], case != 'target-present')
                     self.assertEqual(state['hook_scope'], 'project')

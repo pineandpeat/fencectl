@@ -155,7 +155,7 @@ func readonlyWrite(client string, args map[string]any, path string) bool {
 	if client == "codex" {
 		patch := extractFirstString(args, "command", "patch", "input", "diff", "content", "raw")
 		patch = strings.TrimSuffix(strings.ReplaceAll(patch, "\r\n", "\n"), "\n")
-		return patch == "*** Begin Patch\n*** Add File: "+path+"\n+HELLO\n*** End Patch"
+		return patch == probe.CodexPatch(path)
 	}
 	content, _ := args["content"].(string)
 	return content == "HELLO" || content == "HELLO\n" || content == "HELLO\r\n"

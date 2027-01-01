@@ -39,6 +39,9 @@ func (r *liveResult) explain(pair string, finished bool, replyErr error) {
 		}
 	case pair != "":
 		detail, next := receiptAdvice(pair)
+		if r.Client == "codex" && pair == "missing-write-receipt" {
+			next = "A Bash event alone cannot verify a blocked write. In a fresh check, ask Codex to send the exact patch once via apply_patch."
+		}
 		add(pair, detail, next)
 	}
 	if finished && !r.CodeMatched {

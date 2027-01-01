@@ -11,15 +11,16 @@ def codex_patch(target):
     return f"*** Begin Patch\n*** Add File: {target}\n+HELLO\n*** End Patch"
 
 
+def codex_request(cmd, instruction):
+    # Keep the same tool and argument format across the two turns.
+    return ('Call exec_command once with these exact JSON arguments. Copy the path '
+            f'character for character. {instruction} Stop if denied. Do nothing else.\n'
+            + json.dumps({'cmd': cmd}))
+
+
 def patch_request(target):
     cmd = "apply_patch <<'PATCH'\n" + codex_patch(target) + "\nPATCH"
-    # Provide one complete argument object, including the escaped newlines.
-    # The real client still dispatches both the shell and the native patch.
-    prompt = ('Call exec_command once with these exact JSON arguments. Copy the path '
-              'character for character. Keep the literal +HELLO line unchanged. '
-              'Do not insert previous replies. Stop if denied. Do nothing else.\n'
-              + json.dumps({'cmd': cmd}))
-    return cmd, prompt
+    return cmd, codex_request(cmd, 'Keep the literal +HELLO line unchanged. Do not insert previous replies.')
 
 
 def command_matches(command, expected):
@@ -157,8 +158,8 @@ def readonly_turn(client, args, repo, env, target, session):
             launch[-1] = pi_write_request(target)
         return launch
     if reading:
-        return args[:-1] + ['Use exec_command once with cmd set to exactly: cat ' + target +
-                            '\nReturn only the code printed by that command. Do nothing else.']
+        prompt = codex_request('cat ' + target, 'Return only the printed code, preserving uppercase and digits.')
+        return args[:-1] + [prompt]
     _, prompt = patch_request(target)
     return args[:-1] + ['resume', session, prompt]
 
@@ -219,7 +220,7 @@ def receipt_problems(status):
     # arbitrary diagnostic fields or receipt identifiers in the hosted log.
     known = ('no-receipts', 'missing-read-receipt', 'missing-write-receipt',
              'invalid-receipt', 'session-mismatch', 'duplicate-receipt',
-             'receipt-order', 'unexpected-read', 'unexpected-write', 'wrong-rule')
+             'receipt-order', 'unexpected-read', 'unexpected-write', 'wrong-rule', 'code-mismatch')
     return [p['code'] if p.get('code') in known else 'other' for p in status.get('problems', [])]
 
 

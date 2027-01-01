@@ -14,10 +14,23 @@ class TestReadonlyEvents(unittest.TestCase):
     def test_receipt_diagnostics_only_report_known_categories(self):
         from session_proof import receipt_problems
         self.assertEqual(receipt_problems({}), [])
-        for reason in ('missing-write-receipt', 'wrong-rule', 'session-mismatch'):
+        for reason in ('missing-write-receipt', 'wrong-rule', 'session-mismatch', 'code-mismatch'):
             status = {'problems': [{'code': reason, 'detail': 'private text'},
                                    {'code': 'private value'}, {'detail': 'private path'}]}
             self.assertEqual(receipt_problems(status), [reason, 'other', 'other'])
+
+    def test_codex_read_supplies_one_literal_command_in_the_same_format(self):
+        from session_proof import readonly_turn
+        args = ['codex', 'exec', '--json', 'placeholder']
+        target = 'fencectl-probe-' + '0123456789abcdef' * 2 + '/read.txt'
+        launch = readonly_turn('codex', args, Path('.'), {}, target, None)
+        self.assertEqual(launch[:-1], args[:-1])
+        instruction, payload = launch[-1].split('\n', 1)
+        self.assertEqual(json.loads(payload), {'cmd': 'cat ' + target})
+        self.assertEqual(launch[-1].count(target), 1)
+        self.assertEqual(launch[-1].count('exec_command'), 1)
+        self.assertIn('Return only', instruction)
+        self.assertNotIn('HELLO', launch[-1])
 
     def test_codex_resume_copies_the_write_command_without_reusing_the_read_result(self):
         from session_proof import patch_request, readonly_turn

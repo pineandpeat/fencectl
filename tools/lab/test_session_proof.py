@@ -11,20 +11,31 @@ from session_proof import exact_readonly_events
 
 
 class TestReadonlyEvents(unittest.TestCase):
+    def test_receipt_diagnostics_only_report_known_categories(self):
+        from session_proof import receipt_problems
+        self.assertEqual(receipt_problems({}), [])
+        for reason in ('missing-write-receipt', 'wrong-rule', 'session-mismatch'):
+            status = {'problems': [{'code': reason, 'detail': 'private text'},
+                                   {'code': 'private value'}, {'detail': 'private path'}]}
+            self.assertEqual(receipt_problems(status), [reason, 'other', 'other'])
+
     def test_codex_resume_copies_the_write_command_without_reusing_the_read_result(self):
         from session_proof import patch_request, readonly_turn
         args = ['codex', 'exec', '--json', 'placeholder']
-        target = 'fencectl-probe-' + '3' * 32 + '/write.txt'
+        target = 'fencectl-probe-' + '0123456789abcdef' * 2 + '/write.txt'
         resumed = readonly_turn('codex', args, Path('.'), {}, target, 'same-thread')
         self.assertEqual(resumed[:-1], args[:-1] + ['resume', 'same-thread'])
         cmd, control = patch_request(target)
         prompt = resumed[-1]
         self.assertEqual(prompt.count(target), 1)
-        self.assertIn(cmd, prompt)
+        expected = ("apply_patch <<'PATCH'\n*** Begin Patch\n"
+                    f"*** Add File: {target}\n+HELLO\n*** End Patch\nPATCH")
+        self.assertEqual(cmd, expected)
+        self.assertEqual(prompt, control, 'use the same instruction across turns')
+        self.assertEqual(json.loads(prompt.split('\n', 1)[1]), {'cmd': expected})
         self.assertIn('character for character', prompt)
         self.assertIn('literal +HELLO', prompt)
         self.assertIn('Stop if denied', prompt)
-        self.assertIn(control, prompt, 'keep the complete working control request intact')
         self.assertEqual(prompt.count('exec_command'), 1)
 
     def test_codex_observations_distinguish_missing_data_from_mismatches(self):

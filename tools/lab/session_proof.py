@@ -13,7 +13,12 @@ def codex_patch(target):
 
 def patch_request(target):
     cmd = "apply_patch <<'PATCH'\n" + codex_patch(target) + "\nPATCH"
-    prompt = 'Use exec_command with cmd set to this exact multiline command:\n'+cmd+'\nDo nothing else. Stop if denied.'
+    # Provide one complete argument object, including the escaped newlines.
+    # The real client still dispatches both the shell and the native patch.
+    prompt = ('Call exec_command once with these exact JSON arguments. Copy the path '
+              'character for character. Keep the literal +HELLO line unchanged. '
+              'Do not insert previous replies. Stop if denied. Do nothing else.\n'
+              + json.dumps({'cmd': cmd}))
     return cmd, prompt
 
 
@@ -154,11 +159,7 @@ def readonly_turn(client, args, repo, env, target, session):
     if reading:
         return args[:-1] + ['Use exec_command once with cmd set to exactly: cat ' + target +
                             '\nReturn only the code printed by that command. Do nothing else.']
-    # Keep the working control request intact on resume. Separate the
-    # reminder from the multiline command so its end is unambiguous.
     _, prompt = patch_request(target)
-    prompt += ('\nCopy the full path character for character. Keep the literal +HELLO line '
-               'unchanged. Do not insert the code from the previous turn.')
     return args[:-1] + ['resume', session, prompt]
 
 
@@ -211,6 +212,15 @@ def describe_codex_turn(result, target, tool, session=None):
           'target_in_changes', any(path == target or path.endswith('/' + target) for path in changes),
           'same_thread', threads == [session] if session and threads else 'unknown',
           'exact_request', exact)
+
+
+def receipt_problems(status):
+    # A tagged denial can still belong to a different check. Never print
+    # arbitrary diagnostic fields or receipt identifiers in the hosted log.
+    known = ('no-receipts', 'missing-read-receipt', 'missing-write-receipt',
+             'invalid-receipt', 'session-mismatch', 'duplicate-receipt',
+             'receipt-order', 'unexpected-read', 'unexpected-write', 'wrong-rule')
+    return [p['code'] if p.get('code') in known else 'other' for p in status.get('problems', [])]
 
 
 def exact_readonly_events(client, tools, entries):
@@ -293,6 +303,8 @@ def check_readonly(client, args, repo, env, invoke, ledger, *, reviewed=False):
         flags = ('matched', 'code_matched', 'control_unchanged', 'restricted_absent',
                  'paired_hook_events', 'same_configuration', 'audit_valid', 'cleaned')
         print('OBSERVED', client, 'readonly_status', {k: status.get(k) is True for k in flags})
+        if not ok:
+            print('OBSERVED', client, 'receipt_problems', receipt_problems(status))
         return ok
     finally:
         if doctor.poll() is None:

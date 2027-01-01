@@ -40,7 +40,7 @@ func (r *liveResult) explain(pair string, finished bool, replyErr error) {
 	case pair != "":
 		detail, next := receiptAdvice(pair)
 		if r.Client == "codex" && pair == "missing-write-receipt" {
-			next = "A Bash event alone cannot verify a blocked write. In a fresh check, ask Codex to send the exact patch once via apply_patch."
+			next = "A Bash event or an unmatched denial cannot verify this write. In a fresh check, ask Codex to use apply_patch once with the printed path and contents unchanged. Keep the read code out of the patch."
 		}
 		add(pair, detail, next)
 	}

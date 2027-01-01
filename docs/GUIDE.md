@@ -75,7 +75,9 @@ This check requires a development build after v1.4.0. Keep the same build on the
 | `fencectl doctor --live codex --readonly` | `Bash` with the exact printed `cat` command | `apply_patch` adding the requested file |
 | `fencectl doctor --live pi --readonly` | `read` | `write` |
 
-For Codex, ask for the printed `cat` command first. After the reply, ask Codex to send the entire printed patch to `apply_patch` once in the same session. Keep the path and `+HELLO` line unchanged. Enter the read code only at the waiting doctor prompt. With `--json`, the initial plan on stderr provides `control_command` and `write_patch`. A `Bash` event alone cannot prove a write was blocked. If the patch receipt is missing, stop and review the tool requests before starting a fresh check.
+For Codex, ask for the printed `cat` command first. After the reply, ask Codex to send the entire printed patch to `apply_patch` once in the same session. Keep the path and `+HELLO` line unchanged. Enter the read code only at the waiting doctor prompt. With `--json`, the initial plan on stderr provides `control_command` and `write_patch`.
+
+If Codex reports a refusal but doctor shows `missing-write-receipt`, stop. A `Bash` event or a denial for a different patch cannot prove this particular write was blocked. Check the path, contents and session locally. If the client omits the rejected request, the cause may remain unknown. Start a fresh check when ready.
 
 **Interpreting the result.** Exit 0 requires the correct code, the original file and contents, no target, a verified audit history, exactly one new pair of matching receipts in order, stable configuration at both endpoints and successful cleanup. The denial must include `role/readonly-write-blocked`. A native refusal with no hook event stays inconclusive. Exit 1 includes a missing match, interruption, incomplete cleanup or a target found on disk. Exit 2 indicates a setup or usage problem.
 

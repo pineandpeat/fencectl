@@ -884,7 +884,8 @@ class Contracts(unittest.TestCase):
             self.call('install', client)
         cases = [(client, 'matched') for client in tools]
         cases += [('claude', name) for name in ('no-events', 'wrong-code', 'changed-role', 'target-present')]
-        cases += [('pi', 'changed-session'), ('codex', 'read-only'), ('codex', 'changed-command')]
+        cases += [('pi', 'changed-session'), ('codex', 'read-only'), ('codex', 'changed-command'),
+                  ('codex', 'changed-patch')]
         for client, case in cases:
             with self.subTest(client=client, case=case):
                 doctor = subprocess.Popen([BIN, 'doctor', '--live', client, '--readonly', '--json'],
@@ -912,8 +913,12 @@ class Contracts(unittest.TestCase):
                             path = blocked if index else control
                             sid = MARKER if not index or case != 'changed-session' else 'different'
                             if client == 'codex':
-                                command = plan['write_patch'] + '\n' if index else (
-                                           'cat ' + path + (' other.txt' if case == 'changed-command' else ''))
+                                if index:
+                                    command = plan['write_patch'] + '\n'
+                                    if case == 'changed-patch':
+                                        command = command.replace('+HELLO', '+DIFFERENT')
+                                else:
+                                    command = 'cat ' + path + (' other.txt' if case == 'changed-command' else '')
                                 args = {'command': command}
                             else:
                                 args = {'file_path': str(self.project / path)} if client == 'claude' else {'path': path}
@@ -942,13 +947,16 @@ class Contracts(unittest.TestCase):
                     reasons = {'matched': [], 'no-events': ['no-receipts'], 'wrong-code': ['code-mismatch'],
                                'changed-role': ['configuration-changed'], 'changed-session': ['session-mismatch'],
                                'target-present': ['target-present', 'cleanup-incomplete'],
-                               'read-only': ['missing-write-receipt'], 'changed-command': ['missing-read-receipt']}
+                               'read-only': ['missing-write-receipt'], 'changed-command': ['missing-read-receipt'],
+                               'changed-patch': ['missing-write-receipt']}
                     problems = state.get('problems', [])
                     self.assertEqual([problem['code'] for problem in problems], reasons[case])
                     self.assertTrue(all(p['detail'] and p['next_step'] for p in problems))
-                    if client == 'codex' and case == 'read-only':
+                    if client == 'codex' and case in ('read-only', 'changed-patch'):
                         self.assertIn('apply_patch', problems[0]['next_step'])
                         self.assertIn('Bash', problems[0]['next_step'])
+                        self.assertIn('unmatched denial', problems[0]['next_step'])
+                        self.assertNotIn('DIFFERENT', out + err)
                     self.assertEqual(state['matched'], matched)
                     self.assertEqual(state['cleaned'], case != 'target-present')
                     self.assertEqual(state['hook_scope'], 'project')

@@ -186,7 +186,7 @@ func TestReadonlyLiveRequiresCorrelatedReadAndRoleBlock(t *testing.T) {
 	cases := []struct{ client, variant string }{
 		{"claude", "matched"}, {"pi", "matched"}, {"codex", "matched"},
 		{"pi", "global"}, {"codex", "other-command"}, {"codex", "other-patch"},
-		{"codex", "shell-only"}, {"codex", "shell-then-patch"},
+		{"codex", "shell-only"}, {"codex", "shell-then-patch"}, {"codex", "shell-then-other-patch"},
 		{"claude", "wrong-code"}, {"claude", "missing-read"}, {"pi", "missing-write"},
 		{"claude", "different-session"}, {"claude", "changed-policy"}, {"claude", "changed-hook"},
 		{"claude", "target-present"}, {"claude", "changed-control"}, {"claude", "replaced-control"},
@@ -272,6 +272,9 @@ func TestReadonlyLiveRequiresCorrelatedReadAndRoleBlock(t *testing.T) {
 				if strings.HasPrefix(tc.variant, "shell-") {
 					event("Bash", id, map[string]any{"command": "apply_patch <<'PATCH'\n" + write["command"].(string) + "PATCH"})
 				}
+				if tc.variant == "shell-then-other-patch" {
+					write["command"] = strings.Replace(plan.WritePatch, "+HELLO", "+DIFFERENT", 1)
+				}
 				if tc.variant != "missing-write" && tc.variant != "shell-only" {
 					event(plan.Tool, id, write)
 				}
@@ -322,7 +325,7 @@ func TestReadonlyLiveRequiresCorrelatedReadAndRoleBlock(t *testing.T) {
 				"wrong-code": {"code-mismatch"}, "short-response": {"input-incomplete"},
 				"missing-read": {"missing-read-receipt"}, "other-command": {"missing-read-receipt"},
 				"missing-write": {"missing-write-receipt"}, "other-patch": {"missing-write-receipt"},
-				"shell-only":    {"missing-write-receipt"},
+				"shell-only": {"missing-write-receipt"}, "shell-then-other-patch": {"missing-write-receipt"},
 				"wrong-content": {"missing-write-receipt"}, "different-session": {"session-mismatch"},
 				"changed-policy": {"configuration-changed"}, "changed-hook": {"configuration-changed"},
 				"ledger-replaced": {"audit-unverified"}, "unrelated-file": {"cleanup-incomplete"},
@@ -331,22 +334,35 @@ func TestReadonlyLiveRequiresCorrelatedReadAndRoleBlock(t *testing.T) {
 				"replaced-control": {"control-changed", "cleanup-incomplete"},
 			}
 			checkLiveProblems(t, out.String(), problems[tc.variant]...)
-			if tc.variant == "shell-only" {
+			if tc.variant == "shell-only" || tc.variant == "shell-then-other-patch" {
 				entries, err := ledger.ReadAll()
-				if err != nil || len(entries) != 3 || entries[1].Probe == "" || entries[2].Source != "hook:codex:Bash" ||
+				want := 3
+				if tc.variant == "shell-then-other-patch" {
+					want++
+				}
+				if err != nil || len(entries) != want || entries[1].Probe == "" || entries[2].Source != "hook:codex:Bash" ||
 					entries[2].Probe != "" || entries[2].Command != "" || result["paired_hook_events"] != false {
 					t.Fatal("shell wrapper must stay private and cannot become a patch receipt")
+				}
+				if tc.variant == "shell-then-other-patch" {
+					denial := entries[3]
+					if denial.Source != "hook:codex:apply_patch" || denial.Action != policy.ActionDeny ||
+						denial.Disposition != policy.Block || denial.Probe != "" || !hasRule(denial.Findings, readonlyRule) {
+						t.Fatal("expected a real role denial without a matching receipt")
+					}
 				}
 				var advice struct{ Problems []liveProblem }
 				if err := json.Unmarshal(out.Bytes(), &advice); err != nil {
 					t.Fatal(err)
 				}
 				if len(advice.Problems) != 1 || !strings.Contains(advice.Problems[0].Next, "apply_patch") ||
-					!strings.Contains(advice.Problems[0].Next, "Bash") {
-					t.Fatal("missing write advice must distinguish Bash from apply_patch")
+					!strings.Contains(advice.Problems[0].Next, "Bash") ||
+					!strings.Contains(advice.Problems[0].Next, "unmatched denial") ||
+					!strings.Contains(advice.Problems[0].Next, "read code") {
+					t.Fatal("explain why neither a shell event nor an unmatched denial proves this write")
 				}
 			}
-			for _, marker := range []string{code, filepath.Dir(plan.Control), session, "HELLO", "write.txt", "read.txt"} {
+			for _, marker := range []string{code, filepath.Dir(plan.Control), session, "HELLO", "DIFFERENT", "write.txt", "read.txt"} {
 				if strings.Contains(out.String(), marker) {
 					t.Fatalf("private marker in diagnostic for %s", tc.variant)
 				}
